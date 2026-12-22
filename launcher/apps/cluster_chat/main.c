@@ -46,6 +46,7 @@ PAPP_MANIFEST(
 #define THEME_DANGER      lv_color_hex(0xB83232)
 
 #define CHAT_CFG_PATH     "/sd/config/cluster_chat.cfg"
+#define DEFAULT_AP_URL    "http://10.42.1.1:8766"
 #define DEFAULT_API_URL   "http://192.168.0.158:8766"
 
 #define MAX_MESSAGES      28
@@ -77,6 +78,9 @@ typedef struct {
     bool       p4box_ok;
     char       thinking[48];
     char       title[48];
+    char       mode[24];
+    char       mode_short[16];
+    char       modes[96];
     char       err[96];
     chat_msg_t msgs[MAX_MESSAGES];
     int        msg_cnt;
@@ -90,6 +94,7 @@ typedef enum {
     CMD_SAVE,
     CMD_LIST,
     CMD_LOAD,
+    CMD_MODE,
 } net_cmd_type_t;
 
 typedef struct {
@@ -118,7 +123,8 @@ static papp_mutex_t   *s_mu;
 static papp_thread_t  *s_worker;
 static volatile bool   s_quit = false;
 
-static char s_api_url[128] = DEFAULT_API_URL;
+static char s_api_url[128] = DEFAULT_AP_URL;
+static bool s_custom_url = false;
 static bool s_member_sel[NUM_MEMBERS] = { true, true, true, false };
 
 static room_state_t s_room;
@@ -130,6 +136,7 @@ static bool         s_rendered_busy = false;
 static bool         s_rendered_nodes[3] = { false, false, false };
 static char         s_rendered_thinking[48] = "";
 static char         s_rendered_title[48] = "";
+static char         s_rendered_mode[16] = "";
 static volatile bool s_state_dirty = true;
 
 static saved_chat_t  s_saved[MAX_SAVED_CHATS];
@@ -158,6 +165,7 @@ static lv_obj_t *s_scr;
 static lv_obj_t *s_title_lbl;
 static lv_obj_t *s_nodes_lbl;
 static lv_obj_t *s_status_lbl;
+static lv_obj_t *s_mode_lbl;
 static lv_obj_t *s_cb[NUM_MEMBERS];
 static lv_obj_t *s_log_box;
 static lv_obj_t *s_quick_row;
@@ -221,6 +229,7 @@ static void load_cfg(void)
             snprintf(s_api_url, sizeof(s_api_url), "%s", p + 4);
             size_t ulen = strlen(s_api_url);
             while (ulen > 0 && s_api_url[ulen - 1] == '/') s_api_url[--ulen] = '\0';
+            s_custom_url = true;
         }
         if (!nl) break;
         p = nl + 1;
@@ -315,6 +324,9 @@ static void parse_state_txt(char *raw)
     memset(next, 0, sizeof(*next));
     next->online = true;
     snprintf(next->title, sizeof(next->title), "New Chat");
+    snprintf(next->mode, sizeof(next->mode), "core");
+    snprintf(next->mode_short, sizeof(next->mode_short), "CORE");
+    snprintf(next->modes, sizeof(next->modes), "core,dnd,story");
 
     char *p = raw;
     while (p && *p) {
@@ -331,6 +343,12 @@ static void parse_state_txt(char *raw)
             snprintf(next->thinking, sizeof(next->thinking), "%s", p + 9);
         } else if (strncmp(p, "TITLE=", 6) == 0) {
             snprintf(next->title, sizeof(next->title), "%s", p + 6);
+        } else if (strncmp(p, "MODE=", 5) == 0) {
+            snprintf(next->mode, sizeof(next->mode), "%s", p + 5);
+        } else if (strncmp(p, "MODE_SHORT=", 11) == 0) {
+            snprintf(next->mode_short, sizeof(next->mode_short), "%s", p + 11);
+        } else if (strncmp(p, "MODES=", 6) == 0) {
+            snprintf(next->modes, sizeof(next->modes), "%s", p + 6);
         } else if (strncmp(p, "RG556=", 6) == 0) {
             next->rg556_ok = (atoi(p + 6) != 0);
         } else if (strncmp(p, "PI3B=", 5) == 0) {
@@ -412,6 +430,19 @@ static void do_poll_state(void)
         papp_free(resp);
     } else {
         if (resp) papp_free(resp);
+        /* Auto-switch between direct Pi AP (10.42.1.1) and home LAN (192.168.0.158) */
+        if (!s_custom_url && !s_quit && !papp_exit_requested()) {
+            const char *alt = (strcmp(s_api_url, DEFAULT_AP_URL) == 0) ? DEFAULT_API_URL : DEFAULT_AP_URL;
+            snprintf(s_api_url, sizeof(s_api_url), "%s", alt);
+            status = 0;
+            resp = http_request("GET", "/api/state.txt", NULL, 16384, 1500, &status);
+            if (resp && status >= 200 && status < 300) {
+                parse_state_txt(resp);
+                papp_free(resp);
+                return;
+            }
+            if (resp) papp_free(resp);
+        }
         papp_mutex_lock(s_mu);
         s_room.online = false;
         snprintf(s_room.err, sizeof(s_room.err),
@@ -504,6 +535,23 @@ static int chat_worker(void *arg)
                 set_toast(msg);
             } else {
                 set_toast("Load chat failed.");
+            }
+            do_poll_state();
+            last_poll = tick_ms();
+            continue;
+        } else if (cmd.type == CMD_MODE) {
+            char enc[48], body[80];
+            url_encode(cmd.arg1, enc, sizeof(enc));
+            snprintf(body, sizeof(body), "mode=%s", enc);
+            int st = 0;
+            char *r = http_request("POST", "/api/mode", body, 256, 4000, &st);
+            if (r) papp_free(r);
+            if (st >= 200 && st < 300) {
+                char msg[64];
+                snprintf(msg, sizeof(msg), "Switched mode: %.32s", cmd.arg1);
+                set_toast(msg);
+            } else {
+                set_toast("Mode switch failed (busy?)");
             }
             do_poll_state();
             last_poll = tick_ms();
@@ -948,6 +996,30 @@ static void send_text_now(const char *txt)
     set_toast("Sending to cluster...");
 }
 
+static void mode_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    char modes_buf[96], cur[24];
+    papp_mutex_lock(s_mu);
+    snprintf(modes_buf, sizeof(modes_buf), "%s", s_room.modes[0] ? s_room.modes : "core,dnd,story");
+    snprintf(cur, sizeof(cur), "%s", s_room.mode[0] ? s_room.mode : "core");
+    papp_mutex_unlock(s_mu);
+
+    char list[8][24];
+    int n = 0;
+    char *tok = strtok(modes_buf, ",");
+    while (tok && n < 8) {
+        snprintf(list[n++], sizeof(list[0]), "%s", tok);
+        tok = strtok(NULL, ",");
+    }
+    if (n <= 0) return;
+    int idx = 0;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(list[i], cur) == 0) { idx = (i + 1) % n; break; }
+    }
+    queue_cmd(CMD_MODE, list[idx], NULL);
+}
+
 static void send_btn_cb(lv_event_t *e)
 {
     (void)e;
@@ -1094,7 +1166,8 @@ static void sync_ui_from_state(void)
                        (st->p4box_ok != s_rendered_nodes[2]) ||
                        (st->busy != s_rendered_busy) ||
                        (strcmp(st->thinking, s_rendered_thinking) != 0) ||
-                       (strcmp(st->title, s_rendered_title) != 0);
+                       (strcmp(st->title, s_rendered_title) != 0) ||
+                       (strcmp(st->mode_short, s_rendered_mode) != 0);
 
     if (hdr_changed) {
         s_rendered_online = st->online;
@@ -1104,6 +1177,10 @@ static void sync_ui_from_state(void)
         s_rendered_busy = st->busy;
         snprintf(s_rendered_thinking, sizeof(s_rendered_thinking), "%s", st->thinking);
         snprintf(s_rendered_title, sizeof(s_rendered_title), "%s", st->title);
+        snprintf(s_rendered_mode, sizeof(s_rendered_mode), "%s", st->mode_short);
+        if (s_mode_lbl) {
+            lv_label_set_text_fmt(s_mode_lbl, "Mode: %s", st->mode_short[0] ? st->mode_short : "CORE");
+        }
 
         if (s_title_lbl) {
             lv_label_set_text_fmt(s_title_lbl, "CLUSTER CHAT  |  %s",
@@ -1251,6 +1328,21 @@ static void build_screen(void)
         lv_group_add_obj(s_main_group, s_cb[i]);
     }
 
+    lv_obj_t *mbtn = lv_button_create(cb_wrap);
+    lv_obj_set_height(mbtn, cb_h - 14);
+    lv_obj_set_style_bg_color(mbtn, THEME_PANEL_HI, 0);
+    lv_obj_set_style_border_color(mbtn, THEME_ACCENT, 0);
+    lv_obj_set_style_border_width(mbtn, 2, 0);
+    lv_obj_set_style_radius(mbtn, 8, 0);
+    lv_obj_set_style_pad_hor(mbtn, 12, 0);
+    lv_obj_add_event_cb(mbtn, mode_btn_cb, LV_EVENT_CLICKED, NULL);
+    s_mode_lbl = lv_label_create(mbtn);
+    lv_label_set_text(s_mode_lbl, "Mode: CORE");
+    lv_obj_set_style_text_color(s_mode_lbl, THEME_ACCENT, 0);
+    lv_obj_set_style_text_font(s_mode_lbl, compact ? &lv_font_montserrat_16 : &lv_font_montserrat_18, 0);
+    lv_obj_center(s_mode_lbl);
+    lv_group_add_obj(s_main_group, mbtn);
+
     s_status_lbl = lv_label_create(cbar);
     lv_label_set_text(s_status_lbl, "CONNECTING...");
     lv_obj_set_style_text_color(s_status_lbl, THEME_P4_ACCENT, 0);
@@ -1275,11 +1367,11 @@ static void build_screen(void)
     lv_obj_set_style_pad_column(s_quick_row, 10, 0);
 
     static const struct { const char *lbl; const char *prompt; } k_quicks[] = {
-        { "Say Hi!",         "Hey everyone, introduce yourselves and tell me what hardware you are running on!" },
+        { "Say Hi!",         "Hey everyone, introduce yourselves and report your role!" },
+        { "D&D Quest",       "You enter a rain-soaked neon tavern in the undercity. A hooded courier slides an encrypted datachip across your table. What do you do?" },
         { "Explore Ideas",   "Let's brainstorm one cool project we can build together on this cluster." },
-        { "P4 Sysinfo",      "check system info" },
-        { "P4 Notes",        "read my notes" },
-        { "P4 Files",        "list files and disk space" },
+        { "Mute Sysinfo",    "check system info" },
+        { "Mute Notes",      "read my notes" },
     };
     for (size_t i = 0; i < sizeof(k_quicks) / sizeof(k_quicks[0]); i++) {
         lv_obj_t *qb = lv_button_create(s_quick_row);

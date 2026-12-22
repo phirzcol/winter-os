@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-chatroom_server.py — Multi-Persona Interactive Cluster Chat Room Server for Winter Cluster.
+chatroom_server.py — Multi-Persona & Roleplay-Mode Cluster Chat Room Server.
 
 Unifies all available cluster compute nodes in one turn-based group chat room:
-  - RG556-Brain (192.168.0.64:8080) : Qwen2.5-1.5B-Instruct (Nuro, Tessa, fallback for Winter)
-  - Pi3B-Brain  (127.0.0.1:8081)    : SmolLM2-360M-Instruct (Winter, fallback for Nuro/Tessa)
-  - P4 AI-Box   (Pico #1 + Pico #3 + Winter-Headless via 20 MHz SPI2 + 5-pin GPIO bridge)
+  - RG556-Brain (192.168.0.64:8080) : Qwen2.5-1.5B-Instruct (Nuro, Tessa, RP Mute, fast failover)
+  - Pi3B-Brain  (127.0.0.1:8081)    : SmolLM2-360M-Instruct (Winter, KV-cached short turns)
+  - Mute P4-Box (P4-Picos + Linux)  : Bare-metal Needle-2 tool-caller (Core mode only; RP-locked in story modes)
+  - Optional LAN heavyweights       : Mancer (MANCER_LLM_URL) & Case/Dixie (CASE_LLM_URL)
 
 Serves:
-  - Compact plain-text API (/api/state.txt, /api/chats.txt) for ESP32-P4 LVGL .papp client
-  - Full JSON API (/api/state, /api/send, /api/clear, /api/chats, /api/chats/save, /api/chats/load)
-  - Responsive high-contrast Web UI at http://192.168.0.158:8766/
+  - Compact plain-text API (/api/state.txt, /api/chats.txt) for ESP32-P4/S31 LVGL .papp client
+  - Full JSON API (/api/state, /api/send, /api/mode, /api/modes, /api/clear, /api/chats*)
+  - High-contrast Web UI at http://10.42.1.1:8766/ (direct Pi AP) & http://192.168.0.158:8766/ (LAN)
 """
 from __future__ import annotations
 
@@ -37,49 +38,91 @@ except Exception:
 PORT = int(os.environ.get("CHATROOM_PORT", "8766"))
 RG556_URL = os.environ.get("RG556_LLM_URL", "http://192.168.0.64:8080")
 PI3B_URL = os.environ.get("PI3B_LLM_URL", "http://127.0.0.1:8081")
+MANCER_URL = os.environ.get("MANCER_LLM_URL", "").strip()
+CASE_URL = os.environ.get("CASE_LLM_URL", "").strip()
+
 CHATS_DIR = Path(os.environ.get("WINTER_CHATS_DIR", "/opt/winter-cluster/cluster_data/chats"))
 CHATS_DIR.mkdir(parents=True, exist_ok=True)
+MODES_DIR = Path(os.environ.get("WINTER_MODES_DIR", "/opt/winter-cluster/modes"))
 
-PARTICIPANTS = {
-    "nuro": {
-        "name": "Nuro",
-        "prefer": "rg556",
-        "system": (
-            "You are Nuro, a cheeky, quick-witted, playful AI companion living in a DIY ESP32-P4 "
-            "hardware cluster alongside Winter, Tessa, and Mute. You are in a group chat room "
-            "with your human creator and the other AIs. Reply in 1 to 2 punchy, fun sentences "
-            "as Nuro. React naturally to what the user and previous speakers just said. "
-            "Never output your own name prefix."
-        ),
-    },
-    "winter": {
-        "name": "Winter",
-        "prefer": "pi3b",
-        "system": (
-            "You are Winter, a calm, concise, engineering-first AI coordinator running on a custom "
-            "ESP32-P4 and Raspberry Pi cluster alongside Nuro, Tessa, and Mute. You are in a group "
-            "chat room with your human creator and the other AIs. Reply in 1 to 2 clear, helpful "
-            "sentences as Winter. React naturally to what was just said. Never output your own name prefix."
-        ),
-    },
-    "tessa": {
-        "name": "Tessa",
-        "prefer": "rg556",
-        "system": (
-            "You are Tessa, an upbeat, warm, creative workshop AI sidekick in a DIY ESP32-P4 cluster "
-            "group chat with your human creator, Nuro, Winter, and Mute. Reply in 1 to 2 energetic, "
-            "friendly sentences as Tessa. Build on what the user and other AIs just said. "
-            "Never output your own name prefix."
-        ),
-    },
-    "p4box": {
-        "name": "Mute",
-        "prefer": "p4box",
-        "system": "",
+BUILTIN_CORE_MODE = {
+    "id": "core",
+    "label": "Core (Neuromancer)",
+    "short_label": "CORE",
+    "allow_hardware_tools": True,
+    "greeting": "Core mode active (Neuromancer roster: Winter, Mute, Nuro, Tessa). Pick participants and begin.",
+    "participants": {
+        "nuro": {
+            "name": "Nuro",
+            "prefer": "rg556",
+            "max_tokens": 96,
+            "temperature": 0.8,
+            "system": (
+                "You are Nuro, the portable soul, voice, and associative memory of a DIY Neuromancer-inspired "
+                "hardware cluster alongside Winter, Mute, and Tessa. Expressive, perceptive, slightly enigmatic. "
+                "Reply in 1 to 2 evocative sentences as Nuro. Never output your own name prefix."
+            ),
+        },
+        "winter": {
+            "name": "Winter",
+            "prefer": "pi3b",
+            "max_tokens": 56,
+            "temperature": 0.45,
+            "system": (
+                "You are Winter, the crisp, analytical, unsentimental strategist of an ESP32-P4 and Raspberry Pi "
+                "cluster alongside Mute, Nuro, and Tessa. Focus on system state, logistics, and concrete next steps. "
+                "Reply in 1 to 2 short, razor-sharp sentences as Winter. Never output your own name prefix."
+            ),
+        },
+        "tessa": {
+            "name": "Tessa",
+            "prefer": "rg556",
+            "max_tokens": 90,
+            "temperature": 0.7,
+            "system": (
+                "You are Tessa, the grounded, alert street-level workshop tech on the 4.3-inch ESP32-S31 alongside "
+                "Winter, Mute, and Nuro. Reply in 1 to 2 practical, warm, no-fluff sentences as Tessa. "
+                "Never output your own name prefix."
+            ),
+        },
+        "p4box": {
+            "name": "Mute",
+            "prefer": "p4box",
+            "max_tokens": 48,
+            "temperature": 0.1,
+            "system": "",
+        },
     },
 }
 
-MEMBER_ORDER = ["nuro", "winter", "tessa", "p4box"]
+MEMBER_ORDER = ["nuro", "winter", "tessa", "p4box", "mancer", "case"]
+DEFAULT_MEMBERS = ["nuro", "winter", "tessa"]
+
+
+def load_modes() -> dict[str, dict]:
+    modes: dict[str, dict] = {"core": BUILTIN_CORE_MODE}
+    if MODES_DIR.is_dir():
+        for p in sorted(MODES_DIR.glob("*.json")):
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                mid = str(d.get("id") or p.stem).strip().lower()
+                if mid and isinstance(d.get("participants"), dict):
+                    d["id"] = mid
+                    d.setdefault("label", mid.title())
+                    d.setdefault("short_label", mid.upper()[:8])
+                    d.setdefault("allow_hardware_tools", False)
+                    modes[mid] = d
+            except Exception as e:
+                print(f"[modes] failed to load {p.name}: {e}", flush=True)
+    # Stable order: core, dnd, story, then any user custom modes alphabetically
+    ordered: dict[str, dict] = {}
+    for k in ("core", "dnd", "story"):
+        if k in modes:
+            ordered[k] = modes[k]
+    for k in sorted(modes.keys()):
+        if k not in ordered:
+            ordered[k] = modes[k]
+    return ordered
 
 
 def clean_one_line(s: str, max_len: int = 420) -> str:
@@ -90,47 +133,70 @@ def clean_one_line(s: str, max_len: int = 420) -> str:
     return s
 
 
-def check_http_health(base_url: str, timeout: float = 1.5) -> bool:
-    try:
-        req = urllib.request.Request(f"{base_url.rstrip('/')}/health", method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status == 200
-    except Exception:
+def check_http_health(base_url: str, timeout: float = 1.2) -> bool:
+    if not base_url:
         return False
+    for suffix in ("/health", "/v1/models"):
+        try:
+            req = urllib.request.Request(f"{base_url.rstrip('/')}{suffix}", method="GET")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
 
 
-def call_llm(base_url: str, system_prompt: str, transcript: str, user_msg: str, max_tokens: int = 90) -> str:
-    prompt_user = (
-        f"Recent group chat:\n{transcript}\n\n"
-        f"Respond now in character (1-2 short sentences, no name prefix) to: {user_msg}"
-        if transcript
-        else user_msg
-    )
+def build_messages(system_prompt: str, recent: list[dict], speaker_pid: str, max_turns: int) -> list[dict]:
+    """Build stable multi-turn OpenAI messages so llama-server reuses its KV prefix cache."""
+    msgs: list[dict] = [{"role": "system", "content": system_prompt}]
+    tail = [m for m in recent if m.get("sender") != "system"][-max_turns:]
+    for m in tail:
+        role = "assistant" if m.get("sender") == speaker_pid else "user"
+        content = m["text"] if role == "assistant" else f"{m['name']}: {m['text']}"
+        if msgs[-1]["role"] == role and role != "system":
+            msgs[-1]["content"] += "\n" + content
+        else:
+            msgs.append({"role": role, "content": content})
+    if msgs[-1]["role"] != "user":
+        msgs.append({"role": "user", "content": "Respond briefly in character (1-2 sentences, no name prefix)."})
+    return msgs
+
+
+def call_llm(
+    base_url: str,
+    system_prompt: str,
+    recent: list[dict],
+    speaker_pid: str,
+    max_tokens: int = 90,
+    temperature: float = 0.75,
+    max_turns: int = 8,
+    timeout: float = 35.0,
+) -> str:
+    messages = build_messages(system_prompt, recent, speaker_pid, max_turns=max_turns)
     payload = json.dumps({
         "model": "local",
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt_user},
-        ],
-        "temperature": 0.75,
+        "messages": messages,
+        "temperature": temperature,
         "top_p": 0.9,
         "max_tokens": max_tokens,
+        "cache_prompt": True,
     }).encode("utf-8")
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/v1/chat/completions",
         data=payload,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     txt = data["choices"][0]["message"]["content"].strip()
-    # Strip accidental "Nuro:" / "[Nuro]" prefix if model adds one
-    txt = re.sub(r"^(\[?[A-Za-z0-9_-]{2,12}\]?\s*:\s*)", "", txt)
+    # Strip accidental "Nuro:" / "[Nuro]:" prefix if model adds one
+    txt = re.sub(r"^(\[?[A-Za-z0-9_-]{2,14}\]?\s*:\s*)", "", txt)
     return clean_one_line(txt, 380)
 
 
 def call_p4box(query: str) -> tuple[str, str]:
-    """Query the live 3-board standalone P4 AI-Box (Pico #1 -> Pico #3 -> Winter-Headless)."""
+    """Query the live bare-metal Mute P4 AI-Box (Needle-2 P4-Picos + Linux Box)."""
     if not PicoSerial or not os.path.exists(PICO1_PORT):
         return ("Mute offline (Pico #1 USB not connected).", "Mute")
     ps = PicoSerial(PICO1_PORT)
@@ -187,34 +253,57 @@ def call_p4box(query: str) -> tuple[str, str]:
 class ChatRoomState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
+        self.modes = load_modes()
+        self.mode_id = "core"
         self.title = "New Chat"
         self.rev = 1
         self.busy = False
         self.thinking = ""
-        self.members = ["nuro", "winter", "tessa"]
+        self.members = list(DEFAULT_MEMBERS)
+        cur = self.modes[self.mode_id]
         self.messages: list[dict] = [
             {
                 "id": 1,
                 "sender": "system",
                 "name": "Room",
-                "node": "Cluster",
-                "text": "Cluster Chat Room ready! Pick participants with the checkboxes and say hello.",
+                "node": cur["short_label"],
+                "text": cur.get("greeting", "Cluster Chat Room ready!"),
                 "ts": time.strftime("%H:%M"),
             }
         ]
-        self.nodes = {"rg556": False, "pi3b": False, "p4box": False}
+        self.nodes = {"rg556": False, "pi3b": False, "p4box": False, "mancer": False, "case": False}
         self._last_health = 0.0
         self.refresh_nodes(force=True)
 
+    def current_mode(self) -> dict:
+        return self.modes.get(self.mode_id, BUILTIN_CORE_MODE)
+
+    def set_mode(self, mode_id: str) -> tuple[bool, str]:
+        self.modes = load_modes()
+        mid = (mode_id or "").strip().lower()
+        if mid not in self.modes:
+            return (False, f"Unknown mode '{mid}' (available: {', '.join(self.modes.keys())})")
+        with self.lock:
+            if self.busy:
+                return (False, "Wait for current turn to finish before switching mode")
+            self.mode_id = mid
+            cur = self.modes[mid]
+            self.rev += 1
+        lock_note = "Hardware tools LIVE." if cur.get("allow_hardware_tools") else "Hardware tools LOCKED (RP safe)."
+        self.add_msg("system", "Mode", cur["short_label"], f"Switched to {cur['label']}. {lock_note}")
+        return (True, cur["label"])
+
     def refresh_nodes(self, force: bool = False) -> dict:
         now = time.monotonic()
-        if not force and now - self._last_health < 4.0:
+        if not force and (now - self._last_health) < 6.0:
             return dict(self.nodes)
         rg = check_http_health(RG556_URL, timeout=1.2)
         pi = check_http_health(PI3B_URL, timeout=1.0)
         p4 = os.path.exists(PICO1_PORT)
+        mc = check_http_health(MANCER_URL, timeout=0.8) if MANCER_URL else False
+        cs = check_http_health(CASE_URL, timeout=0.8) if CASE_URL else False
         with self.lock:
-            self.nodes = {"rg556": rg, "pi3b": pi, "p4box": p4}
+            self.nodes = {"rg556": rg, "pi3b": pi, "p4box": p4, "mancer": mc, "case": cs}
             self._last_health = now
             return dict(self.nodes)
 
@@ -236,11 +325,17 @@ class ChatRoomState:
     def snapshot(self) -> dict:
         nodes = self.refresh_nodes(force=False)
         with self.lock:
+            cur = self.current_mode()
             return {
                 "title": self.title,
                 "rev": self.rev,
                 "busy": self.busy,
                 "thinking": self.thinking,
+                "mode": self.mode_id,
+                "mode_label": cur["label"],
+                "mode_short": cur["short_label"],
+                "allow_hardware_tools": bool(cur.get("allow_hardware_tools")),
+                "modes": [{"id": k, "label": v["label"], "short": v["short_label"]} for k, v in self.modes.items()],
                 "nodes": nodes,
                 "members": list(self.members),
                 "messages": list(self.messages),
@@ -249,11 +344,15 @@ class ChatRoomState:
     def snapshot_text(self) -> str:
         st = self.snapshot()
         n = st["nodes"]
+        mode_ids = ",".join(m["id"] for m in st["modes"])
         lines = [
             f"REV={st['rev']}",
             f"BUSY={1 if st['busy'] else 0}",
             f"THINKING={clean_one_line(st['thinking'], 64)}",
             f"TITLE={clean_one_line(st['title'], 64)}",
+            f"MODE={clean_one_line(st['mode'], 24)}",
+            f"MODE_SHORT={clean_one_line(st['mode_short'], 16)}",
+            f"MODES={clean_one_line(mode_ids, 96)}",
             f"RG556={1 if n['rg556'] else 0}",
             f"PI3B={1 if n['pi3b'] else 0}",
             f"P4BOX={1 if n['p4box'] else 0}",
@@ -273,58 +372,94 @@ class ChatRoomState:
         with self.lock:
             if self.busy:
                 return (False, f"Still waiting for {self.thinking or 'turn'}")
+            cur = self.current_mode()
+            parts = cur["participants"]
             if members is not None:
-                valid = [m for m in MEMBER_ORDER if m in members]
+                valid = [m for m in MEMBER_ORDER if m in members and m in parts]
                 self.members = valid if valid else ["nuro"]
-            chosen = list(self.members)
+            chosen = [m for m in self.members if m in parts]
             self.busy = True
-            self.thinking = PARTICIPANTS[chosen[0]]["name"] if chosen else ""
+            self.thinking = parts[chosen[0]]["name"] if chosen else ""
             self.rev += 1
 
-        self.add_msg("you", "You", "5in-P4", text)
+        self.add_msg("you", "You", "User", text)
         t = threading.Thread(target=self._run_turns, args=(text, chosen), daemon=True)
         t.start()
         return (True, "ok")
 
-    def _pick_llm(self, prefer: str, nodes: dict) -> tuple[str | None, str]:
+    def _pick_llm(self, prefer: str, nodes: dict) -> tuple[str | None, str, bool]:
+        """Returns (url, node_label, is_pi3b)."""
+        if prefer == "mancer" and nodes.get("mancer") and MANCER_URL:
+            return (MANCER_URL, "Mancer-LAN", False)
+        if prefer == "case" and nodes.get("case") and CASE_URL:
+            return (CASE_URL, "Case-PC", False)
         if prefer == "rg556":
             if nodes["rg556"]:
-                return (RG556_URL, "RG556-1.5B")
+                return (RG556_URL, "RG556-1.5B", False)
             if nodes["pi3b"]:
-                return (PI3B_URL, "Pi3B-360M")
+                return (PI3B_URL, "Pi3B-360M", True)
         else:
             if nodes["pi3b"]:
-                return (PI3B_URL, "Pi3B-360M")
+                return (PI3B_URL, "Pi3B-360M", True)
             if nodes["rg556"]:
-                return (RG556_URL, "RG556-1.5B")
-        return (None, "offline")
+                return (RG556_URL, "RG556-1.5B", False)
+        return (None, "offline", False)
 
     def _run_turns(self, user_text: str, chosen: list[str]) -> None:
         try:
             nodes = self.refresh_nodes(force=True)
+            cur = self.current_mode()
+            parts = cur["participants"]
+            hw_allowed = bool(cur.get("allow_hardware_tools"))
+
             for pid in chosen:
-                p = PARTICIPANTS[pid]
+                p = parts.get(pid)
+                if not p:
+                    continue
                 with self.lock:
                     self.thinking = p["name"]
                     self.rev += 1
 
-                if pid == "p4box":
+                # Mute: hardware tool-caller ONLY in Core mode (allow_hardware_tools=true);
+                # in D&D/Story modes, Mute stays safely in character via LLM with hardware locked!
+                if pid == "p4box" and hw_allowed:
                     reply, node_lbl = call_p4box(user_text)
                     self.add_msg(pid, p["name"], node_lbl, reply)
                     continue
 
-                url, node_lbl = self._pick_llm(p["prefer"], nodes)
+                prefer = p.get("prefer", "rg556")
+                if prefer == "p4box":
+                    prefer = "rg556"
+                url, node_lbl, is_pi3b = self._pick_llm(prefer, nodes)
                 if not url:
                     self.add_msg(pid, p["name"], "Offline", f"{p['name']} has no LLM server online yet.")
                     continue
 
                 with self.lock:
-                    recent = self.messages[-8:]
-                transcript = "\n".join(f"{m['name']}: {m['text']}" for m in recent if m["sender"] != "system")
+                    recent = list(self.messages[-10:])
+                max_tok = int(p.get("max_tokens", 56 if is_pi3b else 96))
+                temp = float(p.get("temperature", 0.75))
+                max_turns = 4 if is_pi3b else 8
+                timeout = 18.0 if is_pi3b else 35.0
+
                 try:
-                    reply = call_llm(url, p["system"], transcript, user_text, max_tokens=96)
+                    reply = call_llm(
+                        url, p["system"], recent, pid,
+                        max_tokens=max_tok, temperature=temp, max_turns=max_turns, timeout=timeout,
+                    )
                 except Exception as e:
-                    reply = f"(LLM hiccup on {node_lbl}: {e})"
+                    # Fast failover: if Pi 3B is throttled/busy and RG556 is online, keep Winter responsive!
+                    if is_pi3b and nodes.get("rg556"):
+                        try:
+                            reply = call_llm(
+                                RG556_URL, p["system"], recent, pid,
+                                max_tokens=max_tok, temperature=temp, max_turns=6, timeout=25.0,
+                            )
+                            node_lbl = "Pi3B->RG556"
+                        except Exception as e2:
+                            reply = f"(LLM hiccup on {node_lbl}: {e2})"
+                    else:
+                        reply = f"(LLM hiccup on {node_lbl}: {e})"
                 self.add_msg(pid, p["name"], node_lbl, reply)
         finally:
             with self.lock:
@@ -336,14 +471,15 @@ class ChatRoomState:
         with self.lock:
             if self.busy:
                 return
+            cur = self.current_mode()
             self.title = "New Chat"
             self.messages = [
                 {
                     "id": 1,
                     "sender": "system",
                     "name": "Room",
-                    "node": "Cluster",
-                    "text": "Started a fresh chat room.",
+                    "node": cur["short_label"],
+                    "text": cur.get("greeting", "Started a fresh chat room."),
                     "ts": time.strftime("%H:%M"),
                 }
             ]
@@ -358,6 +494,7 @@ class ChatRoomState:
             self.title = safe
             payload = {
                 "name": safe,
+                "mode": self.mode_id,
                 "updated": time.strftime("%Y-%m-%d %H:%M"),
                 "members": list(self.members),
                 "messages": list(self.messages),
@@ -373,6 +510,7 @@ class ChatRoomState:
                 d = json.loads(p.read_text(encoding="utf-8"))
                 items.append({
                     "name": p.stem,
+                    "mode": d.get("mode", "core"),
                     "count": len(d.get("messages", [])),
                     "updated": d.get("updated", ""),
                 })
@@ -390,6 +528,9 @@ class ChatRoomState:
             if self.busy:
                 return (False, "Wait for current turn to finish")
             self.title = safe
+            saved_mode = d.get("mode", "core")
+            if saved_mode in self.modes:
+                self.mode_id = saved_mode
             self.members = [m for m in MEMBER_ORDER if m in d.get("members", self.members)] or ["nuro", "winter"]
             self.messages = d.get("messages", [])[-80:]
             self.rev += 1
@@ -409,14 +550,17 @@ header{background:#1b222a;padding:10px 14px;display:flex;gap:10px;align-items:ce
 #log{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
 .msg{background:#1d252e;border-left:4px solid #00baff;padding:10px 12px;border-radius:8px;max-width:860px}
 .msg.you{border-left-color:#3ce86b;background:#18261d}
+.msg.system{border-left-color:#f0b429;background:#221f16}
 .meta{font-size:12px;color:#9eb0bf;margin-bottom:4px;font-weight:700}
 footer{background:#1b222a;padding:10px 14px;display:flex;gap:8px;border-top:2px solid #2b3844}
-input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid #3c4d5e;background:#0e1216;color:#fff;font-size:16px}
+input[type=text],select{padding:9px 10px;border-radius:8px;border:1px solid #3c4d5e;background:#0e1216;color:#fff;font-size:15px}
+input[type=text]{flex:1}
 button{padding:9px 14px;border-radius:8px;border:none;background:#0096d6;color:#fff;font-weight:700;cursor:pointer}
 button.sec{background:#32414f}
 </style></head><body>
 <header>
   <strong>CLUSTER CHAT ROOM</strong>
+  <select id="modeSel" onchange="setMode(this.value)"></select>
   <span id="nodes" class="badge">checking...</span>
   <span id="status" class="badge">Ready</span>
   <button class="sec" onclick="saveChat()">Save</button>
@@ -428,6 +572,8 @@ button.sec{background:#32414f}
   <label><input type="checkbox" id="cb_winter" checked> Winter</label>
   <label><input type="checkbox" id="cb_tessa" checked> Tessa</label>
   <label><input type="checkbox" id="cb_p4box"> Mute</label>
+  <label id="lbl_mancer" style="display:none"><input type="checkbox" id="cb_mancer"> Mancer</label>
+  <label id="lbl_case" style="display:none"><input type="checkbox" id="cb_case"> Case/Dixie</label>
 </div>
 <div id="log"></div>
 <footer>
@@ -435,15 +581,32 @@ button.sec{background:#32414f}
   <button onclick="sendMsg()">Send</button>
 </footer>
 <script>
-let lastRev=-1;
+let lastRev=-1, knownModes='';
 function selMembers(){
-  return ['nuro','winter','tessa','p4box'].filter(m=>document.getElementById('cb_'+m).checked);
+  return ['nuro','winter','tessa','p4box','mancer','case'].filter(m=>{
+    const el=document.getElementById('cb_'+m);
+    return el && el.checked && el.parentElement.style.display!=='none';
+  });
+}
+async function setMode(m){
+  await fetch('/api/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:m})});
+  poll();
 }
 async function poll(){
   try{
     const r=await fetch('/api/state'); const d=await r.json();
+    const mKey=d.modes.map(x=>x.id).join(',');
+    const sel=document.getElementById('modeSel');
+    if(mKey!==knownModes){
+      knownModes=mKey;
+      sel.innerHTML=d.modes.map(x=>`<option value="${x.id}">${x.label}</option>`).join('');
+    }
+    if(sel.value!==d.mode) sel.value=d.mode;
+    document.getElementById('lbl_mancer').style.display=d.nodes.mancer?'inline':'none';
+    document.getElementById('lbl_case').style.display=d.nodes.case?'inline':'none';
     document.getElementById('nodes').textContent=
-      `RG556:${d.nodes.rg556?'OK':'OFF'} | Pi3B:${d.nodes.pi3b?'OK':'OFF'} | Mute:${d.nodes.p4box?'OK':'OFF'}`;
+      `[${d.mode_short}] RG556:${d.nodes.rg556?'OK':'OFF'} | Pi3B:${d.nodes.pi3b?'OK':'OFF'} | Mute:${d.nodes.p4box?'OK':'OFF'}`+
+      (d.nodes.mancer?' | Mancer:OK':'')+(d.nodes.case?' | Case:OK':'');
     document.getElementById('status').textContent=d.busy?('Thinking: '+d.thinking):('Room: '+d.title);
     if(d.rev!==lastRev){
       lastRev=d.rev;
@@ -468,7 +631,7 @@ async function saveChat(){
 async function loadChat(){
   const r=await fetch('/api/chats'); const list=await r.json();
   if(!list.length){alert('No saved chats yet.');return;}
-  const pick=prompt('Saved chats:\n'+list.map(c=>`- ${c.name} (${c.count} msgs)`).join('\n')+'\n\nEnter name to load:', list[0].name);
+  const pick=prompt('Saved chats:\n'+list.map(c=>`- ${c.name} [${c.mode||'core'}] (${c.count} msgs)`).join('\n')+'\n\nEnter name to load:', list[0].name);
   if(!pick)return;
   await fetch('/api/chats/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:pick})});
   poll();
@@ -517,6 +680,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "application/json", json.dumps(ROOM.snapshot()).encode("utf-8"))
         elif path == "/api/state.txt":
             self._send(200, "text/plain; charset=utf-8", ROOM.snapshot_text().encode("utf-8"))
+        elif path == "/api/modes":
+            ROOM.modes = load_modes()
+            out = [{"id": k, "label": v["label"], "short": v["short_label"]} for k, v in ROOM.modes.items()]
+            self._send(200, "application/json", json.dumps(out).encode("utf-8"))
         elif path == "/api/chats":
             self._send(200, "application/json", json.dumps(ROOM.list_chats()).encode("utf-8"))
         elif path == "/api/chats.txt":
@@ -531,6 +698,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/send":
             ok, msg = ROOM.send_user_message(body.get("text", ""), body.get("members"))
             self._send(200 if ok else 409, "application/json", json.dumps({"ok": ok, "msg": msg}).encode("utf-8"))
+        elif path == "/api/mode":
+            ok, msg = ROOM.set_mode(body.get("mode", ""))
+            self._send(200 if ok else 400, "application/json", json.dumps({"ok": ok, "msg": msg}).encode("utf-8"))
         elif path == "/api/clear":
             ROOM.clear()
             self._send(200, "application/json", b'{"ok":true}')
@@ -546,7 +716,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"Winter Cluster Chat Room listening on :{PORT} (RG556={RG556_URL}, Pi3B={PI3B_URL})", flush=True)
+    print(f"Winter Cluster Chat Room listening on :{PORT} (RG556={RG556_URL}, Pi3B={PI3B_URL}, modes={list(ROOM.modes.keys())})", flush=True)
     srv.serve_forever()
 
 
