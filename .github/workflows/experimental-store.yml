@@ -6,6 +6,8 @@ on:
     paths:
       - 'experimental/**'
       - 'pc_tools/build_experimental_catalog.py'
+  schedule:
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -30,6 +32,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --tag experimental \
             --dir experimental \
+            --merge-upstream \
             --out dist_exp/apps.json
           for d in experimental/*/; do
             name="$(basename "$d")"

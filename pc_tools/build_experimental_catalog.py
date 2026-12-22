@@ -19,10 +19,12 @@ import argparse
 import hashlib
 import json
 import struct
+import urllib.request
 from pathlib import Path
 
 PAPP_MAGIC = 0x32504150      # "PAP2"
 MANIFEST_MAGIC = 0x464E414D  # "MANF"
+UPSTREAM_URL = "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/apps.json"
 
 
 def sha256_file(path: Path) -> str:
@@ -51,10 +53,15 @@ def parse_papp_manifest(path: Path) -> dict[str, str]:
     return {"id": app_id, "name": name, "version": version or "0.1.0"}
 
 
-def build_catalog(exp_dir: Path, repo: str, tag: str, out_path: Path) -> dict:
+def fetch_upstream(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "winter-os-catalog/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def build_catalog(exp_dir: Path, repo: str, tag: str, out_path: Path, upstream_url: str | None = None) -> dict:
     base = f"https://github.com/{repo}/releases/download/{tag}/"
-    apps: list[dict] = []
-    community: list[dict] = []
+    exp_apps: list[dict] = []
 
     for sub in sorted(exp_dir.iterdir()):
         if not sub.is_dir() or sub.name.startswith("_"):
@@ -96,22 +103,35 @@ def build_catalog(exp_dir: Path, repo: str, tag: str, out_path: Path) -> dict:
             "license": meta.get("license", "MIT"),
             "source": meta.get("source", f"https://github.com/{repo}"),
         }
-        apps.append(entry)
-        community.append(dict(entry, folder="Experimental"))
+        exp_apps.append(entry)
 
-    catalog = {
-        "format": 1,
-        "channel": "experimental",
-        "repo": repo,
-        "tag": tag,
-        "folders": {
-            "Experimental": {"icon": base + "folder_experimental.png"},
-            "Tools": {"icon": base + "folder_tools.png"},
-            "Games": {"icon": base + "folder_games.png"},
-        },
-        "apps": apps,
-        "community": community,
-    }
+    if upstream_url:
+        catalog = fetch_upstream(upstream_url)
+        folders = catalog.setdefault("folders", {})
+        folders["Experimental"] = {"icon": base + "folder_experimental.png"}
+        up_apps = catalog.setdefault("apps", [])
+        exp_ids = {a["id"] for a in exp_apps}
+        # Keep upstream apps (dropping any duplicate ID overridden by Experimental) + append Experimental
+        merged_apps = [a for a in up_apps if a.get("id") not in exp_ids] + exp_apps
+        catalog["apps"] = merged_apps
+        catalog["channel"] = "upstream+experimental"
+        catalog["experimental_repo"] = repo
+        catalog["experimental_tag"] = tag
+    else:
+        catalog = {
+            "format": 1,
+            "channel": "experimental",
+            "repo": repo,
+            "tag": tag,
+            "folders": {
+                "Experimental": {"icon": base + "folder_experimental.png"},
+                "Tools": {"icon": base + "folder_tools.png"},
+                "Games": {"icon": base + "folder_games.png"},
+            },
+            "apps": exp_apps,
+            "community": [dict(a, folder="Experimental") for a in exp_apps],
+        }
+
     out_path.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
     return catalog
 
@@ -122,14 +142,14 @@ def main() -> int:
     ap.add_argument("--repo", default="phirzcol/winter-os", help="GitHub owner/repo")
     ap.add_argument("--tag", default="experimental", help="GitHub Release tag")
     ap.add_argument("--out", default="experimental/apps.json", help="Output apps.json path")
+    ap.add_argument("--merge-upstream", action="store_true", help="Merge official upstream P4 Launcher catalog")
+    ap.add_argument("--upstream-url", default=UPSTREAM_URL, help="Upstream apps.json URL")
     args = ap.parse_args()
 
     exp_dir = Path(args.dir).resolve()
     out_path = Path(args.out).resolve()
-    cat = build_catalog(exp_dir, args.repo, args.tag, out_path)
-    print(f"Wrote {out_path} with {len(cat['apps'])} experimental apps:")
-    for a in cat["apps"]:
-        print(f"  - {a['name']} ({a['id']} v{a['version']}) [{a['size']:,} B] sha256={a['sha256'][:12]}...")
+    cat = build_catalog(exp_dir, args.repo, args.tag, out_path, args.upstream_url if args.merge_upstream else None)
+    print(f"Wrote {out_path} (channel={cat.get('channel')}, apps={len(cat.get('apps', []))}, community={len(cat.get('community', []))}, folders={len(cat.get('folders', {}))})")
     return 0
 
 
