@@ -1,0 +1,8 @@
+{
+    "author":  "Winter Cluster",
+    "description":  "High-speed Pi 3B turbo framebuffer display client over Wi-Fi or USB-NCM",
+    "category":  "tools",
+    "folder":  "Experimental",
+    "license":  "MIT",
+    "source":  "https://github.com/YOUR_GH_USER/winter-os"
+}

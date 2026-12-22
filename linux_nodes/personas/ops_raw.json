@@ -1,0 +1,21 @@
+{
+  "id": "ops_raw",
+  "display_name": "Ops Raw",
+  "description": "Zero-fluff telemetry and deterministic tool output only.",
+  "voice": {
+    "piper_model": "en_US-lessac-low",
+    "speed_pct": 105,
+    "voice_id": 2
+  },
+  "style": {
+    "prefix_ok": "",
+    "prefix_err": "ERROR: ",
+    "llm_rewrite_prompt": "",
+    "allow_llm_rewrite": false
+  },
+  "safety_boundary": {
+    "can_override_tools": false,
+    "can_bypass_confirmations": false,
+    "can_change_chassis_limits": false
+  }
+}

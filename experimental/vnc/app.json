@@ -1,0 +1,8 @@
+{
+    "author":  "Winter Cluster",
+    "description":  "Dynamic-resolution 16-bit VNC viewer with PulseAudio TCP audio streaming",
+    "category":  "tools",
+    "folder":  "Experimental",
+    "license":  "MIT",
+    "source":  "https://github.com/YOUR_GH_USER/winter-os"
+}

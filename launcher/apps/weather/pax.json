@@ -1,0 +1,7 @@
+{
+  "id": "tool.weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "category": "Tools",
+  "description": "Cyber-Slate Weather & 5-Day Forecast (Open-Meteo + wttr.in, no API key needed) with Cluster Voice Readout"
+}

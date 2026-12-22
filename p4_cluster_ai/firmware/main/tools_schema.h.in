@@ -1,0 +1,2 @@
+#pragma once
+#define ND_TOOLS_JSON "@ND_SCHEMA_ESC@"

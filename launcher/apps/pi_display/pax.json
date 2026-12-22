@@ -1,0 +1,7 @@
+{
+  "id": "tool.pi_display",
+  "name": "Pi Display",
+  "version": "1.0.0",
+  "category": "Tools",
+  "description": "High-FPS Hardware-JPEG wired display + Audio + Touch/HID for Pi3B-Brain"
+}

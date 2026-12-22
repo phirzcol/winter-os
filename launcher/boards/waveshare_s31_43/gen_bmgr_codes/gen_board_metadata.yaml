@@ -1,0 +1,131 @@
+version: 1
+board: esp32_s31_touch_lcd_4_3c
+chip: esp32s31
+
+devices:
+  display_lcd:
+    type: display_lcd
+    sub_type: rgb
+    io:
+      hsync_gpio_num: 44
+      vsync_gpio_num: 45
+      de_gpio_num: 43
+      pclk_gpio_num: 40
+      data_gpio_nums: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 33, 34, 35, 36]
+
+  lcd_touch:
+    type: lcd_touch
+    sub_type: i2c
+    peripherals:
+    - i2c_master
+    dependencies:
+      espressif/esp_lcd_touch_gt911: '*'
+    io:
+      rst_gpio_num: 46
+      int_gpio_num: 2
+
+  lcd_brightness:
+    type: ledc_ctrl
+    peripherals:
+    - ledc_backlight
+
+  sdcard_power_ctrl:
+    type: power_ctrl
+    sub_type: gpio
+    peripherals:
+    - gpio_sd_power
+
+  fs_sdcard:
+    type: fs_fat
+    sub_type: sdmmc
+    io:
+      clk: 24
+      cmd: 25
+      d0: 20
+      d1: 21
+      d2: 22
+      d3: 23
+
+  audio_dac:
+    type: audio_codec
+    peripherals:
+    - gpio_power_amp
+    - i2s_audio_out
+    - i2c_master
+
+  audio_adc:
+    type: audio_codec
+    peripherals:
+    - i2s_audio_in
+    - i2c_master
+
+  rtc_pcf85063:
+    type: custom
+    peripherals:
+    - i2c_master
+
+  imu_qmi8658:
+    type: custom
+    peripherals:
+    - i2c_master
+
+  bat_bq27220:
+    type: custom
+    peripherals:
+    - i2c_master
+
+  canfd:
+    type: custom
+
+peripherals:
+  i2c_master:
+    type: i2c
+    role: master
+    io:
+      sda_io_num: 0
+      scl_io_num: 1
+
+  i2s_audio_out:
+    type: i2s
+    role: master
+    format: std-out
+    io:
+      bclk: 37
+      ws: 38
+      dout: 39
+      din: 42
+
+  i2s_audio_in:
+    type: i2s
+    role: master
+    format: std-in
+    io:
+      bclk: 37
+      ws: 38
+      dout: 39
+      din: 42
+
+  ledc_backlight:
+    type: ledc
+    io:
+      gpio_num: 47
+
+  gpio_sd_power:
+    type: gpio
+    role: io
+    io:
+      pin: 56
+
+  gpio_power_amp:
+    type: gpio
+    role: io
+    io:
+      pin: 57
+
+  uart_rs485:
+    type: uart
+    io:
+      tx_io_num: 6
+      rx_io_num: 7
+      rts_io_num: 61
+board_path: E:\ESP32_S31\examples\esp-idf\13_comprehensive_test\managed_components\waveshare__waveshare_boards\boards\esp32_s31_touch_lcd_4_3c

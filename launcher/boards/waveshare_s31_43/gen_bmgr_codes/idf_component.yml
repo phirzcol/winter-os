@@ -1,0 +1,5 @@
+dependencies:
+  espressif/esp_board_manager: "0.7.6"
+  espressif/esp_codec_dev: "2.0.0-beta5"
+  espressif/esp_lcd_touch: "1.2.1"
+  espressif/esp_lcd_touch_gt911: "1.2.2"

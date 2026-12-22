@@ -1,0 +1,7 @@
+{
+  "id": "tool.vnc",
+  "name": "VNC Viewer",
+  "version": "1.0.0",
+  "category": "Tools",
+  "description": "Dynamic-resolution VNC + Audio viewer for Pi3B-Brain and LAN desktops"
+}

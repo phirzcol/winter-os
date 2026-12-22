@@ -1,0 +1,14 @@
+dependencies:
+  idf: ">=5.5"
+  espressif/cjson:
+    version: "1.7.19~2"
+    rules:
+      - if: "idf_version >=6.0"
+  espressif/esp_codec_dev: "1.5.11"
+  espressif/esp_lcd_ek79007: ">=1.0.4"
+  espressif/esp_wifi_remote: "1.6.5"
+  espressif/esp_hosted: "2.12.13"
+  espressif/eppp_link: "1.1.6"
+  espressif/esp_serial_slave_link: "1.1.2"
+  espressif/cmake_utilities: "0.5.3"
+  espressif/wifi_remote_over_eppp: "0.3.3"

@@ -1,0 +1,27 @@
+menu "Winter/Tessa Compute Cluster (lx_cluster)"
+
+    config LX_CLUSTER_EPPP_AUTO
+        bool "Auto-enable EPPP UART IP link at boot"
+        default n
+        help
+            Automatically start the EPPP UART IP transport on boot (e.g. for
+            Wi-Fi-less ESP32-P4-Pico compute nodes). Can still be overridden in NVS.
+
+    config LX_CLUSTER_EPPP_DEFAULT_ROLE
+        int "Default EPPP role (0 = Host/Server 192.168.11.1, 1 = Client 192.168.11.2)"
+        range 0 1
+        default 0
+
+    config LX_CLUSTER_EPPP_DEFAULT_TX
+        int "Default EPPP UART1 TX GPIO"
+        default 21
+
+    config LX_CLUSTER_EPPP_DEFAULT_RX
+        int "Default EPPP UART1 RX GPIO"
+        default 22
+
+    config LX_CLUSTER_EPPP_DEFAULT_BAUD
+        int "Default EPPP UART1 baud rate"
+        default 2000000
+
+endmenu

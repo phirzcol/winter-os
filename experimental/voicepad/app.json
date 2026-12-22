@@ -1,0 +1,8 @@
+{
+    "author":  "Winter Cluster",
+    "description":  "Offline Whisper STT + Piper TTS voice assistant linked to Cluster Brain",
+    "category":  "tools",
+    "folder":  "Experimental",
+    "license":  "MIT",
+    "source":  "https://github.com/YOUR_GH_USER/winter-os"
+}

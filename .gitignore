@@ -1,0 +1,49 @@
+# Build outputs & ESP-IDF generated artifacts
+build/
+build_*/
+managed_components/
+sdkconfig
+sdkconfig.old
+sdkconfig.waveshare_*
+dependencies.lock.bak
+*.o
+*.obj
+*.a
+*.elf
+*.map
+*.bin
+!experimental/**/*.papp
+
+# Python / Virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+.voice_venv/
+venv/
+
+# Large models, OS images, and tarballs (download via README scripts)
+*.gguf
+*.cact
+*.onnx
+*.img
+*.img.xz
+*.tar.gz
+*.zip
+*.wav
+*.mp3
+
+# Local secrets & machine-specific config
+.env
+.env.local
+cluster_tokens.json
+wifi.txt
+wifi_src.txt
+devlink.txt
+*.passwd
+
+# Logs & OS junk
+*.log
+*.bak
+.DS_Store
+Thumbs.db
+NUL

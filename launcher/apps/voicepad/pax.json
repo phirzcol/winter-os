@@ -1,0 +1,15 @@
+{
+  "name": "voicepad",
+  "title": "VoicePad",
+  "version": "1.0.0",
+  "description": "Hybrid Cluster Voice Dictator & Neural TTS Reader based on muEdit. Uses Whisper-Tiny STT and Piper Neural TTS when PC/Chromebook/Atom host is online, or standalone ESP32 cluster fallback with cross-board microphone sharing.",
+  "author": "Winter & Tessa Cluster",
+  "category": "Tool",
+  "license": "GPL-3.0-or-later",
+  "canvas": true,
+  "build": "lvgl",
+  "native_papp2": {
+    "build_script": "build.py",
+    "entry_source": "main.c"
+  }
+}

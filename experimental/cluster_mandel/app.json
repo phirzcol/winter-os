@@ -1,0 +1,8 @@
+{
+    "author":  "Winter Cluster",
+    "description":  "Distributed ESP32-P4/S31 cluster Mandelbrot fractal benchmark and visualizer",
+    "category":  "tools",
+    "folder":  "Experimental",
+    "license":  "MIT",
+    "source":  "https://github.com/YOUR_GH_USER/winter-os"
+}
