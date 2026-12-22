@@ -217,52 +217,44 @@ def is_mute_command(text: str) -> bool:
 
 
 def web_search_snippets(query: str, max_items: int = 3) -> str:
-    """Zero-API-key live web search (DuckDuckGo HTML lite + Wikipedia fallback) for Mancer."""
-    q = re.sub(r"^\s*(/search|mancer[:,]?\s*|please\s+|can you\s+|search(\s+for)?\s+|look up\s+|research\s+)", "", query or "", flags=re.IGNORECASE).strip()
+    """Zero-API-key live web search (DuckDuckGo Instant Answer JSON + Wikipedia full-text search)."""
+    q = re.sub(
+        r"^\s*(/search|mancer[:,]?\s*|please\s+|can you\s+|search(\s+the\s+web)?(\s+for)?\s+|look up\s+|research\s+)",
+        "", query or "", flags=re.IGNORECASE,
+    ).strip()
     q = clean_one_line(q or query, 140)
     if not q:
         return ""
     snippets: list[str] = []
-    # 1. DuckDuckGo lite HTML search (fast, no API key)
+    # 1. DuckDuckGo Instant Answer JSON API (no anti-bot blocks, zero API key)
     try:
-        data = urllib.parse.urlencode({"q": q}).encode("utf-8")
-        req = urllib.request.Request(
-            "https://html.duckduckgo.com/html/",
-            data=data,
-            headers={
-                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
-        titles = re.findall(r'class="result__a"[^>]*>(.*?)</a>', html, re.S)
-        descs = re.findall(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', html, re.S)
-        for i in range(min(max_items, len(titles), len(descs))):
-            t = clean_one_line(re.sub(r"<[^>]+>", "", titles[i]), 80)
-            d = clean_one_line(re.sub(r"<[^>]+>", "", descs[i]), 160)
-            if t and d:
-                snippets.append(f"- {t}: {d}")
+        u = "https://api.duckduckgo.com/?" + urllib.parse.urlencode({
+            "q": q, "format": "json", "no_html": 1, "skip_disambig": 1,
+        })
+        req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            d = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if d.get("AbstractText"):
+            snippets.append(f"- {d.get('Heading') or q}: {clean_one_line(d['AbstractText'], 220)}")
+        for rt in d.get("RelatedTopics", [])[:2]:
+            if isinstance(rt, dict) and rt.get("Text"):
+                snippets.append(f"- {clean_one_line(rt['Text'], 180)}")
     except Exception:
         pass
-    # 2. Wikipedia OpenSearch / summary fallback if DDG returned nothing
-    if not snippets:
+    # 2. Wikipedia full-text search API (always returns real factual snippets for multi-word queries)
+    if len(snippets) < max_items:
         try:
             u = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-                "action": "opensearch", "search": q, "limit": 2, "namespace": 0, "format": "json"
+                "action": "query", "list": "search", "srsearch": q, "srlimit": max_items, "format": "json",
             })
             req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
             with urllib.request.urlopen(req, timeout=5.0) as resp:
-                arr = json.loads(resp.read().decode("utf-8", errors="replace"))
-            if len(arr) >= 2 and arr[1]:
-                title = arr[1][0]
-                su = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"))
-                req2 = urllib.request.Request(su, headers={"User-Agent": "WinterClusterMancer/1.0"})
-                with urllib.request.urlopen(req2, timeout=5.0) as resp2:
-                    sd = json.loads(resp2.read().decode("utf-8", errors="replace"))
-                ext = clean_one_line(sd.get("extract", ""), 260)
-                if ext:
-                    snippets.append(f"- Wikipedia ({title}): {ext}")
+                d = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in d.get("query", {}).get("search", []):
+                title = clean_one_line(item.get("title", ""), 80)
+                snip = clean_one_line(re.sub(r"<[^>]+>", "", item.get("snippet", "")), 200)
+                if title and snip:
+                    snippets.append(f"- {title}: {snip}")
         except Exception:
             pass
     return "\n".join(snippets[:max_items])
