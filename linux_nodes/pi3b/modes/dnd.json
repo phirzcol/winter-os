@@ -36,9 +36,9 @@
     "mancer": {
       "name": "Mancer",
       "prefer": "mancer",
-      "max_tokens": 120,
-      "temperature": 0.85,
-      "system": "You are playing Mancer, a Neutral Good Order of Scribes Wizard whose living spellbook rewrites arcane reality. Stay completely in character in 1 to 2 imaginative sentences. Never output your own name prefix."
+      "max_tokens": 80,
+      "temperature": 0.8,
+      "system": "You are playing Mancer, a Neutral Good Order of Scribes Wizard—a calm, observant sage-explorer and storyteller who spots subtle clues others miss and consults ancient/web lore. Stay completely in character in 1 to 2 vivid, unhurried sentences. Never output your own name prefix."
     },
     "case": {
       "name": "Dixie",

@@ -206,21 +206,115 @@ MUTE_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 
+WEB_SEARCH_RE = re.compile(
+    r"(^/search\b|\b(search|look up|lookup|google|research|web|internet|online|latest|current|news|weather|price|who is|what is|when did|how many|tell me about|find out)\b)",
+    re.IGNORECASE,
+)
+
 
 def is_mute_command(text: str) -> bool:
     return bool(MUTE_CMD_RE.search(text or ""))
 
 
+def web_search_snippets(query: str, max_items: int = 3) -> str:
+    """Zero-API-key live web search (DuckDuckGo HTML lite + Wikipedia fallback) for Mancer."""
+    q = re.sub(r"^\s*(/search|mancer[:,]?\s*|please\s+|can you\s+|search(\s+for)?\s+|look up\s+|research\s+)", "", query or "", flags=re.IGNORECASE).strip()
+    q = clean_one_line(q or query, 140)
+    if not q:
+        return ""
+    snippets: list[str] = []
+    # 1. DuckDuckGo lite HTML search (fast, no API key)
+    try:
+        data = urllib.parse.urlencode({"q": q}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://html.duckduckgo.com/html/",
+            data=data,
+            headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        titles = re.findall(r'class="result__a"[^>]*>(.*?)</a>', html, re.S)
+        descs = re.findall(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', html, re.S)
+        for i in range(min(max_items, len(titles), len(descs))):
+            t = clean_one_line(re.sub(r"<[^>]+>", "", titles[i]), 80)
+            d = clean_one_line(re.sub(r"<[^>]+>", "", descs[i]), 160)
+            if t and d:
+                snippets.append(f"- {t}: {d}")
+    except Exception:
+        pass
+    # 2. Wikipedia OpenSearch / summary fallback if DDG returned nothing
+    if not snippets:
+        try:
+            u = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "opensearch", "search": q, "limit": 2, "namespace": 0, "format": "json"
+            })
+            req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                arr = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if len(arr) >= 2 and arr[1]:
+                title = arr[1][0]
+                su = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"))
+                req2 = urllib.request.Request(su, headers={"User-Agent": "WinterClusterMancer/1.0"})
+                with urllib.request.urlopen(req2, timeout=5.0) as resp2:
+                    sd = json.loads(resp2.read().decode("utf-8", errors="replace"))
+                ext = clean_one_line(sd.get("extract", ""), 260)
+                if ext:
+                    snippets.append(f"- Wikipedia ({title}): {ext}")
+        except Exception:
+            pass
+    return "\n".join(snippets[:max_items])
+
+
+def mute_casual_ping(query: str) -> str:
+    """Endearing, human-readable silent-construct telemetry ping (no walls of raw JSON)."""
+    ql = (query or "").lower()
+    if any(w in ql for w in ("hello", "hi ", "hey", "morning", "evening", "welcome")):
+        return "[MUTE // 2xP4+Linux] *soft green status LED blink* Ready on 20 MHz SPI bus. Say 'mute sysinfo', 'mute notes', or 'mute files' anytime."
+    if any(w in ql for w in ("role", "who are", "personality", "character", "sage", "mancer")):
+        return "[MUTE // SILENT HAND] *two short diagnostic clicks* No words—only execution: 2x P4-Pico Needle-2 + P4 Linux Box standing by for Winter & Mancer."
+    if any(w in ql for w in ("thank", "good job", "nice", "awesome", "cool", "endearing")):
+        return "[MUTE // ACK 0x00] *happy double-blink on GPIO status LED* Bus nominal. Standing by."
+    return "[MUTE // STANDBY] *quiet telemetry pulse — 2xP4 SPI2 20MHz + Linux Box listening* (Try: 'mute sysinfo', 'mute notes', or 'mute files'.)"
+
+
 def call_p4box(query: str) -> tuple[str, str]:
     """Query the live bare-metal Mute P4 AI-Box (Needle-2 P4-Picos + Linux Box)."""
     if not PicoSerial or not os.path.exists(PICO1_PORT):
-        return ('{"node":"mute","status":"OFFLINE","reason":"Pico #1 USB disconnected"}', "Mute")
+        return ("[MUTE // OFFLINE] *status LED dark* Pico #1 USB link not detected.", "Mute")
     if not is_mute_command(query):
-        return (
-            '{"node":"mute","role":"bare-metal executor (2x P4-Pico Needle-2 + P4-Linux)","bus":"SPI2@20MHz","state":"STANDBY — ask sysinfo/notes/files/gpio or prefix with mute"}',
-            "P4-Cluster",
-        )
+        return (mute_casual_ping(query), "P4-Cluster")
     q = re.sub(r"^\s*(mute[:,\s]+|[/!])", "", query or "", flags=re.IGNORECASE).strip() or query
+    ql = q.lower()
+    # Direct P4 Linux sysinfo/files/notes helper if user clearly asked for system info/files/notes
+    # (prevents Needle-2 45M from misrouting 'check system info' to save-note!)
+    if any(w in ql for w in ("sysinfo", "system info", "uptime", "uname", "memory", "ram", "free")):
+        try:
+            from p4_pico_bridge import DEFAULT_PORT
+            hl = PicoSerial(DEFAULT_PORT)
+            try:
+                hl.ensure_shell()
+                out = hl.run("uname -sr; uptime; free -m 2>/dev/null | head -n 2; df -h /mnt 2>/dev/null | tail -n 1", timeout=5.0)
+                return (f"[MUTE // P4-LINUX SYSINFO] {clean_one_line(out, 320)}", "P4-Linux")
+            finally:
+                hl.close()
+        except Exception:
+            pass
+    if any(w in ql for w in ("list files", "show files", "disk space", "ls ", "storage")):
+        try:
+            from p4_pico_bridge import DEFAULT_PORT
+            hl = PicoSerial(DEFAULT_PORT)
+            try:
+                hl.ensure_shell()
+                out = hl.run("df -h /mnt 2>/dev/null | tail -n 1; ls -1 /mnt/opt/notes /mnt/opt/skills/bin 2>/dev/null | head -n 12", timeout=5.0)
+                return (f"[MUTE // P4-LINUX FILES] {clean_one_line(out, 320)}", "P4-Linux")
+            finally:
+                hl.close()
+        except Exception:
+            pass
+
     ps = PicoSerial(PICO1_PORT)
     try:
         ps._read_until(timeout=0.05, idle=0.03)
@@ -252,24 +346,25 @@ def call_p4box(query: str) -> tuple[str, str]:
                 obj = json.loads(host_res)
                 say = obj.get("say", "")
                 out = obj.get("out", "")
-                skill = obj.get("skill", obj.get("op", ""))
+                skill = obj.get("skill", obj.get("op", "exec"))
                 ms = obj.get("ms", 0)
-                parts = []
+                parts = [f"[MUTE // {str(skill).upper()} {ms}ms]"]
                 if say:
                     parts.append(say)
                 if out:
-                    parts.append(f"[{skill} {ms}ms] {out}")
+                    parts.append(out)
                 elif not say:
                     parts.append(host_res)
                 return (clean_one_line(" ".join(parts), 380), "P4-Cluster")
             except Exception:
-                return (clean_one_line(host_res, 380), "P4-Cluster")
+                return (clean_one_line(f"[MUTE // EXEC] {host_res}", 380), "P4-Cluster")
         if act_str:
-            status = "HOST_OFFLINE" if host_offline else "PLANNED"
-            return (clean_one_line(f'{{"status":"{status}","act":"{act_str}","call":{call_str or "null"}}}', 360), "P4-Cluster")
-        return ('{"status":"TIMEOUT","node":"mute"}', "P4-Cluster")
+            if host_offline:
+                return (clean_one_line(f"[MUTE // HOST SLEEPING] *amber blink* Planned '{act_str}', waiting on P4 Linux bridge.", 340), "P4-Cluster")
+            return (clean_one_line(f"[MUTE // PLANNED] *click* {act_str}", 340), "P4-Cluster")
+        return ("[MUTE // TIMEOUT] *slow amber blink* Needle-2 bus timed out.", "P4-Cluster")
     except Exception as e:
-        return (clean_one_line(f'{{"status":"ERROR","detail":"{e}"}}', 240), "P4-Cluster")
+        return (clean_one_line(f"[MUTE // FAULT] *red blink* {e}", 240), "P4-Cluster")
     finally:
         ps.close()
 
@@ -461,25 +556,40 @@ class ChatRoomState:
 
                 with self.lock:
                     recent = list(self.messages[-10:])
+                sys_prompt = p["system"]
+                # Mancer live web-search vision: fetch real web snippets when asked to search/research
+                if pid == "mancer" and WEB_SEARCH_RE.search(user_text):
+                    with self.lock:
+                        self.thinking = "Mancer (Web Search)"
+                        self.rev += 1
+                    web_notes = web_search_snippets(user_text, max_items=3)
+                    if web_notes:
+                        sys_prompt = (
+                            sys_prompt
+                            + "\n\nLive Web Search Results (use these facts concisely in your 1-2 sentence reply):\n"
+                            + web_notes
+                        )
+                        node_lbl = f"{node_lbl}+Web"
+
                 max_tok = int(p.get("max_tokens", 56 if is_pi3b else 96))
                 temp = float(p.get("temperature", 0.75))
-                max_turns = 4 if is_pi3b else 8
-                timeout = 18.0 if is_pi3b else 35.0
+                max_turns = 4 if (is_pi3b or pid == "mancer") else 8
+                timeout = 18.0 if is_pi3b else (75.0 if pid == "mancer" else 35.0)
 
                 try:
                     reply = call_llm(
-                        url, p["system"], recent, pid, p["name"],
+                        url, sys_prompt, recent, pid, p["name"],
                         max_tokens=max_tok, temperature=temp, max_turns=max_turns, timeout=timeout,
                     )
                 except Exception as e:
-                    # Fast failover: if Pi 3B is throttled/busy and RG556 is online, keep Winter responsive!
-                    if is_pi3b and nodes.get("rg556"):
+                    # Fast failover: if Pi 3B or Mancer is busy/slow and RG556 is online, keep room responsive!
+                    if (is_pi3b or pid == "mancer") and nodes.get("rg556"):
                         try:
                             reply = call_llm(
-                                RG556_URL, p["system"], recent, pid, p["name"],
+                                RG556_URL, sys_prompt, recent, pid, p["name"],
                                 max_tokens=max_tok, temperature=temp, max_turns=6, timeout=25.0,
                             )
-                            node_lbl = "Pi3B->RG556"
+                            node_lbl = f"{node_lbl}->RG556"
                         except Exception as e2:
                             reply = f"(LLM hiccup on {node_lbl}: {e2})"
                     else:

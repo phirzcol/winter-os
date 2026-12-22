@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -98,6 +99,56 @@ def local_stats() -> dict:
     }
 
 
+def web_search_snippets(query: str, max_items: int = 3) -> list[dict]:
+    """Zero-API-key live web search (DuckDuckGo HTML lite + Wikipedia fallback)."""
+    q = re.sub(r"^\s*(/search|search(\s+for)?\s+|look up\s+|research\s+)", "", query or "", flags=re.IGNORECASE).strip()
+    q = re.sub(r"\s+", " ", q)[:140]
+    if not q:
+        return []
+    out: list[dict] = []
+    try:
+        data = urllib.parse.urlencode({"q": q}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://html.duckduckgo.com/html/",
+            data=data,
+            headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        titles = re.findall(r'class="result__a"[^>]*>(.*?)</a>', html, re.S)
+        descs = re.findall(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', html, re.S)
+        for i in range(min(max_items, len(titles), len(descs))):
+            t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", titles[i])).strip()[:90]
+            d = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", descs[i])).strip()[:180]
+            if t and d:
+                out.append({"title": t, "snippet": d})
+    except Exception:
+        pass
+    if not out:
+        try:
+            u = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "opensearch", "search": q, "limit": 2, "namespace": 0, "format": "json"
+            })
+            req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                arr = json.loads(resp.read().decode("utf-8", "replace"))
+            if len(arr) >= 2 and arr[1]:
+                title = arr[1][0]
+                su = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"))
+                req2 = urllib.request.Request(su, headers={"User-Agent": "WinterClusterMancer/1.0"})
+                with urllib.request.urlopen(req2, timeout=5.0) as resp2:
+                    sd = json.loads(resp2.read().decode("utf-8", "replace"))
+                ext = re.sub(r"\s+", " ", sd.get("extract", "")).strip()[:280]
+                if ext:
+                    out.append({"title": f"Wikipedia: {title}", "snippet": ext})
+        except Exception:
+            pass
+    return out
+
+
 def proxy_chatroom(path: str, method: str = "GET", body: bytes | None = None, ctype: str | None = None):
     global _active_chatroom
     candidates = [_active_chatroom] + [u for u in CHATROOM_URLS if u != _active_chatroom]
@@ -160,7 +211,7 @@ input[type=text],textarea{flex:1;padding:11px 14px;border-radius:8px;border:2px 
   <div class="tabs">
     <button class="tab active" onclick="showTab('chat',this)">Cluster Chat</button>
     <button class="tab" onclick="showTab('nodes',this)">Nodes &amp; Status</button>
-    <button class="tab" onclick="showTab('direct',this)">Mancer CodePad (Offline)</button>
+    <button class="tab" onclick="showTab('direct',this)">Mancer Sage &amp; WebPad</button>
   </div>
   <span id="hdrStatus" class="pill">Connecting...</span>
 </header>
@@ -192,8 +243,9 @@ input[type=text],textarea{flex:1;padding:11px 14px;border-radius:8px;border:2px 
       <button onclick="quickSend('Hey team, report your status and role!')">Say Hi!</button>
       <button onclick="quickSend('You enter a rain-soaked neon tavern. A hooded courier slides an encrypted datachip onto your table. What do you do?')">D&amp;D Quest</button>
       <button onclick="rollD20()">Roll d20</button>
+      <button onclick="quickSend('Mancer, search the web for ESP32-P4 RISC-V PIE SIMD specs')">Mancer Web Search</button>
       <button onclick="quickSend('mute check system info')">Mute Sysinfo</button>
-      <button onclick="quickSend('mute show my notes')">Mute Notes</button>
+      <button onclick="quickSend('mute list files')">Mute Files</button>
     </div>
     <footer>
       <input id="inp" type="text" placeholder="Message the cluster (Enter to send)..." onkeydown="if(event.key==='Enter')sendMsg()">
@@ -210,17 +262,18 @@ input[type=text],textarea{flex:1;padding:11px 14px;border-radius:8px;border:2px 
     <div id="nodeGrid" class="grid"></div>
   </section>
 
-  <!-- TAB 3: DIRECT MANCER CODEPAD -->
+  <!-- TAB 3: DIRECT MANCER SAGE & WEBPAD -->
   <section id="tab-direct" class="view">
     <div class="toolbar">
-      <strong>Direct Mancer Scratchpad (Local Qwen2.5-Coder-1.5B on :8082 — works 100% offline)</strong>
+      <strong>Mancer Sage &amp; WebPad (Local Qwen2.5-Coder-1.5B on :8082)</strong>
+      <label class="cb" style="margin-left:12px"><input type="checkbox" id="cb_web" checked> Live Web Search</label>
       <button style="margin-left:auto" onclick="clearDirect()">Clear</button>
     </div>
     <div id="directLog">
-      <div class="msg system"><div class="meta">[MANCER LOCAL]</div>Ask Mancer directly for C, Python, ESP32-P4 `.papp` snippets, bash scripts, or notes even without Pi 3B or Wi-Fi.</div>
+      <div class="msg system"><div class="meta">[MANCER SAGE]</div>Calm, observant explorer &amp; coder. Toggle <strong>Live Web Search</strong> ON to research the live web, or turn it OFF for 100% offline coding &amp; storytelling.</div>
     </div>
     <footer>
-      <input id="directInp" type="text" placeholder="Ask Mancer (e.g. 'Write a C function to parse CSV in ESP-IDF')..." onkeydown="if(event.key==='Enter')sendDirect()">
+      <input id="directInp" type="text" placeholder="Ask Mancer to research a topic, spot clues, or write code..." onkeydown="if(event.key==='Enter')sendDirect()">
       <button class="pri" onclick="sendDirect()">Ask Mancer</button>
     </footer>
   </section>
@@ -379,14 +432,18 @@ async function sendDirect(){
   const el = document.getElementById('directLog');
   el.innerHTML += `<div class="msg you"><div class="meta">[YOU]</div><div>${txt.replace(/</g,'&lt;')}</div></div>`;
   const id = 'm_'+Date.now();
-  el.innerHTML += `<div class="msg" id="${id}"><div class="meta">[MANCER :8082]</div><div>Thinking...</div></div>`;
+  const useWeb = document.getElementById('cb_web').checked;
+  el.innerHTML += `<div class="msg" id="${id}"><div class="meta">[MANCER :8082${useWeb?' + WEB':''}]</div><div>${useWeb?'Searching the web & thinking...':'Thinking...'}</div></div>`;
   el.scrollTop = el.scrollHeight;
   try{
-    const r = await fetch('/api/mancer_direct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt,history:directHist.slice(-6)})});
+    const r = await fetch('/api/mancer_direct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:txt,web:useWeb,history:directHist.slice(-6)})});
     const d = await r.json();
     const reply = d.reply || d.error || 'No reply';
+    const srcHtml = (d.sources && d.sources.length)
+      ? '<div style="margin-top:8px;padding-top:6px;border-top:1px solid #374759;font-size:13px;color:#b2c2d4"><strong>Web Clues:</strong><br>' + d.sources.map(s=>`• ${String(s.title).replace(/</g,'&lt;')}: ${String(s.snippet).replace(/</g,'&lt;')}`).join('<br>') + '</div>'
+      : '';
     directHist.push({role:'user',content:txt},{role:'assistant',content:reply});
-    document.getElementById(id).innerHTML = `<div class="meta">[MANCER :8082] (${d.secs||0}s)</div><div style="white-space:pre-wrap">${String(reply).replace(/</g,'&lt;')}</div>`;
+    document.getElementById(id).innerHTML = `<div class="meta">[MANCER :8082${(d.sources&&d.sources.length)?' + WEB':''}] (${d.secs||0}s)</div><div style="white-space:pre-wrap">${String(reply).replace(/</g,'&lt;')}</div>${srcHtml}`;
   }catch(e){
     document.getElementById(id).innerHTML = `<div class="meta">[MANCER ERROR]</div><div>${e}</div>`;
   }
@@ -460,26 +517,34 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/mancer_direct":
             try:
                 req_d = json.loads(raw.decode("utf-8", "replace"))
-                msgs = [{
-                    "role": "system",
-                    "content": "You are Mancer, the pattern-weaver and coding assistant on the Winter Cluster laptop. Give crisp, practical answers and clean code.",
-                }]
-                for h in req_d.get("history", [])[-6:]:
+                user_q = req_d.get("text", "")
+                use_web = bool(req_d.get("web", False))
+                sources = web_search_snippets(user_q, max_items=3) if use_web else []
+                sys_txt = (
+                    "You are Mancer, the calm, observant sage-explorer, storyteller, and coder on the Winter Cluster laptop. "
+                    "Give crisp, observant, insightful answers and clean code."
+                )
+                if sources:
+                    sys_txt += "\n\nLive Web Search Results:\n" + "\n".join(
+                        f"- {s['title']}: {s['snippet']}" for s in sources
+                    )
+                msgs = [{"role": "system", "content": sys_txt}]
+                for h in req_d.get("history", [])[-4:]:
                     msgs.append({"role": h["role"], "content": h["content"]})
-                msgs.append({"role": "user", "content": req_d.get("text", "")})
+                msgs.append({"role": "user", "content": user_q})
                 payload = json.dumps({
                     "model": "local",
                     "messages": msgs,
-                    "temperature": 0.6,
-                    "max_tokens": 320,
+                    "temperature": 0.65,
+                    "max_tokens": 220,
                     "cache_prompt": True,
                 }).encode("utf-8")
                 t0 = time.monotonic()
-                _, _, resp = http_json(f"{MANCER_LLM_URL.rstrip('/')}/v1/chat/completions", "POST", payload, "application/json", timeout=90.0)
+                _, _, resp = http_json(f"{MANCER_LLM_URL.rstrip('/')}/v1/chat/completions", "POST", payload, "application/json", timeout=120.0)
                 dt = round(time.monotonic() - t0, 1)
                 data = json.loads(resp.decode("utf-8", "replace"))
                 reply = data["choices"][0]["message"]["content"].strip()
-                self._send(200, "application/json", json.dumps({"reply": reply, "secs": dt}).encode("utf-8"))
+                self._send(200, "application/json", json.dumps({"reply": reply, "secs": dt, "sources": sources}).encode("utf-8"))
             except Exception as e:
                 self._send(500, "application/json", json.dumps({"error": str(e)}).encode("utf-8"))
         else:
