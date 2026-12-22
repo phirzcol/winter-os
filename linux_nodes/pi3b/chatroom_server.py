@@ -201,14 +201,30 @@ def call_llm(
     return clean_one_line(txt, 380)
 
 
+MUTE_CMD_RE = re.compile(
+    r"(^[/!]|^\s*mute\b|\b(sysinfo|system info|uptime|disk|storage|files?|ls\b|cat\b|notes?|save note|read note|show note|gpio|led|pin|compile|p4cc|bash|exec|run |status|memory|ram|free|temp|persona|switch to|hardware|reboot|uname)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_mute_command(text: str) -> bool:
+    return bool(MUTE_CMD_RE.search(text or ""))
+
+
 def call_p4box(query: str) -> tuple[str, str]:
     """Query the live bare-metal Mute P4 AI-Box (Needle-2 P4-Picos + Linux Box)."""
     if not PicoSerial or not os.path.exists(PICO1_PORT):
-        return ("Mute offline (Pico #1 USB not connected).", "Mute")
+        return ('{"node":"mute","status":"OFFLINE","reason":"Pico #1 USB disconnected"}', "Mute")
+    if not is_mute_command(query):
+        return (
+            '{"node":"mute","role":"bare-metal executor (2x P4-Pico Needle-2 + P4-Linux)","bus":"SPI2@20MHz","state":"STANDBY — ask sysinfo/notes/files/gpio or prefix with mute"}',
+            "P4-Cluster",
+        )
+    q = re.sub(r"^\s*(mute[:,\s]+|[/!])", "", query or "", flags=re.IGNORECASE).strip() or query
     ps = PicoSerial(PICO1_PORT)
     try:
         ps._read_until(timeout=0.05, idle=0.03)
-        q = clean_one_line(query, 240)
+        q = clean_one_line(q, 240)
         os.write(ps.fd, (q + "\n").encode("ascii", errors="ignore"))
         t0 = time.monotonic()
         buf = ""
@@ -223,6 +239,7 @@ def call_p4box(query: str) -> tuple[str, str]:
         host_res = ""
         call_str = ""
         act_str = ""
+        host_offline = "HOST_OFFLINE" in buf or "HOST_TIMEOUT" in buf
         for ln in buf.replace("\r\n", "\n").splitlines():
             if ln.startswith("HOST_RES "):
                 host_res = ln[9:].strip()
@@ -248,10 +265,11 @@ def call_p4box(query: str) -> tuple[str, str]:
             except Exception:
                 return (clean_one_line(host_res, 380), "P4-Cluster")
         if act_str:
-            return (clean_one_line(f"Planned: {act_str} ({call_str})", 320), "P4-Cluster")
-        return ("Mute timed out waiting for tool call.", "P4-Cluster")
+            status = "HOST_OFFLINE" if host_offline else "PLANNED"
+            return (clean_one_line(f'{{"status":"{status}","act":"{act_str}","call":{call_str or "null"}}}', 360), "P4-Cluster")
+        return ('{"status":"TIMEOUT","node":"mute"}', "P4-Cluster")
     except Exception as e:
-        return (clean_one_line(f"Mute error: {e}", 240), "P4-Cluster")
+        return (clean_one_line(f'{{"status":"ERROR","detail":"{e}"}}', 240), "P4-Cluster")
     finally:
         ps.close()
 
