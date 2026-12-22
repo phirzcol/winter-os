@@ -147,7 +147,9 @@ def check_http_health(base_url: str, timeout: float = 1.2) -> bool:
     return False
 
 
-def build_messages(system_prompt: str, recent: list[dict], speaker_pid: str, max_turns: int) -> list[dict]:
+def build_messages(
+    system_prompt: str, recent: list[dict], speaker_pid: str, speaker_name: str, max_turns: int
+) -> list[dict]:
     """Build stable multi-turn OpenAI messages so llama-server reuses its KV prefix cache."""
     msgs: list[dict] = [{"role": "system", "content": system_prompt}]
     tail = [m for m in recent if m.get("sender") != "system"][-max_turns:]
@@ -158,8 +160,11 @@ def build_messages(system_prompt: str, recent: list[dict], speaker_pid: str, max
             msgs[-1]["content"] += "\n" + content
         else:
             msgs.append({"role": role, "content": content})
-    if msgs[-1]["role"] != "user":
-        msgs.append({"role": "user", "content": "Respond briefly in character (1-2 sentences, no name prefix)."})
+    cue = f"[Respond next strictly as {speaker_name} in 1-2 short, original sentences. Do not repeat other speakers.]"
+    if msgs[-1]["role"] == "user":
+        msgs[-1]["content"] += "\n" + cue
+    else:
+        msgs.append({"role": "user", "content": cue})
     return msgs
 
 
@@ -168,12 +173,13 @@ def call_llm(
     system_prompt: str,
     recent: list[dict],
     speaker_pid: str,
+    speaker_name: str,
     max_tokens: int = 90,
     temperature: float = 0.75,
     max_turns: int = 8,
     timeout: float = 35.0,
 ) -> str:
-    messages = build_messages(system_prompt, recent, speaker_pid, max_turns=max_turns)
+    messages = build_messages(system_prompt, recent, speaker_pid, speaker_name, max_turns=max_turns)
     payload = json.dumps({
         "model": "local",
         "messages": messages,
@@ -444,7 +450,7 @@ class ChatRoomState:
 
                 try:
                     reply = call_llm(
-                        url, p["system"], recent, pid,
+                        url, p["system"], recent, pid, p["name"],
                         max_tokens=max_tok, temperature=temp, max_turns=max_turns, timeout=timeout,
                     )
                 except Exception as e:
@@ -452,7 +458,7 @@ class ChatRoomState:
                     if is_pi3b and nodes.get("rg556"):
                         try:
                             reply = call_llm(
-                                RG556_URL, p["system"], recent, pid,
+                                RG556_URL, p["system"], recent, pid, p["name"],
                                 max_tokens=max_tok, temperature=temp, max_turns=6, timeout=25.0,
                             )
                             node_lbl = "Pi3B->RG556"
