@@ -100,53 +100,50 @@ def local_stats() -> dict:
 
 
 def web_search_snippets(query: str, max_items: int = 3) -> list[dict]:
-    """Zero-API-key live web search (DuckDuckGo HTML lite + Wikipedia fallback)."""
-    q = re.sub(r"^\s*(/search|search(\s+for)?\s+|look up\s+|research\s+)", "", query or "", flags=re.IGNORECASE).strip()
+    """Zero-API-key live web search (DuckDuckGo Instant Answer JSON + Wikipedia full-text search)."""
+    q = (query or "").strip()
+    for pat in (
+        r"^\s*/search\s*",
+        r"^\s*mancer[:,]?\s+",
+        r"^\s*(please|can you|could you)\s+",
+        r"^\s*(search(\s+the\s+web)?(\s+for)?|look\s+up|lookup|research|find\s+out(\s+about)?|tell\s+me\s+about)\s+",
+    ):
+        q = re.sub(pat, "", q, flags=re.IGNORECASE).strip()
     q = re.sub(r"\s+", " ", q)[:140]
     if not q:
         return []
+    ua = {"User-Agent": "WinterClusterMancer/1.0 (https://github.com/phirzcol/winter-os)"}
     out: list[dict] = []
     try:
-        data = urllib.parse.urlencode({"q": q}).encode("utf-8")
-        req = urllib.request.Request(
-            "https://html.duckduckgo.com/html/",
-            data=data,
-            headers={
-                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
-        titles = re.findall(r'class="result__a"[^>]*>(.*?)</a>', html, re.S)
-        descs = re.findall(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>', html, re.S)
-        for i in range(min(max_items, len(titles), len(descs))):
-            t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", titles[i])).strip()[:90]
-            d = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", descs[i])).strip()[:180]
-            if t and d:
-                out.append({"title": t, "snippet": d})
+        u = "https://api.duckduckgo.com/?" + urllib.parse.urlencode({
+            "q": q, "format": "json", "no_html": 1, "skip_disambig": 1,
+        })
+        req = urllib.request.Request(u, headers=ua)
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            d = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if d.get("AbstractText"):
+            out.append({"title": d.get("Heading") or q, "snippet": re.sub(r"\s+", " ", d["AbstractText"])[:220]})
+        for rt in d.get("RelatedTopics", [])[:2]:
+            if isinstance(rt, dict) and rt.get("Text"):
+                out.append({"title": "DuckDuckGo", "snippet": re.sub(r"\s+", " ", rt["Text"])[:180]})
     except Exception:
         pass
-    if not out:
+    if len(out) < max_items:
         try:
             u = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-                "action": "opensearch", "search": q, "limit": 2, "namespace": 0, "format": "json"
+                "action": "query", "list": "search", "srsearch": q, "srlimit": max_items, "format": "json",
             })
-            req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
+            req = urllib.request.Request(u, headers=ua)
             with urllib.request.urlopen(req, timeout=5.0) as resp:
-                arr = json.loads(resp.read().decode("utf-8", "replace"))
-            if len(arr) >= 2 and arr[1]:
-                title = arr[1][0]
-                su = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"))
-                req2 = urllib.request.Request(su, headers={"User-Agent": "WinterClusterMancer/1.0"})
-                with urllib.request.urlopen(req2, timeout=5.0) as resp2:
-                    sd = json.loads(resp2.read().decode("utf-8", "replace"))
-                ext = re.sub(r"\s+", " ", sd.get("extract", "")).strip()[:280]
-                if ext:
-                    out.append({"title": f"Wikipedia: {title}", "snippet": ext})
+                d = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in d.get("query", {}).get("search", []):
+                title = re.sub(r"\s+", " ", item.get("title", "")).strip()[:80]
+                snip = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", item.get("snippet", ""))).strip()[:200]
+                if title and snip:
+                    out.append({"title": f"Wikipedia: {title}", "snippet": snip})
         except Exception:
             pass
-    return out
+    return out[:max_items]
 
 
 def proxy_chatroom(path: str, method: str = "GET", body: bytes | None = None, ctype: str | None = None):

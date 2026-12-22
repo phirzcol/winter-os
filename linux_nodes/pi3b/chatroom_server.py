@@ -218,20 +218,25 @@ def is_mute_command(text: str) -> bool:
 
 def web_search_snippets(query: str, max_items: int = 3) -> str:
     """Zero-API-key live web search (DuckDuckGo Instant Answer JSON + Wikipedia full-text search)."""
-    q = re.sub(
-        r"^\s*(/search|mancer[:,]?\s*|please\s+|can you\s+|search(\s+the\s+web)?(\s+for)?\s+|look up\s+|research\s+)",
-        "", query or "", flags=re.IGNORECASE,
-    ).strip()
+    q = (query or "").strip()
+    for pat in (
+        r"^\s*/search\s*",
+        r"^\s*mancer[:,]?\s+",
+        r"^\s*(please|can you|could you)\s+",
+        r"^\s*(search(\s+the\s+web)?(\s+for)?|look\s+up|lookup|research|find\s+out(\s+about)?|tell\s+me\s+about)\s+",
+    ):
+        q = re.sub(pat, "", q, flags=re.IGNORECASE).strip()
     q = clean_one_line(q or query, 140)
     if not q:
         return ""
+    ua = {"User-Agent": "WinterClusterMancer/1.0 (https://github.com/phirzcol/winter-os)"}
     snippets: list[str] = []
-    # 1. DuckDuckGo Instant Answer JSON API (no anti-bot blocks, zero API key)
+    # 1. DuckDuckGo Instant Answer JSON API
     try:
         u = "https://api.duckduckgo.com/?" + urllib.parse.urlencode({
             "q": q, "format": "json", "no_html": 1, "skip_disambig": 1,
         })
-        req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
+        req = urllib.request.Request(u, headers=ua)
         with urllib.request.urlopen(req, timeout=5.0) as resp:
             d = json.loads(resp.read().decode("utf-8", errors="replace"))
         if d.get("AbstractText"):
@@ -241,13 +246,13 @@ def web_search_snippets(query: str, max_items: int = 3) -> str:
                 snippets.append(f"- {clean_one_line(rt['Text'], 180)}")
     except Exception:
         pass
-    # 2. Wikipedia full-text search API (always returns real factual snippets for multi-word queries)
+    # 2. Wikipedia full-text search API
     if len(snippets) < max_items:
         try:
             u = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
                 "action": "query", "list": "search", "srsearch": q, "srlimit": max_items, "format": "json",
             })
-            req = urllib.request.Request(u, headers={"User-Agent": "WinterClusterMancer/1.0"})
+            req = urllib.request.Request(u, headers=ua)
             with urllib.request.urlopen(req, timeout=5.0) as resp:
                 d = json.loads(resp.read().decode("utf-8", errors="replace"))
             for item in d.get("query", {}).get("search", []):
