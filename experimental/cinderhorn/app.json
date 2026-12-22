@@ -1,8 +1,8 @@
 {
     "author":  "Winter Cluster",
-    "description":  "Cinderhorn — experimental native RPG for P4/S31 Launcher",
+    "description":  "Cinderhorn â€” experimental native RPG for P4/S31 Launcher",
     "category":  "games",
     "folder":  "Experimental",
     "license":  "MIT",
-    "source":  "https://github.com/YOUR_GH_USER/winter-os"
+    "source":  "https://github.com/phirzcol/winter-os"
 }

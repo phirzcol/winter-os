@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-build_experimental_catalog.py — Generate a P4/S31 Launcher Store-compatible
+build_experimental_catalog.py â€” Generate a P4/S31 Launcher Store-compatible
 `apps.json` catalogue for the `experimental/` release channel.
 
 Usage:
     python pc_tools/build_experimental_catalog.py \
-        --repo YOUR_GH_USER/winter-os \
+        --repo phirzcol/winter-os \
         --tag experimental \
         --out experimental/apps.json
 
 How to enable on any P4 or S31 Launcher board:
     Put your GitHub Release `apps.json` URL into `/sd/update/apps_url.txt`, e.g.:
-    https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/apps.json
+    https://github.com/phirzcol/winter-os/releases/download/experimental/apps.json
 """
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ def build_catalog(exp_dir: Path, repo: str, tag: str, out_path: Path) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build Winter Experimental Store apps.json")
     ap.add_argument("--dir", default="experimental", help="Path to experimental/ directory")
-    ap.add_argument("--repo", default="YOUR_GH_USER/winter-os", help="GitHub owner/repo")
+    ap.add_argument("--repo", default="phirzcol/winter-os", help="GitHub owner/repo")
     ap.add_argument("--tag", default="experimental", help="GitHub Release tag")
     ap.add_argument("--out", default="experimental/apps.json", help="Output apps.json path")
     args = ap.parse_args()

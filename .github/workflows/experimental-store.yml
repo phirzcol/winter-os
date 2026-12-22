@@ -1,0 +1,59 @@
+name: Publish Experimental Store Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experimental/**'
+      - 'pc_tools/build_experimental_catalog.py'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Stage Experimental release assets & build apps.json
+        run: |
+          mkdir -p dist_exp
+          python3 pc_tools/build_experimental_catalog.py \
+            --repo "${{ github.repository }}" \
+            --tag experimental \
+            --dir experimental \
+            --out dist_exp/apps.json
+          for d in experimental/*/; do
+            name="$(basename "$d")"
+            [ "${name#_}" != "$name" ] && continue
+            for papp in "$d"*.papp; do
+              [ -f "$papp" ] && cp "$papp" "dist_exp/exp_${name}.papp"
+            done
+            [ -f "$d/icon.png" ] && cp "$d/icon.png" "dist_exp/exp_${name}.png"
+          done
+          [ -f experimental/folder_experimental.png ] && cp experimental/folder_experimental.png dist_exp/folder_experimental.png
+          [ -f launcher/apps/common/icons/folder_tools.png ] && cp launcher/apps/common/icons/folder_tools.png dist_exp/folder_tools.png
+          [ -f launcher/apps/common/icons/folder_games.png ] && cp launcher/apps/common/icons/folder_games.png dist_exp/folder_games.png
+          ls -lh dist_exp/
+
+      - name: Publish pre-release tag "experimental"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: experimental
+          name: Winter Experimental .papp Channel
+          prerelease: true
+          make_latest: false
+          body: |
+            Automated pre-release of the Winter OS **Experimental** `.papp` Store channel.
+
+            To enable on any P4 or S31 Launcher board, create `/sd/update/apps_url.txt` containing:
+            `https://github.com/${{ github.repository }}/releases/download/experimental/apps.json`
+          files: dist_exp/*

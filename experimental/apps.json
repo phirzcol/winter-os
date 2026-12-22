@@ -1,17 +1,17 @@
 {
   "format": 1,
   "channel": "experimental",
-  "repo": "YOUR_GH_USER/winter-os",
+  "repo": "phirzcol/winter-os",
   "tag": "experimental",
   "folders": {
     "Experimental": {
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/folder_experimental.png"
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/folder_experimental.png"
     },
     "Tools": {
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/folder_tools.png"
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/folder_tools.png"
     },
     "Games": {
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/folder_games.png"
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/folder_games.png"
     }
   },
   "apps": [
@@ -22,15 +22,15 @@
       "folder": "Experimental",
       "dir": "cinderhorn",
       "file": "cinderhorn.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cinderhorn.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cinderhorn.papp",
       "size": 256100,
       "sha256": "626affaa27f06197f3535e448f365302edc129e66c68a175ad1cd60b5aa73a91",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cinderhorn.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cinderhorn.png",
       "category": "games",
-      "description": "Cinderhorn \u2014 experimental native RPG for P4/S31 Launcher",
+      "description": "Cinderhorn \u00e2\u20ac\u201d experimental native RPG for P4/S31 Launcher",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.cluster_chat",
@@ -39,15 +39,15 @@
       "folder": "Experimental",
       "dir": "cluster_chat",
       "file": "cluster_chat.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_chat.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_chat.papp",
       "size": 401600,
       "sha256": "d2cae43da9d471f331b0fe7260969c161173590b3a1f2601e3bd29121bfaf9c5",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_chat.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_chat.png",
       "category": "tools",
       "description": "Multi-AI Cluster Chat Room (Winter, Tessa, Nuro, P4-Box) with participant toggles and saved transcripts",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.cluster_mandel",
@@ -56,15 +56,15 @@
       "folder": "Experimental",
       "dir": "cluster_mandel",
       "file": "cluster_mandel.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_mandel.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_mandel.papp",
       "size": 61968,
       "sha256": "5599854b99477f2d2bd95ad0de3d1a5a902534732d43d7f61e9cb27340800cde",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_mandel.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_mandel.png",
       "category": "tools",
       "description": "Distributed ESP32-P4/S31 cluster Mandelbrot fractal benchmark and visualizer",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.pi_display",
@@ -73,15 +73,15 @@
       "folder": "Experimental",
       "dir": "pi_display",
       "file": "pi_display.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_pi_display.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_pi_display.papp",
       "size": 72836,
       "sha256": "dae341b68c2a5a7ba0ec1974a54553f95ac2df1642052a7f9691be8ffeeb8139",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_pi_display.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_pi_display.png",
       "category": "tools",
       "description": "High-speed Pi 3B turbo framebuffer display client over Wi-Fi or USB-NCM",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.vnc",
@@ -90,15 +90,15 @@
       "folder": "Experimental",
       "dir": "vnc",
       "file": "vnc.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_vnc.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_vnc.papp",
       "size": 414816,
       "sha256": "e8559c1f236dbae875e60e1fc85e51c4ea2ee69be302f8cc63a163251d7348bb",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_vnc.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_vnc.png",
       "category": "tools",
       "description": "Dynamic-resolution 16-bit VNC viewer with PulseAudio TCP audio streaming",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.voicepad",
@@ -107,15 +107,15 @@
       "folder": "Experimental",
       "dir": "voicepad",
       "file": "voicepad.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_voicepad.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_voicepad.papp",
       "size": 415464,
       "sha256": "6d27e5e388c44c31c5b54f438a864b472d4e042514ed0dac043e4c387c4bd173",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_voicepad.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_voicepad.png",
       "category": "tools",
       "description": "Offline Whisper STT + Piper TTS voice assistant linked to Cluster Brain",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.weather",
@@ -124,15 +124,15 @@
       "folder": "Experimental",
       "dir": "weather",
       "file": "weather.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_weather.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_weather.papp",
       "size": 525396,
       "sha256": "dc66525eabead04dd5b7fccd9898a3df3acd6a811f5140337e6b91c5ea9495b0",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_weather.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_weather.png",
       "category": "tools",
       "description": "High-contrast live weather dashboard for P4 and S31 screens",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     }
   ],
   "community": [
@@ -143,15 +143,15 @@
       "folder": "Experimental",
       "dir": "cinderhorn",
       "file": "cinderhorn.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cinderhorn.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cinderhorn.papp",
       "size": 256100,
       "sha256": "626affaa27f06197f3535e448f365302edc129e66c68a175ad1cd60b5aa73a91",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cinderhorn.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cinderhorn.png",
       "category": "games",
-      "description": "Cinderhorn \u2014 experimental native RPG for P4/S31 Launcher",
+      "description": "Cinderhorn \u00e2\u20ac\u201d experimental native RPG for P4/S31 Launcher",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.cluster_chat",
@@ -160,15 +160,15 @@
       "folder": "Experimental",
       "dir": "cluster_chat",
       "file": "cluster_chat.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_chat.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_chat.papp",
       "size": 401600,
       "sha256": "d2cae43da9d471f331b0fe7260969c161173590b3a1f2601e3bd29121bfaf9c5",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_chat.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_chat.png",
       "category": "tools",
       "description": "Multi-AI Cluster Chat Room (Winter, Tessa, Nuro, P4-Box) with participant toggles and saved transcripts",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.cluster_mandel",
@@ -177,15 +177,15 @@
       "folder": "Experimental",
       "dir": "cluster_mandel",
       "file": "cluster_mandel.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_mandel.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_mandel.papp",
       "size": 61968,
       "sha256": "5599854b99477f2d2bd95ad0de3d1a5a902534732d43d7f61e9cb27340800cde",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_cluster_mandel.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_cluster_mandel.png",
       "category": "tools",
       "description": "Distributed ESP32-P4/S31 cluster Mandelbrot fractal benchmark and visualizer",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.pi_display",
@@ -194,15 +194,15 @@
       "folder": "Experimental",
       "dir": "pi_display",
       "file": "pi_display.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_pi_display.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_pi_display.papp",
       "size": 72836,
       "sha256": "dae341b68c2a5a7ba0ec1974a54553f95ac2df1642052a7f9691be8ffeeb8139",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_pi_display.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_pi_display.png",
       "category": "tools",
       "description": "High-speed Pi 3B turbo framebuffer display client over Wi-Fi or USB-NCM",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.vnc",
@@ -211,15 +211,15 @@
       "folder": "Experimental",
       "dir": "vnc",
       "file": "vnc.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_vnc.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_vnc.papp",
       "size": 414816,
       "sha256": "e8559c1f236dbae875e60e1fc85e51c4ea2ee69be302f8cc63a163251d7348bb",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_vnc.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_vnc.png",
       "category": "tools",
       "description": "Dynamic-resolution 16-bit VNC viewer with PulseAudio TCP audio streaming",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.voicepad",
@@ -228,15 +228,15 @@
       "folder": "Experimental",
       "dir": "voicepad",
       "file": "voicepad.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_voicepad.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_voicepad.papp",
       "size": 415464,
       "sha256": "6d27e5e388c44c31c5b54f438a864b472d4e042514ed0dac043e4c387c4bd173",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_voicepad.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_voicepad.png",
       "category": "tools",
       "description": "Offline Whisper STT + Piper TTS voice assistant linked to Cluster Brain",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     },
     {
       "id": "tool.weather",
@@ -245,15 +245,15 @@
       "folder": "Experimental",
       "dir": "weather",
       "file": "weather.papp",
-      "url": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_weather.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_weather.papp",
       "size": 525396,
       "sha256": "dc66525eabead04dd5b7fccd9898a3df3acd6a811f5140337e6b91c5ea9495b0",
-      "icon": "https://github.com/YOUR_GH_USER/winter-os/releases/download/experimental/exp_weather.png",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_weather.png",
       "category": "tools",
       "description": "High-contrast live weather dashboard for P4 and S31 screens",
       "author": "Winter Cluster",
       "license": "MIT",
-      "source": "https://github.com/YOUR_GH_USER/winter-os"
+      "source": "https://github.com/phirzcol/winter-os"
     }
   ]
 }
