@@ -1,6 +1,6 @@
 {
     "author":  "Winter Cluster",
-    "description":  "Multi-AI Cluster Chat Room (Winter, Tessa, Nuro, P4-Box) with participant toggles and saved transcripts",
+    "description":  "Multi-AI Cluster Chat Room (Winter, Tessa, Nuro, Mute) with participant toggles and saved transcripts",
     "category":  "tools",
     "folder":  "Experimental",
     "license":  "MIT",

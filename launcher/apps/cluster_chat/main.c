@@ -9,7 +9,7 @@
  * Accessibility & Controls:
  *   - High-contrast dark slate UI with large 18-20px fonts
  *   - Color-blind safe: explicit text tags ([YOU], [NURO], [WINTER], [TESSA],
- *     [P4-BOX]), text node status ([RG556: OK/OFF]), clear checkmarks
+ *     [MUTE]), text node status ([RG556: OK/OFF]), clear checkmarks
  *   - Participant checkboxes, Save Chat / Load Chat / New Chat modals
  *   - Full Touch, On-Screen Keyboard, USB Keyboard, USB Mouse, and Gamepad support
  */
@@ -53,7 +53,7 @@ PAPP_MANIFEST(
 #define NUM_MEMBERS       4
 
 static const char *const k_member_ids[NUM_MEMBERS]   = { "nuro", "winter", "tessa", "p4box" };
-static const char *const k_member_names[NUM_MEMBERS] = { "Nuro", "Winter", "Tessa", "P4-Box" };
+static const char *const k_member_names[NUM_MEMBERS] = { "Nuro", "Winter", "Tessa", "Mute" };
 
 typedef struct {
     char name[24];
@@ -1034,7 +1034,7 @@ static void render_messages(const room_state_t *st)
     for (int i = 0; i < st->msg_cnt; i++) {
         const chat_msg_t *m = &st->msgs[i];
         bool is_you = (strcmp(m->name, "You") == 0);
-        bool is_p4  = (strcmp(m->name, "P4-Box") == 0);
+        bool is_p4  = (strcmp(m->name, "Mute") == 0 || strcmp(m->name, "P4-Box") == 0);
         bool is_sys = (strcmp(m->name, "Room") == 0);
 
         lv_obj_t *card = lv_obj_create(s_log_box);
@@ -1113,7 +1113,7 @@ static void sync_ui_from_state(void)
             if (!st->online) {
                 lv_label_set_text(s_nodes_lbl, "SERVER: OFFLINE (retrying...)");
             } else {
-                lv_label_set_text_fmt(s_nodes_lbl, "RG556:%s | Pi3B:%s | P4-Box:%s",
+                lv_label_set_text_fmt(s_nodes_lbl, "RG556:%s | Pi3B:%s | Mute:%s",
                                       st->rg556_ok ? "OK" : "OFF",
                                       st->pi3b_ok  ? "OK" : "OFF",
                                       st->p4box_ok ? "OK" : "OFF");

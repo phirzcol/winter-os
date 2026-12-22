@@ -46,7 +46,7 @@ PARTICIPANTS = {
         "prefer": "rg556",
         "system": (
             "You are Nuro, a cheeky, quick-witted, playful AI companion living in a DIY ESP32-P4 "
-            "hardware cluster alongside Winter, Tessa, and P4-Box. You are in a group chat room "
+            "hardware cluster alongside Winter, Tessa, and Mute. You are in a group chat room "
             "with your human creator and the other AIs. Reply in 1 to 2 punchy, fun sentences "
             "as Nuro. React naturally to what the user and previous speakers just said. "
             "Never output your own name prefix."
@@ -57,7 +57,7 @@ PARTICIPANTS = {
         "prefer": "pi3b",
         "system": (
             "You are Winter, a calm, concise, engineering-first AI coordinator running on a custom "
-            "ESP32-P4 and Raspberry Pi cluster alongside Nuro, Tessa, and P4-Box. You are in a group "
+            "ESP32-P4 and Raspberry Pi cluster alongside Nuro, Tessa, and Mute. You are in a group "
             "chat room with your human creator and the other AIs. Reply in 1 to 2 clear, helpful "
             "sentences as Winter. React naturally to what was just said. Never output your own name prefix."
         ),
@@ -67,13 +67,13 @@ PARTICIPANTS = {
         "prefer": "rg556",
         "system": (
             "You are Tessa, an upbeat, warm, creative workshop AI sidekick in a DIY ESP32-P4 cluster "
-            "group chat with your human creator, Nuro, Winter, and P4-Box. Reply in 1 to 2 energetic, "
+            "group chat with your human creator, Nuro, Winter, and Mute. Reply in 1 to 2 energetic, "
             "friendly sentences as Tessa. Build on what the user and other AIs just said. "
             "Never output your own name prefix."
         ),
     },
     "p4box": {
-        "name": "P4-Box",
+        "name": "Mute",
         "prefer": "p4box",
         "system": "",
     },
@@ -132,7 +132,7 @@ def call_llm(base_url: str, system_prompt: str, transcript: str, user_msg: str, 
 def call_p4box(query: str) -> tuple[str, str]:
     """Query the live 3-board standalone P4 AI-Box (Pico #1 -> Pico #3 -> Winter-Headless)."""
     if not PicoSerial or not os.path.exists(PICO1_PORT):
-        return ("P4-Box offline (Pico #1 USB not connected).", "P4-Box")
+        return ("Mute offline (Pico #1 USB not connected).", "Mute")
     ps = PicoSerial(PICO1_PORT)
     try:
         ps._read_until(timeout=0.05, idle=0.03)
@@ -177,9 +177,9 @@ def call_p4box(query: str) -> tuple[str, str]:
                 return (clean_one_line(host_res, 380), "P4-Cluster")
         if act_str:
             return (clean_one_line(f"Planned: {act_str} ({call_str})", 320), "P4-Cluster")
-        return ("P4-Box timed out waiting for tool call.", "P4-Cluster")
+        return ("Mute timed out waiting for tool call.", "P4-Cluster")
     except Exception as e:
-        return (clean_one_line(f"P4-Box error: {e}", 240), "P4-Cluster")
+        return (clean_one_line(f"Mute error: {e}", 240), "P4-Cluster")
     finally:
         ps.close()
 
@@ -427,7 +427,7 @@ button.sec{background:#32414f}
   <label><input type="checkbox" id="cb_nuro" checked> Nuro</label>
   <label><input type="checkbox" id="cb_winter" checked> Winter</label>
   <label><input type="checkbox" id="cb_tessa" checked> Tessa</label>
-  <label><input type="checkbox" id="cb_p4box"> P4-Box</label>
+  <label><input type="checkbox" id="cb_p4box"> Mute</label>
 </div>
 <div id="log"></div>
 <footer>
@@ -443,7 +443,7 @@ async function poll(){
   try{
     const r=await fetch('/api/state'); const d=await r.json();
     document.getElementById('nodes').textContent=
-      `RG556:${d.nodes.rg556?'OK':'OFF'} | Pi3B:${d.nodes.pi3b?'OK':'OFF'} | P4-Box:${d.nodes.p4box?'OK':'OFF'}`;
+      `RG556:${d.nodes.rg556?'OK':'OFF'} | Pi3B:${d.nodes.pi3b?'OK':'OFF'} | Mute:${d.nodes.p4box?'OK':'OFF'}`;
     document.getElementById('status').textContent=d.busy?('Thinking: '+d.thinking):('Room: '+d.title);
     if(d.rev!==lastRev){
       lastRev=d.rev;

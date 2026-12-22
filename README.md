@@ -27,8 +27,12 @@ A clean, modular snapshot of the **Winter Cluster** ecosystem: unified handheld/
   - **Keyboard → Gamepad** presets + live 14-button interactive remapper.
   - **4.3" S31 Tilt Pointer** 65 ms BOOT-click hold fix + persistent touch axis calibration (`Rev X / Rev Y / Swap XY`).
   - 4-tab **Settings → Controls** panel (`Overlay`, `Gamepad`, `Keyboard`, `Touch / Tilt`) + in-game **HOME → Controls...** submenu.
-- **Multi-AI Cluster Chat Room**:
-  - `cluster_chat.papp` client + `chatroom_server.py` (Pi 3B `:8766`) connecting **Winter** (Pi 3B SmolLM2-360M), **Tessa** & **Nuro** (RG556 Qwen2.5-1.5B), and **P4-Box** (ESP32-P4 Needle-2 / Linux Box) with participant checkboxes and save/load chat transcripts.
+- **Multi-AI Cluster Chat Room & Naming Convention** (*Neuromancer* roster):
+  - **Winter** (Pi 3B `SmolLM2-360M` & P4 handhelds) + **Mute** (ESP32-P4 Needle-2 + Linux Box bare-metal tool-caller)
+  - **Nuro** (Anbernic RG556 `Qwen2.5-1.5B`) + **Mancer** (Laptop AI node)
+  - **Dixie Flatline / Case** (Desktop PC heavy-compute / ROM-construct node)
+  - **Tessa** (4.3" ESP32-S31 workshop companion)
+  - `cluster_chat.papp` client + `chatroom_server.py` (Pi 3B `:8766`) with participant checkboxes and save/load chat transcripts.
 - **Custom `.papp` Suite**: `cluster_chat`, `cluster_mandel`, `pi_display`, `vnc` (with PulseAudio TCP audio), `voicepad`, `weather`, and `cinderhorn`.
 
 ---
