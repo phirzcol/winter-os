@@ -12,3 +12,14 @@ void sp_npc_open_chat(sp_game_t *g, int npc_idx);
 void sp_npc_offer_coffee(sp_game_t *g, int npc_idx);
 void sp_npc_reply_topic(sp_game_t *g, int npc_idx, int topic_idx);
 void sp_npc_reply_text(sp_game_t *g, int npc_idx, const char *user_msg);
+
+/* AI Party Followers (Up to 3 Companions — Solo or Mixed with LAN Cross-Play!) */
+int  sp_followers_count(const sp_game_t *g);
+bool sp_followers_is_npc_recruited(const sp_game_t *g, int npc_idx);
+bool sp_followers_toggle_npc(sp_game_t *g, int npc_idx);
+void sp_followers_cycle_slot(sp_game_t *g, int slot);
+void sp_followers_fill_party(sp_game_t *g);
+void sp_followers_dismiss_all(sp_game_t *g);
+void sp_followers_order(sp_game_t *g, uint8_t emote_id);
+void sp_followers_warp_to_player(sp_game_t *g);
+void sp_followers_update(sp_game_t *g, float dt);

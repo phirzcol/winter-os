@@ -19,6 +19,7 @@
 #include "sprawl_net.h"
 #include "sprawl_ui.h"
 #include "sprawl_custom_map.h"
+#include "sprawl_audio.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,9 +49,16 @@ static void add_proj(sp_game_t *g, uint8_t kind, bool from_player, float x, floa
     }
 }
 
-/* ── Apply Damage & Loot Drop for Any Hit Enemy (Melee OR 360 Ranged!) ── */
-static void hit_enemy(sp_game_t *g, sp_enemy_t *e, int dmg) {
-    if (!e || !e->active) return;
+void sp_spawn_ally_proj(sp_game_t *g, uint8_t kind, float x, float y, float z, float vx, float vz, int dmg) {
+    add_proj(g, kind, true, x, y, z, vx, vz, 1.8f, 0.85f, dmg);
+}
+
+/* ── Apply Damage & Loot Drop for Any Hit Enemy (Local, Follower, OR Remote LAN!) ── */
+static void hit_enemy_impl(sp_game_t *g, int enemy_idx, int dmg, bool from_remote) {
+    if (enemy_idx < 0 || enemy_idx >= SP_MAX_ENEMIES) return;
+    sp_enemy_t *e = &g->enemies[enemy_idx];
+    if (!e->active) return;
+    if (!from_remote) sp_net_send_hit(g, enemy_idx, dmg);
     if (e->state == 4) e->state = 0; /* Wake Mimic! */
     int actual = (e->state == 3) ? (dmg * 3) / 2 : dmg;
     e->hp -= actual;
@@ -58,6 +66,7 @@ static void hit_enemy(sp_game_t *g, sp_enemy_t *e, int dmg) {
     char txt[24];
     snprintf(txt, sizeof(txt), "-%d", actual);
     sp_world_add_float(g, e->x, e->y + 2.0f, e->z, txt, sp_rgb565(255, 240, 118));
+    if (!from_remote) sp_audio_play_sfx(g, SP_SFX_HIT);
 
     if (e->hp <= 0) {
         e->active = false;
@@ -100,10 +109,20 @@ static void hit_enemy(sp_game_t *g, sp_enemy_t *e, int dmg) {
     }
 }
 
+void sp_apply_enemy_hit(sp_game_t *g, int enemy_idx, int dmg, bool from_remote) {
+    hit_enemy_impl(g, enemy_idx, dmg, from_remote);
+}
+
+static void hit_enemy(sp_game_t *g, sp_enemy_t *e, int dmg) {
+    int idx = (int)(e - g->enemies);
+    hit_enemy_impl(g, idx, dmg, false);
+}
+
 /* ── Player 360-Degree Attack (Melee Slash + Class Ranged Bolts/Arrows!) ── */
 static void do_player_attack(sp_game_t *g) {
     if (g->atk_cd > 0.0f) return;
     bool is_boxer = (g->hero_class == CLASS_BOXER);
+    sp_audio_play_sfx(g, is_boxer ? SP_SFX_PUNCH : SP_SFX_SWING);
     g->atk_cd = is_boxer ? 0.22f : 0.34f;   /* Boxer fires rapid hand-to-hand combo punches! */
     g->atk_anim = is_boxer ? 0.18f : 0.24f;
 
@@ -174,6 +193,7 @@ static void do_interact(sp_game_t *g) {
             snprintf(ft, sizeof(ft), "+%d Wild Berries!", qty);
             snprintf(msg, sizeof(msg), "Picked +%d Wild Berries! Eat (+25 HP) in MENU [M] or sell (8G) at Bram's Shop.", qty);
             sp_world_add_float(g, pr->x, pr->y + 1.6f, pr->z, ft, sp_rgb565(255, 198, 92));
+            sp_audio_play_sfx(g, SP_SFX_PICK);
             sp_world_toast(g, msg);
             return;
         }
@@ -182,6 +202,7 @@ static void do_interact(sp_game_t *g) {
             if (g->hp < g->max_hp) {
                 g->hp += 15;
                 if (g->hp > g->max_hp) g->hp = g->max_hp;
+                sp_audio_play_sfx(g, SP_SFX_HEAL);
                 sp_world_add_float(g, g->px, g->py + 2.2f, g->pz, "+15 HP (Warm!)", sp_rgb565(255, 186, 82));
                 sp_world_toast(g, "You warm your hands by the crackling campfire (+15 HP)!");
             } else {
@@ -208,6 +229,8 @@ static void do_interact(sp_game_t *g) {
         if (dist2d(g->px, g->pz, 112.0f, 70.0f) < 6.2f) {
             g->return_x = 112.0f; g->return_z = 67.0f;
             sp_world_load_inn(g);
+            sp_followers_warp_to_player(g);
+            sp_net_sync_world(g);
             return;
         }
     } else if (g->zone == ZONE_INN) {
@@ -226,6 +249,8 @@ static void do_interact(sp_game_t *g) {
             }
             g->pyaw = 270.0f;
             g->cam_yaw = 90.0f; /* Camera looks toward the Inn exterior door! */
+            sp_followers_warp_to_player(g);
+            sp_net_sync_world(g);
             return;
         }
     } else if (g->zone == ZONE_MISSION) {
@@ -234,6 +259,8 @@ static void do_interact(sp_game_t *g) {
                 sp_world_load_island(g, 156.0f, 60.0f);
                 g->pyaw = 180.0f;
                 g->cam_yaw = 180.0f;
+                sp_followers_warp_to_player(g);
+                sp_net_sync_world(g);
                 sp_world_toast(g, "Returned to Sprawl Isle! Visit Bram to sell your loot!");
                 return;
             }
@@ -592,10 +619,10 @@ static void render_3d_scene(sp_game_t *g) {
         draw_mesh_at(g->e3d, pm, p->x, p->y + bob, p->z, yaw, sx, sy, sz, col, E3D_NO_SHADOW);
     }
 
-    /* Named Island Community NPCs (Frustum Culled!) */
+    /* Named Island Community NPCs (Frustum Culled; skip static twin while recruited as Follower!) */
     for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
         sp_npc_t *n = &g->npcs[i];
-        if (n->zone != g->zone) continue;
+        if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
         float vx = n->x - cam_x, vz = n->z - cam_z;
         float fwd = vx * cfx + vz * cfz;
         if (fwd < -4.0f || dist2d(n->x, n->z, g->px, g->pz) > ent_d[dd]) continue;
@@ -611,7 +638,18 @@ static void render_3d_scene(sp_game_t *g) {
     const e3d_mesh *pmesh = (g->atk_anim > 0.0f) ? g_mesh.hero_swing[pcls] : g_mesh.hero_cls[pcls];
     draw_mesh_at(g->e3d, pmesh, g->px, g->py, g->pz, g->pyaw, 1.0f, psy, 1.0f, -1, E3D_NO_SHADOW);
 
-    /* Remote LAN Party Players (Show their exact Hero Class model!) */
+    /* Active AI Party Followers (Solo or Host-owned companions!) */
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        sp_follower_t *f = &g->followers[i];
+        if (!f->active) continue;
+        int fcls = ((int)f->hero_class >= 0 && (int)f->hero_class < CLASS_COUNT) ? (int)f->hero_class : 0;
+        const e3d_mesh *fm = (f->atk_anim > 0.0f) ? g_mesh.hero_swing[fcls] : g_mesh.hero_cls[fcls];
+        float fsy = (f->ko_timer > 0.0f) ? 0.55f : 1.0f;
+        int32_t fcol = (f->hit_flash > 0.0f) ? 0xFF8888 : -1;
+        draw_mesh_at(g->e3d, fm, f->x, f->y, f->z, f->yaw, 1.0f, fsy, 1.0f, fcol, E3D_NO_SHADOW);
+    }
+
+    /* Remote LAN Party Players & Host-Synced Followers (Show their exact Hero Class model!) */
     for (int i = 0; i < SP_MAX_PARTY; i++) {
         sp_peer_t *pr = &g->peers[i];
         if (!pr->active || i == g->my_slot || pr->zone != (uint8_t)g->zone) continue;
@@ -671,14 +709,18 @@ int main(int argc, char **argv) {
 
     papp_disp_info_t dinfo;
     papp_disp_info(&dinfo);
-    g->fb_w = dinfo.width > 0 ? dinfo.width : 1024;
-    g->fb_h = dinfo.height > 0 ? dinfo.height : 600;
+    int disp_w = dinfo.width > 0 ? dinfo.width : 1024;
+    int disp_h = dinfo.height > 0 ? dinfo.height : 600;
+    /* Anti-flicker + 2x FPS on 1280x720 rotated 5" P4: render exact 16:9 960x540 -> hardware PPA FIT! */
+    bool use_fit_hd = (disp_w >= 1200 && disp_h >= 700);
+    g->fb_w = use_fit_hd ? 960 : disp_w;
+    g->fb_h = use_fit_hd ? 540 : disp_h;
 
     papp_surface_cfg_t scfg = {
         .width = g->fb_w,
         .height = g->fb_h,
         .format = PAPP_PIXFMT_RGB565,
-        .scale = PAPP_SCALE_NONE,
+        .scale = use_fit_hd ? PAPP_SCALE_FIT_ASPECT : PAPP_SCALE_NONE,
         .buffers = 2,
     };
     papp_surface_t *surf = papp_disp_surface_create(&scfg);
@@ -714,7 +756,11 @@ int main(int argc, char **argv) {
     g->fog_mode = 2;  /* Mid by default (OFF / Near / Mid / Full in MENU [M]) */
     g->far_lod = true;/* Preloaded Skyrim-style 4x4 Far-LOD color bleed into fog! */
     g->show_fps = true;
+    g->brightness_lvl = 2; /* 100% default (60/80/100/120/145%) */
+    g->audio_vol = 75;     /* Crisp 22kHz RPG SFX enabled by default; BGM toggleable in MENU [M]! */
+    g->audio_mode = 1;     /* 1=SFX Only (Music OFF by default) */
 
+    sp_audio_init(g);
     sp_npcs_init(g);
     sp_net_init(g);
     if (sp_world_load_save(g)) {
@@ -755,18 +801,25 @@ int main(int argc, char **argv) {
         /* Poll keyboard events for direct PC typing & hotkeys */
         char typed_ch = 0;
         bool bs_ev = false, enter_ev = false, esc_ev = false;
-        bool k_chat = false, k_emote = false, k_lan = false, k_menu = false, k_cls = false;
+        bool k_chat = false, k_emote = false, k_lan = false, k_party = false, k_menu = false, k_cls = false;
         papp_input_event_t ev;
         while (papp_input_poll_event(&ev)) {
             if (ev.type == PAPP_EV_KEY_DOWN) {
                 if (ev.code == 42) bs_ev = true;       /* HID Backspace */
                 else if (ev.code == 40) enter_ev = true; /* HID Enter */
                 else if (ev.code == 41) esc_ev = true;   /* HID Escape */
+                else if (g->ui_mode != UI_NONE) {
+                    if (ev.code == 82) newly |= PAPP_BTN_UP;
+                    else if (ev.code == 81) newly |= PAPP_BTN_DOWN;
+                    else if (ev.code == 80) newly |= PAPP_BTN_LEFT;
+                    else if (ev.code == 79) newly |= PAPP_BTN_RIGHT;
+                }
                 if (ev.text >= 32 && ev.text <= 126) typed_ch = (char)ev.text;
                 if (g->ui_mode == UI_NONE) {
                     if (ev.code == 23) k_chat = true;  /* T */
                     else if (ev.code == 8) k_emote = true; /* E */
                     else if (ev.code == 15) k_lan = true;  /* L */
+                    else if (ev.code == 19) k_party = true;/* P = Party & Followers! */
                     else if (ev.code == 6) k_cls = true;   /* C = Cycle Hero Class! */
                     else if (ev.code == 16 || ev.code == 41) k_menu = true; /* M / Esc */
                 }
@@ -807,6 +860,7 @@ int main(int argc, char **argv) {
             if (k_chat)  sp_ui_open_kb(g, 0, "");
             if (k_emote) { g->ui_mode = UI_EMOTE; g->ui_cursor = 0; }
             if (k_lan)   { g->ui_mode = UI_LAN_LOBBY; g->ui_cursor = 0; sp_net_scan_lan(g); }
+            if (k_party) { g->ui_mode = UI_PARTY; g->ui_cursor = 0; }
             if (k_cls) {
                 g->hero_class = (sp_class_t)((g->hero_class + 1) % CLASS_COUNT);
                 static const char *cnames[CLASS_COUNT] = { "Fighter", "Archmage", "Priestess", "Paladin", "Gadgeteer", "Ranger", "Boxer" };
@@ -880,9 +934,11 @@ int main(int argc, char **argv) {
 
         sp_world_update_env(g, dt);
         sp_npcs_update(g, dt);
+        sp_followers_update(g, dt);
         update_enemies_and_projs(g, dt);
         sp_cmap_check_region_edges(g, dt);
         sp_net_tick(g, dt);
+        sp_audio_tick(g);
 
         /* ── Render Frame ───────────────────────────────────────────────── */
         int stride = g->fb_w;
@@ -895,6 +951,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    sp_audio_shutdown();
     sp_net_shutdown(g);
     sp_world_free_meshes(g);
     sp_meshes_free();

@@ -214,6 +214,7 @@ bool sp_cmap_load_file(sp_game_t *g, const char *filename, float override_x, flo
     if (g->px > (g->map_w - 3) * SP_TILE_SIZE) g->px = (g->map_w - 3) * SP_TILE_SIZE;
     if (g->pz > (g->map_h - 3) * SP_TILE_SIZE) g->pz = (g->map_h - 3) * SP_TILE_SIZE;
     g->py = sp_world_height_at(g, g->px, g->pz);
+    sp_followers_warp_to_player(g);
 
     char msg[88];
     snprintf(msg, sizeof(msg), "Entered %s (%dx%d)!", g->custom_map_name, g->map_w, g->map_h);

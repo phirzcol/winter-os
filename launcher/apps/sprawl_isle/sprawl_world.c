@@ -1120,6 +1120,15 @@ void sp_world_update_env(sp_game_t *g, float dt) {
             lt->r = 236; lt->g = 252; lt->b = 212;
         }
         lt->pos[0] = g->px + 10.0f; lt->pos[1] = 18.0f; lt->pos[2] = g->pz - 10.0f;
+    /* Apply Brightness inside Missions too */
+    {
+        static const float br_tbl[5] = { 0.60f, 0.80f, 1.00f, 1.22f, 1.48f };
+        float br = br_tbl[g->brightness_lvl < 5 ? g->brightness_lvl : 2];
+        pm->ambient *= br;
+        pm->diffuse *= br;
+        if (pm->ambient > 1.15f) pm->ambient = 1.15f;
+        if (pm->diffuse > 1.25f) pm->diffuse = 1.25f;
+    }
         if (g->fog_mode == 0) pm->fog_density = 0.0f;
         else if (g->fog_mode == 1) pm->fog_density *= 1.55f;
         else if (g->fog_mode == 3) pm->fog_density *= 0.65f;
@@ -1165,6 +1174,24 @@ void sp_world_update_env(sp_game_t *g, float dt) {
         s_sky_top[0] = (s_sky_top[0] * 7 + 110 * 3) / 10;
         s_sky_top[1] = (s_sky_top[1] * 7 + 120 * 3) / 10;
         s_sky_top[2] = (s_sky_top[2] * 7 + 132 * 3) / 10;
+    }
+    /* Apply user Brightness / Darkness adjustment (60% / 80% / 100% / 120% / 145%) across sky & lighting! */
+    static const float br_tbl[5] = { 0.60f, 0.80f, 1.00f, 1.22f, 1.48f };
+    float br = br_tbl[g->brightness_lvl < 5 ? g->brightness_lvl : 2];
+    if (br != 1.0f) {
+        pm->ambient *= br;
+        pm->diffuse *= br;
+        if (pm->ambient > 1.15f) pm->ambient = 1.15f;
+        if (pm->diffuse > 1.25f) pm->diffuse = 1.25f;
+        int dmin = (int)((float)pm->dark_min * br);
+        if (dmin < 4) dmin = 4; else if (dmin > 30) dmin = 30;
+        pm->dark_min = dmin;
+        for (int c = 0; c < 3; c++) {
+            int st = (int)((float)s_sky_top[c] * br);
+            int sb = (int)((float)s_sky_bot[c] * br);
+            s_sky_top[c] = (st > 255) ? 255 : (st < 4 ? 4 : st);
+            s_sky_bot[c] = (sb > 255) ? 255 : (sb < 4 ? 4 : sb);
+        }
     }
     if (g->fog_mode == 0) {
         pm->fog_density = 0.0f;

@@ -18,11 +18,16 @@ A self-contained 3D cozy island adventure, custom-world sandbox, and 4-player lo
   - Enterable **Four Bunks Inn** (4 beds for a full 4P party) with **Save & Continue** right where you left off.
   - **Mission Kiosk**: 9 modular mash-up dungeons (**Forest**, **Cave**, **Castle** × **Easy**, **Normal**, **Hard**) with Mimics, 3D arrow archers/crossbowmen, Bone-Quake wardens, and the **Dread Lancer** horizontal pike-charge boss.
   - **Custom Maps (`/sd/maps/*.spmap`)**: Build & link multi-region worlds in **Sprawl World Builder** (`pc_flyover/sprawl_flyover.exe`), complete with **Perspone Map-Hop Portals** and seamless N/S/E/W border crossing! (Includes 2 linked demo maps: `holiday_harbor.spmap` ↔ `holiday_east.spmap`.)
-- **ESP32-P4 Performance & Graphics Controls (`MENU [M]`)**:
-  - 3-Tier Preloaded Terrain LOD (Full 1:1 → Mid 2×2 Textured → Far 4×4 Fog Color Bleed) with PIE SIMD rendering.
-  - Independent toggles for **Render Scale** (`40–100%`), **Draw Distance** (`Near / Mid / Full`), **Far Fog** (`OFF / Near / Mid / Full`), **Far-LOD Color Bleed**, **Edge Anti-Aliasing (AA)**, and **FPS Telemetry Counter**.
-- **4-Player Local LAN Cross-Play (`P4 <-> P4`, `PC <-> P4`, `PC <-> PC`)**:
-  - Host directly from **PC Launcher** or any **ESP32-P4** on UDP `41942` (or optional `sprawl_lan_server.py` relay), with auto-discovery, **50%-transparent speech balloons**, **On-Screen QWERTY Keyboard**, and **12-button Party Emotes**.
+- **ESP32-P4 / S31 Performance, Audio & Graphics Controls (`MENU [M]`)**:
+  - 3-Tier Preloaded Terrain LOD (Full 1:1 → Mid 2×2 Textured → Far 4×4 Fog Color Bleed) with PIE SIMD rendering + anti-flicker `960×540` PPA fit scaling on rotated `1280×720` 5" P4 panels.
+  - Independent toggles for **Brightness** (`60–145%`), **Audio Volume** (`0–100%`), **Sound Mode** (`SFX Only` by default, or `BGM + SFX` / `Music Only` / `Muted` — 22 kHz stutter-free 250 ms lookahead audio), **Render Scale** (`40–100%`), **Draw Distance** (`Near / Mid / Full`), **Far Fog** (`OFF / Near / Mid / Full`), **Far-LOD Color Bleed**, **Edge Anti-Aliasing (AA)**, and **FPS Telemetry Counter**.
+- **4-Player Local LAN Cross-Play (`P4 <-> P4`, `PC <-> P4`, `PC <-> PC`) & AI Party Followers**:
+  - Host directly from **PC Launcher** or any **ESP32-P4 / S31** on UDP `41942` (or optional `sprawl_lan_server.py` relay), with instant subnet + port-41942 beacon auto-discovery, smooth peer interpolation, co-op combat damage sync, world/theme sync, **50%-transparent speech balloons**, **On-Screen QWERTY Keyboard**, and **12-button Party Emotes**.
+  - **AI Party Followers (`P` or `LAN [L]` → `AI Party Followers`, or `Recruit to Party!` in NPC chat)**: Bring up to 3 active companions (named town NPCs or any of the 7 Hero Classes) who fight, heal, obey **`EMOTE [E]`** orders (`FOLLOW / ATTACK / HOLD / HEAL ME`), and sync live over LAN when Hosting!
+
+## Next Up (Roadmap)
+- **AI Player Hooks & Dedicated PC AI Server**: Expose clean API/protocol hooks so local or cluster AI agents can connect as real playable party members via a PC server that P4/S31/PC clients join.
+- **Thin-Client FPS Boost Mode**: Offload enemy/AI/world simulation math to the PC server when handheld devices connect as clients, freeing extra CPU headroom to push handheld FPS even higher!
 
 ## Controls
 - **Move**: Left Stick / D-Pad / `WASD` / Arrows / Bottom-Left Touch Circle Pad

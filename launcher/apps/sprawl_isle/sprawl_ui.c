@@ -9,6 +9,7 @@
 #include "sprawl_npcs.h"
 #include "sprawl_net.h"
 #include "sprawl_custom_map.h"
+#include "sprawl_audio.h"
 #include "papp/papp.h"
 #include <stdio.h>
 #include <string.h>
@@ -283,7 +284,7 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
     /* 1. Project 3D Floating 50%-Transparent Speech Balloons for NPCs */
     for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
         sp_npc_t *n = &g->npcs[i];
-        if (n->zone != g->zone) continue;
+        if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
         float sx, sy, depth;
         if (e3d_project_world(g->e3d, n->x, n->y + 2.35f, n->z, &sx, &sy, &depth) && depth > 0.5f && depth < 42.0f) {
             if (n->balloon_timer > 0.0f) {
@@ -297,18 +298,37 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
         }
     }
 
-    /* 2. Project Remote LAN Party Members' Nameplates & 50%-Transparent Speech Balloons! */
+    /* 2. Project Local AI Party Followers' Nameplates & 50%-Transparent Speech Balloons! */
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        sp_follower_t *f = &g->followers[i];
+        if (!f->active) continue;
+        float sx, sy, depth;
+        if (e3d_project_world(g->e3d, f->x, f->y + 2.35f, f->z, &sx, &sy, &depth) && depth > 0.5f && depth < 50.0f) {
+            if (f->balloon_timer > 0.0f) {
+                sp_ui_draw_balloon_50(fb, W, H, (int)sx, (int)sy, f->name, f->balloon, sp_rgb565(120, 245, 160));
+            } else {
+                char tag[28];
+                snprintf(tag, sizeof(tag), "%s%s", f->name, f->ko_timer > 0.0f ? " [KO]" : "");
+                int nw = (int)strlen(tag) * 6 + 12;
+                fill_rect_50(fb, W, H, (int)sx - nw / 2, (int)sy - 12, nw, 13, sp_rgb565(18, 48, 34));
+                sp_ui_draw_text(fb, W, H, (int)sx - nw / 2 + 6, (int)sy - 9, tag, sp_rgb565(142, 252, 182), 1);
+            }
+        }
+    }
+
+    /* 2b. Project Remote LAN Party Members & Host-Synced Followers! */
     for (int i = 0; i < SP_MAX_PARTY; i++) {
         sp_peer_t *pr = &g->peers[i];
         if (!pr->active || i == g->my_slot || pr->zone != (uint8_t)g->zone) continue;
         float sx, sy, depth;
         if (e3d_project_world(g->e3d, pr->x, pr->y + 2.35f, pr->z, &sx, &sy, &depth) && depth > 0.5f && depth < 55.0f) {
+            uint16_t bcol = pr->is_bot ? sp_rgb565(120, 245, 160) : sp_rgb565(96, 224, 255);
             if (pr->balloon_timer > 0.0f) {
-                sp_ui_draw_balloon_50(fb, W, H, (int)sx, (int)sy, pr->name, pr->balloon, sp_rgb565(96, 224, 255));
+                sp_ui_draw_balloon_50(fb, W, H, (int)sx, (int)sy, pr->name, pr->balloon, bcol);
             } else {
                 int nw = (int)strlen(pr->name) * 6 + 12;
                 fill_rect_50(fb, W, H, (int)sx - nw / 2, (int)sy - 12, nw, 13, sp_rgb565(16, 42, 68));
-                sp_ui_draw_text(fb, W, H, (int)sx - nw / 2 + 6, (int)sy - 9, pr->name, sp_rgb565(120, 238, 255), 1);
+                sp_ui_draw_text(fb, W, H, (int)sx - nw / 2 + 6, (int)sy - 9, pr->name, bcol, 1);
             }
         }
     }
@@ -377,15 +397,38 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
         sp_ui_draw_text(fb, W, H, 16, 71, buf, sp_rgb565(186, 232, 255), 1);
     }
 
-    /* Party Roster Strip (if in LAN Multiplayer) */
-    if (g->lan_role != LAN_OFF) {
+    /* Unified Party Roster Strip (Shows Remote LAN Teammates + Local AI Followers!) */
+    {
         int py = g->show_fps ? 88 : 68;
+        static const char *st_tag[3] = { "FLW", "ATK", "HLD" };
         for (int i = 0; i < SP_MAX_PARTY; i++) {
             if (i == g->my_slot || !g->peers[i].active) continue;
-            draw_panel(fb, W, H, 10, py, 168, 22, sp_rgb565(16, 32, 54), sp_rgb565(96, 214, 255), true);
-            snprintf(buf, sizeof(buf), "P%d %s %dHP", i + 1, g->peers[i].name, g->peers[i].hp);
-            sp_ui_draw_text(fb, W, H, 16, py + 7, buf, sp_rgb565(230, 246, 255), 1);
-            py += 25;
+            uint16_t bd = g->peers[i].is_bot ? sp_rgb565(112, 238, 160) : sp_rgb565(96, 214, 255);
+            draw_panel(fb, W, H, 10, py, 206, 24, sp_rgb565(16, 32, 54), bd, true);
+            int mhp = g->peers[i].max_hp > 0 ? g->peers[i].max_hp : 100;
+            int fw = ((int)g->peers[i].hp * 198) / mhp;
+            if (fw < 0) fw = 0; else if (fw > 198) fw = 198;
+            fill_rect(fb, W, H, 14, py + 18, 198, 3, sp_rgb565(42, 22, 26));
+            fill_rect(fb, W, H, 14, py + 18, fw, 3, bd);
+            snprintf(buf, sizeof(buf), "%s %s (%s)",
+                     g->peers[i].is_bot ? "[AI]" : (i == 0 ? "[P1]" : (i == 1 ? "[P2]" : (i == 2 ? "[P3]" : "[P4]"))),
+                     g->peers[i].name, class_name_str((sp_class_t)g->peers[i].hero_class));
+            sp_ui_draw_text(fb, W, H, 15, py + 5, buf, sp_rgb565(234, 248, 255), 1);
+            py += 27;
+        }
+        for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+            sp_follower_t *f = &g->followers[i];
+            if (!f->active) continue;
+            draw_panel(fb, W, H, 10, py, 206, 24, sp_rgb565(16, 40, 32), sp_rgb565(120, 245, 160), true);
+            int mhp = f->max_hp > 0 ? f->max_hp : 100;
+            int fw = (f->hp * 198) / mhp;
+            if (fw < 0) fw = 0; else if (fw > 198) fw = 198;
+            fill_rect(fb, W, H, 14, py + 18, 198, 3, sp_rgb565(42, 22, 26));
+            fill_rect(fb, W, H, 14, py + 18, fw, 3, sp_rgb565(96, 236, 152));
+            snprintf(buf, sizeof(buf), "[AI] %s %.5s %s", f->name, class_name_str(f->hero_class),
+                     st_tag[g->follower_stance < 3 ? g->follower_stance : 0]);
+            sp_ui_draw_text(fb, W, H, 15, py + 5, buf, sp_rgb565(228, 255, 236), 1);
+            py += 27;
         }
     }
 
@@ -686,22 +729,24 @@ void sp_ui_draw_modals(sp_game_t *g) {
         draw_wrapped_text(fb, W, H, px + 26, py + 54, 48, g->npc_reply, sp_rgb565(246, 250, 255), 2);
 
         /* 6 Interactive Chat Buttons (Custom Branching Dialogue Tree OR Standard Community Topics!) */
-        char opt0[36];
+        char opt0[36], opt3[36];
         snprintf(opt0, sizeof(opt0), "Offer Coffee & Sit (%d)", g->coffee);
+        bool recruited = sp_followers_is_npc_recruited(g, g->active_npc);
+        snprintf(opt3, sizeof(opt3), "%s", recruited ? "Dismiss from Party" : "Recruit to Party!");
         const char *opts[6];
         if (n->has_custom_dlg && g->dlg_node >= 0 && g->dlg_node < n->num_dlg_nodes) {
             const sp_dlg_node_t *nd = &n->dlg_nodes[g->dlg_node];
             opts[0] = nd->choice_label[0][0] ? nd->choice_label[0] : "Tell me more...";
             opts[1] = nd->choice_label[1][0] ? nd->choice_label[1] : opt0;
             opts[2] = nd->choice_label[2][0] ? nd->choice_label[2] : "Weather & Time";
-            opts[3] = opt0;
+            opts[3] = opt3;
             opts[4] = "Type Custom Question";
             opts[5] = "Goodbye [ESC]";
         } else {
             opts[0] = opt0;
             opts[1] = "Weather & Time";
             opts[2] = "Far-Off Rumors";
-            opts[3] = "Island Tips";
+            opts[3] = opt3;
             opts[4] = (n->role_id == 0) ? "Buy Coffee (15G)" : (n->role_id == 1 ? "Open Shop" : (n->role_id == 2 ? "Open Missions" : "Type Custom Question"));
             opts[5] = "Goodbye [ESC]";
         }
@@ -745,16 +790,16 @@ void sp_ui_draw_modals(sp_game_t *g) {
         sp_ui_draw_text(fb, W, H, px + 18, py + 14, "LOCAL LAN CROSS-PLAY (UP TO 4 PLAYERS)", sp_rgb565(112, 234, 255), 2);
         sp_ui_draw_text(fb, W, H, px + 18, py + 38, g->lan_status, sp_rgb565(255, 226, 112), 1);
 
-        char ip_lbl[64];
+        char ip_lbl[64], nm_lbl[64], fl_lbl[64];
         snprintf(ip_lbl, sizeof(ip_lbl), "Join IP: %s (Tap to Edit)", g->join_ip_str);
-        char nm_lbl[64];
         snprintf(nm_lbl, sizeof(nm_lbl), "Player Name: %s (Tap to Edit)", g->player_name);
+        snprintf(fl_lbl, sizeof(fl_lbl), "AI Party Followers (%d/3) & Stance ->", sp_followers_count(g));
         const char *acts[5] = {
             (g->lan_role == LAN_HOST) ? "Stop Hosting Party" : "HOST PARTY (PC or P4, Port 41942)",
             "SCAN LOCAL LAN (Auto-Find Hosts)",
             ip_lbl,
             nm_lbl,
-            "Close Lobby [ESC]",
+            fl_lbl,
         };
         for (int i = 0; i < 5; i++) {
             int by = py + 58 + i * 40;
@@ -785,52 +830,57 @@ void sp_ui_draw_modals(sp_game_t *g) {
         }
     }
     else if (g->ui_mode == UI_PAUSE) {
-        int pw = 540, ph = 552;
-        if (ph > H - 14) ph = H - 14;
+        int pw = 560, ph = 568;
+        if (ph > H - 12) ph = H - 12;
         int px = cx - pw / 2, py = cy - ph / 2;
         draw_panel(fb, W, H, px, py, pw, ph, sp_rgb565(16, 24, 40), sp_rgb565(255, 214, 92), false);
         int hh = (int)g->time_of_day, mm = (int)((g->time_of_day - (float)hh) * 60.0f);
         char mhdr[72];
-        snprintf(mhdr, sizeof(mhdr), "SPRAWL MENU  (Day %d %02d:%02d %s)", g->day_count, hh, mm, sp_weather_name(g->weather));
-        sp_ui_draw_text(fb, W, H, px + 18, py + 9, mhdr, sp_rgb565(255, 224, 96), 1);
+        snprintf(mhdr, sizeof(mhdr), "SPRAWL SETTINGS  (Day %d %02d:%02d %s)", g->day_count, hh, mm, sp_weather_name(g->weather));
+        sp_ui_draw_text(fb, W, H, px + 18, py + 8, mhdr, sp_rgb565(255, 224, 96), 1);
         static const char *dd_names[3] = { "Near (Max FPS)", "Mid (Balanced)", "Full (Far)" };
         static const char *fg_names[4] = { "OFF (No Fog)", "Near Mist", "Mid Haze", "Full Far" };
-        char cls_lbl[64], thm_lbl[64], scl_lbl[68], dd_lbl[64], fg_lbl[64], lod_lbl[64], aa_lbl[64], fps_lbl[64], pot_lbl[64], ber_lbl[64];
+        static const int   br_pct[5]   = { 60, 80, 100, 120, 145 };
+        static const char *am_names[4] = { "BGM + SFX", "SFX Only", "Music Only", "Muted" };
+        char cls_lbl[64], thm_lbl[64], br_lbl[64], vol_lbl[64], aud_lbl[64], scl_lbl[68], dd_lbl[64], fg_lbl[68], aa_lbl[68], pot_lbl[64], ber_lbl[64], lan_lbl[64];
         snprintf(cls_lbl, sizeof(cls_lbl), "Hero Class: %s", class_name_str(g->hero_class));
         snprintf(thm_lbl, sizeof(thm_lbl), "Area Skin: %s", sp_theme_name(g->map_theme));
+        snprintf(br_lbl,  sizeof(br_lbl),  "Brightness: %d%%  (60/80/100/120/145%%)", br_pct[g->brightness_lvl < 5 ? g->brightness_lvl : 2]);
+        snprintf(vol_lbl, sizeof(vol_lbl), "Audio Volume: %d%%  (Tap: Cycle 0-100%%)", g->audio_vol);
+        snprintf(aud_lbl, sizeof(aud_lbl), "Sound Mode: %s  (BGM+SFX / SFX / Music / Mute)", am_names[g->audio_mode < 4 ? g->audio_mode : 0]);
         snprintf(scl_lbl, sizeof(scl_lbl), "Render Scale: %d%%  (40/50/67/78/88/100%%)", g->render_scale);
         snprintf(dd_lbl,  sizeof(dd_lbl),  "Draw Distance: %s", dd_names[g->draw_dist < 3 ? g->draw_dist : 1]);
-        snprintf(fg_lbl,  sizeof(fg_lbl),  "Far Fog: %s", fg_names[g->fog_mode < 4 ? g->fog_mode : 2]);
-        snprintf(lod_lbl, sizeof(lod_lbl), "Far-LOD Color Bleed (Preloaded): %s", g->far_lod ? "ON" : "OFF");
-        snprintf(aa_lbl,  sizeof(aa_lbl),  "Edge Anti-Aliasing (AA): %s", g->aa_mode ? "ON" : "OFF");
-        snprintf(fps_lbl, sizeof(fps_lbl), "Show FPS Counter: %s", g->show_fps ? "ON" : "OFF");
+        snprintf(fg_lbl,  sizeof(fg_lbl),  "Far Fog: %s  |  Far-LOD Bleed: %s", fg_names[g->fog_mode < 4 ? g->fog_mode : 2], g->far_lod ? "ON" : "OFF");
+        snprintf(aa_lbl,  sizeof(aa_lbl),  "Edge AA: %s  |  Show FPS: %s", g->aa_mode ? "ON" : "OFF", g->show_fps ? "ON" : "OFF");
         snprintf(pot_lbl, sizeof(pot_lbl), "Drink Health Potion [Have: %d -> Full HP]", g->potions);
         snprintf(ber_lbl, sizeof(ber_lbl), "Eat Wild Berry [Have: %d -> +25 HP | Sell 8G]", g->loot[LOOT_WILD_BERRIES]);
-        const char *opts[15] = {
+        snprintf(lan_lbl, sizeof(lan_lbl), "LAN Cross-Play & AI Followers (%d/4)", sp_net_party_count(g));
+        const char *opts[16] = {
             "Resume Game",
             cls_lbl,
             thm_lbl,
+            br_lbl,
+            vol_lbl,
+            aud_lbl,
             scl_lbl,
             dd_lbl,
             fg_lbl,
-            lod_lbl,
             aa_lbl,
-            fps_lbl,
             "Custom Maps (/sd/maps/*.spmap)",
             pot_lbl,
             ber_lbl,
-            "LAN Cross-Play Lobby (4P)",
+            lan_lbl,
             "Save & Return to Village Square",
             "Save & Exit App",
         };
-        int rh = (ph - 40) / 15;
-        for (int i = 0; i < 15; i++) {
-            int by = py + 30 + i * rh;
+        int rh = (ph - 36) / 16;
+        for (int i = 0; i < 16; i++) {
+            int by = py + 28 + i * rh;
             bool sel = (g->ui_cursor == i);
-            draw_panel(fb, W, H, px + 18, by, pw - 36, rh - 3,
+            draw_panel(fb, W, H, px + 18, by, pw - 36, rh - 2,
                        sel ? sp_rgb565(52, 108, 178) : sp_rgb565(28, 38, 60),
                        sel ? sp_rgb565(255, 232, 96) : sp_rgb565(112, 142, 184), false);
-            sp_ui_draw_text(fb, W, H, px + 28, by + (rh - 11) / 2, opts[i], sp_rgb565(255, 255, 255), 1);
+            sp_ui_draw_text(fb, W, H, px + 28, by + (rh - 10) / 2, opts[i], sp_rgb565(255, 255, 255), 1);
         }
     }
     else if (g->ui_mode == UI_CUSTOM_MAPS) {
@@ -858,6 +908,45 @@ void sp_ui_draw_modals(sp_game_t *g) {
         }
         sp_ui_draw_text(fb, W, H, px + 18, py + ph - 22, "Tap or Arrows+Enter to Load | B/Esc Back", sp_rgb565(180, 206, 236), 1);
     }
+    else if (g->ui_mode == UI_PARTY) {
+        int pw = 620, ph = 390;
+        if (pw > W - 20) pw = W - 20;
+        int px = cx - pw / 2, py = cy - ph / 2;
+        draw_panel(fb, W, H, px, py, pw, ph, sp_rgb565(14, 28, 34), sp_rgb565(120, 245, 160), false);
+        sp_ui_draw_text(fb, W, H, px + 18, py + 14, "PARTY & AI FOLLOWERS (UP TO 4 HEROES)", sp_rgb565(132, 252, 178), 2);
+        sp_ui_draw_text(fb, W, H, px + 18, py + 38, "Followers fight, heal, and obey EMOTE [E] orders (sync over LAN when Hosting!)", sp_rgb565(202, 232, 224), 1);
+
+        static const char *stance_names[3] = {
+            "FOLLOW (Balanced Formation + Defend)",
+            "ATTACK (Aggressive Chase 16m!)",
+            "HOLD (Guard Current Position)"
+        };
+        char rows[7][76];
+        for (int s = 0; s < SP_MAX_FOLLOWERS; s++) {
+            const sp_follower_t *f = &g->followers[s];
+            if (f->active) {
+                snprintf(rows[s], sizeof(rows[s]), "Slot %d: %s (%s) HP %d/%d  [Tap: Cycle Class / Dismiss]",
+                         s + 1, f->name, class_name_str(f->hero_class), f->hp, f->max_hp);
+            } else {
+                snprintf(rows[s], sizeof(rows[s]), "Slot %d: [EMPTY]  -> Tap to Summon Companion!", s + 1);
+            }
+        }
+        snprintf(rows[3], sizeof(rows[3]), "Follower Stance: %s", stance_names[g->follower_stance < 3 ? g->follower_stance : 0]);
+        snprintf(rows[4], sizeof(rows[4]), "FILL FULL 4-HERO PARTY! (Mina Priestess + Kael Boxer + Rowan Ranger)");
+        snprintf(rows[5], sizeof(rows[5]), "Dismiss All AI Followers");
+        snprintf(rows[6], sizeof(rows[6]), "Back to LAN Cross-Play Lobby [ESC]");
+
+        for (int i = 0; i < 7; i++) {
+            int by = py + 58 + i * 42;
+            bool sel = (g->ui_cursor == i);
+            uint16_t bg = (i == 4) ? sp_rgb565(26, 84, 58) : (i == 5 ? sp_rgb565(78, 34, 38) : sp_rgb565(24, 40, 54));
+            draw_panel(fb, W, H, px + 18, by, pw - 36, 36,
+                       sel ? sp_rgb565(46, 114, 168) : bg,
+                       sel ? sp_rgb565(255, 232, 96) : sp_rgb565(112, 186, 152), false);
+            sp_ui_draw_text(fb, W, H, px + 28, by + 11, rows[i], sp_rgb565(255, 255, 255), 1);
+        }
+        sp_ui_draw_text(fb, W, H, px + 18, py + ph - 20, "Tip: You can also talk to any town NPC and click 'Recruit to Party!'", sp_rgb565(184, 224, 212), 1);
+    }
 }
 
 /* ── Execute Selected Option for Current Modal ──────────────────────────── */
@@ -865,6 +954,8 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
     if (g->ui_mode == UI_EMOTE) {
         if (idx >= 0 && idx < SP_EMOTE_COUNT) {
             sp_net_send_chat(g, g_emotes[idx].balloon_text, (uint8_t)(idx + 1));
+            sp_followers_order(g, (uint8_t)idx);
+            sp_audio_play_sfx(g, SP_SFX_EMOTE);
             g->ui_mode = UI_NONE;
         }
     } else if (g->ui_mode == UI_KIOSK) {
@@ -874,6 +965,7 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
             uint32_t seed = (uint32_t)(papp_time_us() & 0xFFFFFFFFu) ^ 0xA55A1234u;
             g->return_x = g->px; g->return_z = g->pz;
             sp_world_load_mission(g, s, d, seed);
+            sp_followers_warp_to_player(g);
             sp_net_sync_mission(g, s, d, seed);
             g->ui_mode = UI_NONE;
         }
@@ -888,6 +980,7 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
                 }
             }
             g->gold += earned;
+            if (cnt > 0) sp_audio_play_sfx(g, SP_SFX_COIN);
             char m[64];
             snprintf(m, sizeof(m), cnt > 0 ? "Sold %d loot for +%dG!" : "No monster loot to sell yet!", cnt, earned);
             sp_world_toast(g, m);
@@ -927,7 +1020,7 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
             return;
         }
         if (n->has_custom_dlg) {
-            if (idx == 3) sp_npc_offer_coffee(g, g->active_npc);
+            if (idx == 3) { sp_followers_toggle_npc(g, g->active_npc); g->ui_mode = UI_NONE; }
             else if (idx == 4) sp_ui_open_kb(g, 1, "");
             else g->ui_mode = UI_NONE;
             return;
@@ -935,7 +1028,7 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
         if (idx == 0) sp_npc_offer_coffee(g, g->active_npc);
         else if (idx == 1) sp_npc_reply_topic(g, g->active_npc, 0);
         else if (idx == 2) sp_npc_reply_topic(g, g->active_npc, 1);
-        else if (idx == 3) sp_npc_reply_topic(g, g->active_npc, 2);
+        else if (idx == 3) { sp_followers_toggle_npc(g, g->active_npc); g->ui_mode = UI_NONE; }
         else if (idx == 4) {
             if (n->role_id == 0) {
                 if (g->gold >= 15) { g->gold -= 15; g->coffee++; snprintf(g->npc_reply, sizeof(g->npc_reply), "%s slides over a fresh cup of Hot Coffee! (Have %d.)", n->name, g->coffee); }
@@ -974,11 +1067,24 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
         } else if (idx == 3) {
             sp_ui_open_kb(g, 3, g->player_name);
         } else if (idx == 4) {
-            g->ui_mode = UI_NONE;
+            g->ui_mode = UI_PARTY; g->ui_cursor = 0;
         } else if (idx >= 5 && idx < 5 + g->ndiscovered) {
             sp_lan_host_info_t *h = &g->discovered[idx - 5];
             sp_net_join_ip(g, h->ip, h->port);
             g->ui_mode = UI_NONE;
+        }
+    } else if (g->ui_mode == UI_PARTY) {
+        if (idx >= 0 && idx < SP_MAX_FOLLOWERS) {
+            sp_followers_cycle_slot(g, idx);
+        } else if (idx == 3) {
+            g->follower_stance = (sp_fstance_t)(((int)g->follower_stance + 1) % 3);
+        } else if (idx == 4) {
+            sp_followers_fill_party(g);
+            g->ui_mode = UI_NONE;
+        } else if (idx == 5) {
+            sp_followers_dismiss_all(g);
+        } else if (idx == 6) {
+            g->ui_mode = UI_LAN_LOBBY; g->ui_cursor = 0;
         }
     } else if (g->ui_mode == UI_PAUSE) {
         if (idx == 0) g->ui_mode = UI_NONE;
@@ -991,51 +1097,68 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
             g->map_theme = (uint8_t)((g->map_theme + 1) % 6);
             sp_meshes_apply_theme(g->e3d, g->map_theme);
             sp_world_recolor_lod(g); /* Zero-allocation in-place Far-LOD recolor (no SRAM leak!) */
+            sp_net_sync_world(g);
             char msg[72];
             snprintf(msg, sizeof(msg), "Building Theme: %s!", sp_theme_name(g->map_theme));
             sp_world_toast(g, msg);
         } else if (idx == 3) {
+            g->brightness_lvl = (uint8_t)((g->brightness_lvl + 1) % 5);
+        } else if (idx == 4) {
+            static const int vols[5] = { 0, 25, 50, 75, 100 };
+            int cur = 3;
+            for (int k = 0; k < 5; k++) if (g->audio_vol == vols[k]) { cur = k; break; }
+            g->audio_vol = vols[(cur + 1) % 5];
+            sp_audio_apply_settings(g);
+            if (g->audio_vol > 0) sp_audio_play_sfx(g, SP_SFX_PICK);
+        } else if (idx == 5) {
+            g->audio_mode = (uint8_t)((g->audio_mode + 1) % 4);
+            sp_audio_apply_settings(g);
+            if (g->audio_mode == 0 || g->audio_mode == 1) sp_audio_play_sfx(g, SP_SFX_EMOTE);
+        } else if (idx == 6) {
             static const int scales[6] = { 40, 50, 67, 78, 88, 100 };
             int cur = 2;
             for (int k = 0; k < 6; k++) if (g->render_scale == scales[k]) { cur = k; break; }
             g->render_scale = scales[(cur + 1) % 6];
             e3d_set_render_scale(g->e3d, g->render_scale);
-        } else if (idx == 4) {
-            g->draw_dist = (uint8_t)((g->draw_dist + 1) % 3);
-        } else if (idx == 5) {
-            g->fog_mode = (uint8_t)((g->fog_mode + 1) % 4);
-        } else if (idx == 6) {
-            g->far_lod = !g->far_lod;
         } else if (idx == 7) {
-            g->aa_mode = g->aa_mode ? 0 : 1;
-            e3d_set_aa(g->e3d, g->aa_mode);
+            g->draw_dist = (uint8_t)((g->draw_dist + 1) % 3);
         } else if (idx == 8) {
-            g->show_fps = !g->show_fps;
+            /* Cycles Fog OFF/Near/Mid/Full; holding Far-LOD ON (toggles Far-LOD on wrap) */
+            if (g->fog_mode < 3) g->fog_mode++;
+            else { g->fog_mode = 0; g->far_lod = !g->far_lod; }
         } else if (idx == 9) {
+            /* Cycles 4 combinations of AA + FPS counter cleanly */
+            int st = (g->aa_mode ? 1 : 0) | (g->show_fps ? 2 : 0);
+            st = (st + 1) & 3;
+            g->aa_mode = (st & 1) ? 1 : 0;
+            g->show_fps = (st & 2) != 0;
+            e3d_set_aa(g->e3d, g->aa_mode);
+        } else if (idx == 10) {
             sp_cmap_scan_dir(g);
             g->ui_mode = UI_CUSTOM_MAPS; g->ui_cursor = 0;
-        } else if (idx == 10) {
-            if (g->potions > 0) { g->potions--; g->hp = g->max_hp; sp_world_toast(g, "Drank Health Potion! Full HP."); }
+        } else if (idx == 11) {
+            if (g->potions > 0) { g->potions--; g->hp = g->max_hp; sp_audio_play_sfx(g, SP_SFX_HEAL); sp_world_toast(g, "Drank Health Potion! Full HP."); }
             else sp_world_toast(g, "No potions left! Visit Bram's Shop.");
             g->ui_mode = UI_NONE;
-        } else if (idx == 11) {
+        } else if (idx == 12) {
             if (g->loot[LOOT_WILD_BERRIES] > 0) {
                 g->loot[LOOT_WILD_BERRIES]--;
                 g->hp += 25;
                 if (g->hp > g->max_hp) g->hp = g->max_hp;
+                sp_audio_play_sfx(g, SP_SFX_HEAL);
                 sp_world_toast(g, "Ate Wild Berries! +25 HP.");
             } else {
                 sp_world_toast(g, "No Wild Berries! Press ACT [A] near a Berry Bush to pick some.");
             }
             g->ui_mode = UI_NONE;
-        } else if (idx == 12) {
-            g->ui_mode = UI_LAN_LOBBY; g->ui_cursor = 0; sp_net_scan_lan(g);
         } else if (idx == 13) {
+            g->ui_mode = UI_LAN_LOBBY; g->ui_cursor = 0; sp_net_scan_lan(g);
+        } else if (idx == 14) {
             sp_npcs_init(g);
             sp_world_load_island(g, 130.0f, 60.0f);
             sp_world_save_game(g);
             g->ui_mode = UI_NONE;
-        } else if (idx == 14) {
+        } else if (idx == 15) {
             sp_world_save_game(g);
             g->quit_requested = true;
         }
@@ -1160,11 +1283,11 @@ bool sp_ui_handle_touch(sp_game_t *g, int tx, int ty, bool pressed, bool down) {
             return true;
         }
         if (g->ui_mode == UI_PAUSE) {
-            int pw = 540, ph = (H - 14 < 552) ? H - 14 : 552;
+            int pw = 560, ph = (H - 12 < 568) ? H - 12 : 568;
             int px = cx - pw / 2, py = cy - ph / 2;
-            int rh = (ph - 40) / 15;
-            for (int i = 0; i < 15; i++) {
-                rect_t r = { px + 18, py + 30 + i * rh, pw - 36, rh - 3 };
+            int rh = (ph - 36) / 16;
+            for (int i = 0; i < 16; i++) {
+                rect_t r = { px + 18, py + 28 + i * rh, pw - 36, rh - 2 };
                 if (pt_in(r, tx, ty)) { exec_modal_choice(g, i); return true; }
             }
             if (!pt_in((rect_t){ px, py, pw, ph }, tx, ty)) g->ui_mode = UI_NONE;
@@ -1176,6 +1299,16 @@ bool sp_ui_handle_touch(sp_game_t *g, int tx, int ty, bool pressed, bool down) {
             int total = 1 + (g->nmap_list < 7 ? g->nmap_list : 7);
             for (int i = 0; i < total; i++) {
                 rect_t r = { px + 18, py + 58 + i * 36, pw - 36, 32 };
+                if (pt_in(r, tx, ty)) { exec_modal_choice(g, i); return true; }
+            }
+            if (!pt_in((rect_t){ px, py, pw, ph }, tx, ty)) g->ui_mode = UI_NONE;
+            return true;
+        }
+        if (g->ui_mode == UI_PARTY) {
+            int pw = W - 20 < 620 ? W - 20 : 620, ph = 390;
+            int px = cx - pw / 2, py = cy - ph / 2;
+            for (int i = 0; i < 7; i++) {
+                rect_t r = { px + 18, py + 58 + i * 42, pw - 36, 36 };
                 if (pt_in(r, tx, ty)) { exec_modal_choice(g, i); return true; }
             }
             if (!pt_in((rect_t){ px, py, pw, ph }, tx, ty)) g->ui_mode = UI_NONE;
@@ -1285,8 +1418,9 @@ bool sp_ui_handle_buttons(sp_game_t *g, uint32_t newly_pressed, char typed_char,
     else if (g->ui_mode == UI_NPC_CHAT) { count = 6; cols = 2; }
     else if (g->ui_mode == UI_INN_BED)  { count = 3; cols = 1; }
     else if (g->ui_mode == UI_LAN_LOBBY){ count = 5 + (g->ndiscovered < 2 ? g->ndiscovered : 2); cols = 1; }
-    else if (g->ui_mode == UI_PAUSE)    { count = 15; cols = 1; }
+    else if (g->ui_mode == UI_PAUSE)    { count = 16; cols = 1; }
     else if (g->ui_mode == UI_CUSTOM_MAPS) { count = 1 + (g->nmap_list < 7 ? g->nmap_list : 7); cols = 1; }
+    else if (g->ui_mode == UI_PARTY)    { count = 7; cols = 1; }
 
     if (newly_pressed & PAPP_BTN_UP)    g->ui_cursor = (g->ui_cursor - cols + count) % count;
     if (newly_pressed & PAPP_BTN_DOWN)  g->ui_cursor = (g->ui_cursor + cols) % count;

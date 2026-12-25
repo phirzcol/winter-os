@@ -74,6 +74,7 @@ typedef enum {
     UI_LAN_LOBBY,    /* 4-player Local LAN Host/Join lobby */
     UI_PAUSE,        /* Quick Pause / Controls / Return to Island */
     UI_CUSTOM_MAPS,  /* Load Custom .spmap Selector */
+    UI_PARTY,        /* AI Party Followers & Stance Manager */
 } sp_ui_mode_t;
 
 /* ── Loot & Inventory ───────────────────────────────────────────────────── */
@@ -293,10 +294,33 @@ typedef struct {
 
 extern const sp_emote_def_t g_emotes[SP_EMOTE_COUNT];
 
-/* ── 4-Player Local LAN Cross-Play State ────────────────────────────────── */
+/* ── 4-Player Local LAN Cross-Play & AI Followers State ─────────────────── */
 #define SP_MAX_PARTY      4
+#define SP_MAX_FOLLOWERS  3
 #define SP_LAN_PORT       41942
 #define SP_MAX_DISCOVERED 6
+
+typedef enum {
+    F_STANCE_FOLLOW = 0,
+    F_STANCE_ATTACK = 1,
+    F_STANCE_HOLD   = 2,
+} sp_fstance_t;
+
+typedef struct {
+    bool       active;
+    char       name[16];
+    sp_class_t hero_class;
+    int        npc_id;        /* >= 0 if recruited from an island NPC, -1 if summoned adventurer */
+    float      x, y, z, yaw;
+    int        hp, max_hp;
+    float      atk_cd;
+    float      atk_anim;
+    float      heal_cd;
+    float      hit_flash;
+    float      ko_timer;
+    char       balloon[64];
+    float      balloon_timer;
+} sp_follower_t;
 
 typedef enum {
     LAN_OFF = 0,
@@ -306,9 +330,12 @@ typedef enum {
 
 typedef struct {
     bool  active;
+    bool  is_bot;        /* true when synced from Host's AI Follower */
     uint8_t slot;
     char  name[16];
     float x, y, z, yaw;
+    float tx, ty, tz, tyaw; /* smooth interpolation targets */
+    bool  has_pos;
     uint16_t hp, max_hp;
     uint8_t zone;
     uint8_t mstyle;
@@ -427,13 +454,16 @@ typedef struct {
     float        sim_time;
     float        fps;
 
-    /* Display & HUD Preferences (controlled cleanly inside MENU [M]) */
+    /* Display, Brightness & Audio Preferences (controlled cleanly inside MENU [M]) */
     int          render_scale;  /* 40, 50, 67, 78, 88, 100 */
     int          aa_mode;       /* 0 = Off, 1 = Edge AA */
     uint8_t      draw_dist;     /* 0 = Near, 1 = Mid, 2 = Full */
     uint8_t      fog_mode;      /* 0 = OFF, 1 = Near, 2 = Mid, 3 = Full */
     bool         far_lod;       /* true = Skyrim-style Far-LOD color bleed into fog */
     bool         show_fps;      /* toggleable in MENU [M] */
+    uint8_t      brightness_lvl;/* 0=60%, 1=80%, 2=100%, 3=120%, 4=145% */
+    int          audio_vol;     /* 0, 25, 50, 75, 100 */
+    uint8_t      audio_mode;    /* 0=BGM+SFX, 1=SFX Only, 2=Music Only, 3=Mute */
     float        zone_banner_t; /* Top location title fades out after 30s */
 
     /* UI State */
@@ -451,15 +481,20 @@ typedef struct {
     int  kb_row, kb_col;
     int  kb_target;     /* 0 = LAN/Party Chat, 1 = Ask NPC, 2 = LAN IP Entry, 3 = Player Name */
 
-    /* Multiplayer LAN State */
+    /* Multiplayer LAN & AI Followers State */
     sp_lan_role_t lan_role;
     uint8_t       my_slot;
+    uint8_t       local_ip_bytes[4];
     char          local_ip_str[20];
     char          join_ip_str[20];
     char          lan_status[64];
+    float         join_retry_t;
     sp_peer_t     peers[SP_MAX_PARTY];
     sp_lan_host_info_t discovered[SP_MAX_DISCOVERED];
     int           ndiscovered;
+
+    sp_follower_t followers[SP_MAX_FOLLOWERS];
+    sp_fstance_t  follower_stance;
 
     /* Touch / Input helpers */
     bool  touch_was_down;

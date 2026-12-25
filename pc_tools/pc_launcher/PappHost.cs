@@ -1422,8 +1422,9 @@ namespace PappPcRunner
             PcInputHelper.GamepadState gs;
             bool connected = PcInputHelper.PollGamepad(player, out gs);
 
-            // Also merge Right-Mouse-Button drag as smooth camera turn on player 0!
+            // Merge Keyboard-to-Gamepad (WASD/Arrows + Action keys) AND Right-Mouse drag on player 0!
             float camDrag = 0f;
+            uint kbBtns = 0u;
             if (player == 0)
             {
                 lock (_inputLock)
@@ -1433,10 +1434,21 @@ namespace PappPcRunner
                         camDrag = _rightDragCamAccum;
                         _rightDragCamAccum = 0f;
                     }
+                    // USB HID codes: A=4..Z=29, Enter=40, Space=44, Tab=43, Right=79, Left=80, Down=81, Up=82
+                    if (_keysDown[26] || _keysDown[82]) kbBtns |= PcInputHelper.BTN_UP;     // W / Up
+                    if (_keysDown[22] || _keysDown[81]) kbBtns |= PcInputHelper.BTN_DOWN;   // S / Down
+                    if (_keysDown[4]  || _keysDown[80]) kbBtns |= PcInputHelper.BTN_LEFT;   // A / Left
+                    if (_keysDown[7]  || _keysDown[79]) kbBtns |= PcInputHelper.BTN_RIGHT;  // D / Right
+                    if (_keysDown[40] || _keysDown[44] || _keysDown[29]) kbBtns |= PcInputHelper.BTN_A; // Enter / Space / Z
+                    if (_keysDown[13]) kbBtns |= PcInputHelper.BTN_B;                       // J
+                    if (_keysDown[27] || _keysDown[9] || _keysDown[14]) kbBtns |= PcInputHelper.BTN_X;  // X / F / K
+                    if (_keysDown[20]) kbBtns |= PcInputHelper.BTN_L1;                      // Q
+                    if (_keysDown[21]) kbBtns |= PcInputHelper.BTN_R1;                      // R
+                    if (_keysDown[43]) kbBtns |= PcInputHelper.BTN_SELECT;                  // Tab
                 }
             }
 
-            if (!connected && camDrag == 0f)
+            if (!connected && camDrag == 0f && kbBtns == 0u)
             {
                 c.X[10] = 0;
                 return;
@@ -1445,8 +1457,9 @@ namespace PappPcRunner
             if (!connected)
             {
                 gs.Connected = true;
-                gs.Name = "Mouse Orbit";
+                gs.Name = "Keyboard+Mouse";
             }
+            gs.Buttons |= kbBtns;
 
             if (camDrag != 0f)
             {

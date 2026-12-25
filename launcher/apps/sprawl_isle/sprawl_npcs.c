@@ -5,6 +5,7 @@
  */
 #include "sprawl_npcs.h"
 #include "sprawl_world.h"
+#include "sprawl_net.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -74,7 +75,7 @@ static void npc_say_balloon(sp_npc_t *n, const char *txt, float secs) {
 void sp_npcs_update(sp_game_t *g, float dt) {
     for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
         sp_npc_t *n = &g->npcs[i];
-        if (n->zone != g->zone) continue;
+        if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
 
         n->y = sp_world_height_at(g, n->x, n->z);
         if (n->balloon_timer > 0.0f) {
@@ -130,7 +131,7 @@ int sp_npcs_find_nearest(const sp_game_t *g, float max_dist) {
     float best_d2 = max_dist * max_dist;
     for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
         const sp_npc_t *n = &g->npcs[i];
-        if (n->zone != g->zone) continue;
+        if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
         float dx = n->x - g->px, dz = n->z - g->pz;
         float d2 = dx * dx + dz * dz;
         if (d2 < best_d2) { best_d2 = d2; best = i; }
@@ -269,5 +270,367 @@ void sp_npc_reply_text(sp_game_t *g, int npc_idx, const char *user_msg) {
             "%s ponders \"%s\": 'Interesting thought! Out here on Sprawl Isle during %s skies, we mostly talk weather, coffee, and rumors beyond the sea.'",
             n->name, user_msg, sp_weather_name(g->weather));
         npc_say_balloon(n, "Hmm, good question!", 4.0f);
+    }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * AI PARTY FOLLOWERS (Up to 3 Companions — Solo OR Mixed with LAN Co-op!)
+ * ══════════════════════════════════════════════════════════════════════════ */
+static float fdist2d(float ax, float az, float bx, float bz) {
+    float dx = ax - bx, dz = az - bz;
+    return sqrtf(dx * dx + dz * dz);
+}
+
+static void follower_say(sp_follower_t *f, const char *txt, float secs) {
+    if (!f || !txt) return;
+    snprintf(f->balloon, sizeof(f->balloon), "%.63s", txt);
+    f->balloon_timer = secs;
+}
+
+static sp_class_t npc_default_class(int role_id) {
+    switch (role_id % 6) {
+        case 0: return CLASS_PRIEST;   /* Mina -> Priestess Healer! */
+        case 1: return CLASS_PALADIN;  /* Bram -> Shield Paladin! */
+        case 2: return CLASS_RANGER;   /* Rowan -> Bow Ranger! */
+        case 3: return CLASS_FIGHTER;  /* Gideon -> Swordsman! */
+        case 4: return CLASS_ARCHMAGE; /* Tessa -> Archmage! */
+        default: return CLASS_BOXER;   /* Kael -> Rapid Boxer! */
+    }
+}
+
+static const char *summon_class_name(sp_class_t cls) {
+    static const char *names[CLASS_COUNT] = {
+        "Alden", "Lyra", "Sera", "Garrick", "Pip", "Sylvi", "Rocco"
+    };
+    return ((int)cls >= 0 && (int)cls < CLASS_COUNT) ? names[cls] : "Ally";
+}
+
+int sp_followers_count(const sp_game_t *g) {
+    int c = 0;
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (g->followers[i].active) c++;
+    }
+    return c;
+}
+
+bool sp_followers_is_npc_recruited(const sp_game_t *g, int npc_idx) {
+    if (npc_idx < 0) return false;
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (g->followers[i].active && g->followers[i].npc_id == npc_idx) return true;
+    }
+    return false;
+}
+
+static void init_follower_slot(sp_game_t *g, int slot, const char *name, sp_class_t cls, int npc_id, float sx, float sz) {
+    sp_follower_t *f = &g->followers[slot];
+    memset(f, 0, sizeof(*f));
+    f->active = true;
+    snprintf(f->name, sizeof(f->name), "%.15s", name && name[0] ? name : "Ally");
+    f->hero_class = cls;
+    f->npc_id = npc_id;
+    f->x = sx; f->z = sz;
+    f->y = sp_world_height_at(g, sx, sz);
+    f->yaw = g->pyaw;
+    f->max_hp = (cls == CLASS_PALADIN || cls == CLASS_FIGHTER) ? 130 : (cls == CLASS_BOXER ? 115 : 100);
+    f->hp = f->max_hp;
+    f->atk_cd = 0.4f;
+    f->heal_cd = 2.0f;
+}
+
+bool sp_followers_toggle_npc(sp_game_t *g, int npc_idx) {
+    if (npc_idx < 0 || npc_idx >= g->nnpcs) return false;
+    /* Already recruited -> dismiss back to town! */
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (g->followers[i].active && g->followers[i].npc_id == npc_idx) {
+            g->followers[i].active = false;
+            g->npcs[npc_idx].x = g->npcs[npc_idx].home_x;
+            g->npcs[npc_idx].z = g->npcs[npc_idx].home_z;
+            char msg[80];
+            snprintf(msg, sizeof(msg), "%s returned to town. See you around!", g->npcs[npc_idx].name);
+            sp_world_toast(g, msg);
+            return false;
+        }
+    }
+    int open = -1;
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (!g->followers[i].active) { open = i; break; }
+    }
+    if (open < 0) {
+        sp_world_toast(g, "Party is full (4/4)! Dismiss a follower in Party menu first.");
+        return false;
+    }
+    sp_npc_t *n = &g->npcs[npc_idx];
+    sp_class_t cls = npc_default_class(n->role_id);
+    init_follower_slot(g, open, n->name, cls, npc_idx, n->x, n->z);
+    follower_say(&g->followers[open], "Count me in! Let's go!", 5.0f);
+    char msg[84];
+    snprintf(msg, sizeof(msg), "%s joined your party! (%d/4)", n->name, sp_net_party_count(g));
+    sp_world_toast(g, msg);
+    return true;
+}
+
+void sp_followers_cycle_slot(sp_game_t *g, int slot) {
+    if (slot < 0 || slot >= SP_MAX_FOLLOWERS) return;
+    sp_follower_t *f = &g->followers[slot];
+    if (!f->active) {
+        static const sp_class_t defaults[3] = { CLASS_PRIEST, CLASS_BOXER, CLASS_RANGER };
+        sp_class_t cls = defaults[slot % 3];
+        float ang = (g->pyaw + (slot == 0 ? -135.0f : (slot == 1 ? 135.0f : 180.0f))) * (3.1415926f / 180.0f);
+        float sx = g->px + cosf(ang) * 2.8f, sz = g->pz + sinf(ang) * 2.8f;
+        if (!sp_world_is_walkable(g, sx, sz, 0.45f)) { sx = g->px; sz = g->pz; }
+        init_follower_slot(g, slot, summon_class_name(cls), cls, -1, sx, sz);
+        follower_say(f, "Ready for adventure!", 4.0f);
+    } else if ((int)f->hero_class + 1 < CLASS_COUNT) {
+        sp_class_t nxt = (sp_class_t)((int)f->hero_class + 1);
+        f->hero_class = nxt;
+        if (f->npc_id < 0) snprintf(f->name, sizeof(f->name), "%.15s", summon_class_name(nxt));
+        f->max_hp = (nxt == CLASS_PALADIN || nxt == CLASS_FIGHTER) ? 130 : (nxt == CLASS_BOXER ? 115 : 100);
+        f->hp = f->max_hp;
+        follower_say(f, "Switched gear!", 3.0f);
+    } else {
+        if (f->npc_id >= 0 && f->npc_id < g->nnpcs) {
+            g->npcs[f->npc_id].x = g->npcs[f->npc_id].home_x;
+            g->npcs[f->npc_id].z = g->npcs[f->npc_id].home_z;
+        }
+        f->active = false;
+    }
+}
+
+void sp_followers_fill_party(sp_game_t *g) {
+    static const int dream_npcs[3] = { 0, 5, 2 };
+    static const sp_class_t dream_cls[3] = { CLASS_PRIEST, CLASS_BOXER, CLASS_RANGER };
+    int added = 0;
+    for (int slot = 0; slot < SP_MAX_FOLLOWERS; slot++) {
+        if (g->followers[slot].active) continue;
+        float ang = (g->pyaw + (slot == 0 ? -135.0f : (slot == 1 ? 135.0f : 180.0f))) * (3.1415926f / 180.0f);
+        float sx = g->px + cosf(ang) * 2.8f, sz = g->pz + sinf(ang) * 2.8f;
+        if (!sp_world_is_walkable(g, sx, sz, 0.45f)) { sx = g->px; sz = g->pz; }
+        int nid = dream_npcs[slot];
+        if (!g->is_custom_map && nid < g->nnpcs && !sp_followers_is_npc_recruited(g, nid)) {
+            init_follower_slot(g, slot, g->npcs[nid].name, dream_cls[slot], nid, sx, sz);
+        } else {
+            init_follower_slot(g, slot, summon_class_name(dream_cls[slot]), dream_cls[slot], -1, sx, sz);
+        }
+        follower_say(&g->followers[slot], slot == 0 ? "I'll keep us healed!" : (slot == 1 ? "Gloves up! Let's roll!" : "Arrows ready!"), 4.5f);
+        added++;
+    }
+    sp_world_toast(g, added > 0 ? "Full 4-Hero Party assembled! Use EMOTE [E] to issue orders!" : "Party is already full (4/4)!");
+}
+
+void sp_followers_dismiss_all(sp_game_t *g) {
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (g->followers[i].active && g->followers[i].npc_id >= 0 && g->followers[i].npc_id < g->nnpcs) {
+            g->npcs[g->followers[i].npc_id].x = g->npcs[g->followers[i].npc_id].home_x;
+            g->npcs[g->followers[i].npc_id].z = g->npcs[g->followers[i].npc_id].home_z;
+        }
+        g->followers[i].active = false;
+    }
+    sp_world_toast(g, "All AI followers dismissed.");
+}
+
+void sp_followers_order(sp_game_t *g, uint8_t emote_id) {
+    if (sp_followers_count(g) == 0) return;
+    if (emote_id == 0 || emote_id == 4) {
+        g->follower_stance = F_STANCE_FOLLOW;
+        for (int i = 0; i < SP_MAX_FOLLOWERS; i++)
+            if (g->followers[i].active) follower_say(&g->followers[i], "Right behind you!", 3.5f);
+    } else if (emote_id == 1 || emote_id == 5) {
+        g->follower_stance = F_STANCE_HOLD;
+        for (int i = 0; i < SP_MAX_FOLLOWERS; i++)
+            if (g->followers[i].active) follower_say(&g->followers[i], "Holding position!", 3.5f);
+    } else if (emote_id == 2) {
+        g->follower_stance = F_STANCE_ATTACK;
+        for (int i = 0; i < SP_MAX_FOLLOWERS; i++)
+            if (g->followers[i].active) follower_say(&g->followers[i], "Charging in!!", 3.5f);
+    } else if (emote_id == 3) {
+        bool healed = false;
+        for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+            sp_follower_t *f = &g->followers[i];
+            if (!f->active || f->ko_timer > 0.0f) continue;
+            if (f->hero_class == CLASS_PRIEST && f->heal_cd <= 1.5f) {
+                f->heal_cd = 6.0f;
+                f->atk_anim = 0.28f;
+                g->hp += 25;
+                if (g->hp > g->max_hp) g->hp = g->max_hp;
+                sp_world_add_float(g, g->px, g->py + 2.3f, g->pz, "+25 HP!", sp_rgb565(120, 255, 168));
+                follower_say(f, "Healing Light! Stay strong!", 4.0f);
+                healed = true;
+            }
+        }
+        if (!healed) {
+            for (int i = 0; i < SP_MAX_FOLLOWERS; i++)
+                if (g->followers[i].active) { follower_say(&g->followers[i], "Hang in there!", 3.0f); break; }
+        }
+    }
+}
+
+void sp_followers_warp_to_player(sp_game_t *g) {
+    static const float angs[3] = { -135.0f, 135.0f, 180.0f };
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        sp_follower_t *f = &g->followers[i];
+        if (!f->active) continue;
+        float rad = (g->pyaw + angs[i]) * (3.1415926f / 180.0f);
+        float tx = g->px + cosf(rad) * 2.6f;
+        float tz = g->pz + sinf(rad) * 2.6f;
+        if (!sp_world_is_walkable(g, tx, tz, 0.45f)) { tx = g->px; tz = g->pz; }
+        f->x = tx; f->z = tz;
+        f->y = sp_world_height_at(g, tx, tz);
+        f->yaw = g->pyaw;
+        f->hp = f->max_hp;
+        f->ko_timer = 0.0f;
+    }
+}
+
+void sp_followers_update(sp_game_t *g, float dt) {
+    static const float form_ang[3]  = { -135.0f, 135.0f, 180.0f };
+    static const float form_dist[3] = { 2.7f, 2.7f, 3.6f };
+    bool can_fight = (g->zone != ZONE_INN);
+    float aggro_r = (g->follower_stance == F_STANCE_ATTACK) ? 16.0f :
+                    (g->follower_stance == F_STANCE_HOLD ? 4.8f : 11.5f);
+
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        sp_follower_t *f = &g->followers[i];
+        if (!f->active) continue;
+
+        if (f->atk_cd > 0.0f) f->atk_cd -= dt;
+        if (f->atk_anim > 0.0f) f->atk_anim -= dt;
+        if (f->heal_cd > 0.0f) f->heal_cd -= dt;
+        if (f->hit_flash > 0.0f) f->hit_flash -= dt;
+        if (f->balloon_timer > 0.0f) {
+            f->balloon_timer -= dt;
+            if (f->balloon_timer < 0.0f) f->balloon_timer = 0.0f;
+        }
+        if (f->ko_timer > 0.0f) {
+            f->ko_timer -= dt;
+            if (f->ko_timer <= 0.0f) {
+                f->hp = f->max_hp / 2;
+                follower_say(f, "Back in the fight!", 3.5f);
+            }
+            continue;
+        }
+
+        float dp = fdist2d(f->x, f->z, g->px, g->pz);
+        if (dp > 22.0f && g->follower_stance != F_STANCE_HOLD) {
+            float rad = (g->pyaw + form_ang[i]) * (3.1415926f / 180.0f);
+            float tx = g->px + cosf(rad) * form_dist[i];
+            float tz = g->pz + sinf(rad) * form_dist[i];
+            if (!sp_world_is_walkable(g, tx, tz, 0.45f)) { tx = g->px; tz = g->pz; }
+            f->x = tx; f->z = tz;
+            f->y = sp_world_height_at(g, tx, tz);
+            continue;
+        }
+
+        if (f->hero_class == CLASS_PRIEST && f->heal_cd <= 0.0f) {
+            if (g->hp < (g->max_hp * 3) / 4) {
+                f->heal_cd = 5.5f;
+                f->atk_anim = 0.28f;
+                g->hp += 20;
+                if (g->hp > g->max_hp) g->hp = g->max_hp;
+                sp_world_add_float(g, g->px, g->py + 2.3f, g->pz, "+20 HP!", sp_rgb565(120, 255, 168));
+                follower_say(f, "Healing Light!", 3.2f);
+            } else {
+                for (int k = 0; k < SP_MAX_FOLLOWERS; k++) {
+                    if (g->followers[k].active && g->followers[k].ko_timer <= 0.0f &&
+                        g->followers[k].hp < (g->followers[k].max_hp * 3) / 4) {
+                        f->heal_cd = 5.5f;
+                        f->atk_anim = 0.28f;
+                        g->followers[k].hp += 24;
+                        if (g->followers[k].hp > g->followers[k].max_hp) g->followers[k].hp = g->followers[k].max_hp;
+                        sp_world_add_float(g, g->followers[k].x, g->followers[k].y + 2.1f, g->followers[k].z, "+24 HP!", sp_rgb565(120, 255, 168));
+                        follower_say(f, "Got you patched up!", 3.0f);
+                        break;
+                    }
+                }
+            }
+        }
+
+        int tgt_en = -1;
+        float best_d = aggro_r;
+        if (can_fight) {
+            for (int e = 0; e < SP_MAX_ENEMIES; e++) {
+                sp_enemy_t *en = &g->enemies[e];
+                if (!en->active || en->state == 4) continue;
+                float de = fdist2d(f->x, f->z, en->x, en->z);
+                float dpe = fdist2d(g->px, g->pz, en->x, en->z);
+                if (de < best_d && dpe < aggro_r + 6.0f) { best_d = de; tgt_en = e; }
+            }
+        }
+
+        bool is_ranged = (f->hero_class == CLASS_ARCHMAGE || f->hero_class == CLASS_PRIEST ||
+                          f->hero_class == CLASS_GADGETEER || f->hero_class == CLASS_RANGER);
+        float mx = 0.0f, mz = 0.0f;
+        float spd = (f->hero_class == CLASS_BOXER || f->hero_class == CLASS_RANGER) ? 7.6f : 6.9f;
+
+        if (tgt_en >= 0) {
+            sp_enemy_t *en = &g->enemies[tgt_en];
+            float dx = en->x - f->x, dz = en->z - f->z;
+            float d = sqrtf(dx * dx + dz * dz);
+            if (d > 0.01f) f->yaw = atan2f(dz, dx) * (180.0f / 3.1415926f);
+
+            if (is_ranged) {
+                if (d > 9.5f && g->follower_stance != F_STANCE_HOLD) {
+                    mx = (dx / d) * spd; mz = (dz / d) * spd;
+                } else if (d < 3.6f && g->follower_stance != F_STANCE_HOLD) {
+                    mx = -(dx / d) * (spd * 0.65f); mz = -(dz / d) * (spd * 0.65f);
+                }
+                if (d <= 12.0f && f->atk_cd <= 0.0f) {
+                    f->atk_cd = (f->hero_class == CLASS_RANGER) ? 0.95f : 1.15f;
+                    f->atk_anim = 0.24f;
+                    uint8_t pk = (f->hero_class == CLASS_RANGER) ? 0 : 2;
+                    float pspd = (f->hero_class == CLASS_RANGER) ? 16.0f : 13.5f;
+                    int dmg = 11 + g->weapon_tier * 4;
+                    if (d > 0.01f) {
+                        sp_spawn_ally_proj(g, pk, f->x + (dx / d) * 0.8f, f->y + 1.2f, f->z + (dz / d) * 0.8f,
+                                           (dx / d) * pspd, (dz / d) * pspd, dmg);
+                    }
+                }
+            } else {
+                float reach = en->is_boss ? 2.8f : 2.1f;
+                if (d > reach && g->follower_stance != F_STANCE_HOLD) {
+                    mx = (dx / d) * spd; mz = (dz / d) * spd;
+                } else if (d <= reach + 0.5f && f->atk_cd <= 0.0f) {
+                    bool is_box = (f->hero_class == CLASS_BOXER);
+                    f->atk_cd = is_box ? 0.45f : 0.78f;
+                    f->atk_anim = is_box ? 0.18f : 0.26f;
+                    int dmg = (is_box ? 11 : 14) + g->weapon_tier * 5;
+                    sp_apply_enemy_hit(g, tgt_en, dmg, false);
+                }
+            }
+        } else {
+            if (f->hp < f->max_hp && (int)(g->sim_time * 2.0f) != (int)((g->sim_time - dt) * 2.0f)) {
+                f->hp++;
+            }
+            if (g->follower_stance != F_STANCE_HOLD) {
+                float rad = (g->pyaw + form_ang[i]) * (3.1415926f / 180.0f);
+                float gx = g->px + cosf(rad) * form_dist[i];
+                float gz = g->pz + sinf(rad) * form_dist[i];
+                float dx = gx - f->x, dz = gz - f->z;
+                float d = sqrtf(dx * dx + dz * dz);
+                if (d > 0.65f) {
+                    float fspd = (d > 5.0f) ? 8.4f : (d > 2.0f ? 6.6f : 3.6f);
+                    mx = (dx / d) * fspd;
+                    mz = (dz / d) * fspd;
+                    f->yaw = atan2f(dz, dx) * (180.0f / 3.1415926f);
+                }
+            }
+        }
+
+        for (int k = 0; k < SP_MAX_FOLLOWERS; k++) {
+            if (k == i || !g->followers[k].active) continue;
+            float sx = f->x - g->followers[k].x, sz = f->z - g->followers[k].z;
+            float sd = sqrtf(sx * sx + sz * sz);
+            if (sd > 0.01f && sd < 1.35f) {
+                mx += (sx / sd) * 2.4f;
+                mz += (sz / sd) * 2.4f;
+            }
+        }
+
+        if (mx != 0.0f || mz != 0.0f) {
+            float nx = f->x + mx * dt;
+            float nz = f->z + mz * dt;
+            if (sp_world_is_walkable(g, nx, f->z, 0.45f)) f->x = nx;
+            if (sp_world_is_walkable(g, f->x, nz, 0.45f)) f->z = nz;
+            f->y = sp_world_height_at(g, f->x, f->z);
+        }
     }
 }

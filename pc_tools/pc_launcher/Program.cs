@@ -1115,6 +1115,23 @@ namespace PappPcRunner
             return m;
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // Keep Arrow / Tab / Enter / Space keys from jumping focus to toolbar buttons while a .papp is running!
+            if (_host != null && (_searchBox == null || !_searchBox.Focused))
+            {
+                Keys k = keyData & Keys.KeyCode;
+                if (k == Keys.Up || k == Keys.Down || k == Keys.Left || k == Keys.Right ||
+                    k == Keys.Tab || k == Keys.Enter || k == Keys.Space)
+                {
+                    if (_canvas != null && !_canvas.Focused) _canvas.Focus();
+                    OnGlobalKeyDown(this, new KeyEventArgs(keyData));
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private void OnGlobalKeyDown(object sender, KeyEventArgs e)
         {
             if (_searchBox != null && _searchBox.Focused) return;

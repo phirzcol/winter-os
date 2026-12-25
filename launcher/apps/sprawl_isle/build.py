@@ -23,6 +23,7 @@ sources = [
     os.path.join(HERE, "sprawl_net.c"),
     os.path.join(HERE, "sprawl_ui.c"),
     os.path.join(HERE, "sprawl_custom_map.c"),
+    os.path.join(HERE, "sprawl_audio.c"),
     os.path.join(E3D, "e3d.c"),
     os.path.join(E3D, "e3d_render.c"),
     pie_src,
