@@ -1,8 +1,8 @@
 ﻿{
-    "author":  "Winter Cluster",
-    "description":  "Sprawl Isle - Cozy 3D island community, coffee chatbots, 3x3 mash-up missions & 4-player PC/P4 LAN cross-play!",
-    "category":  "games",
-    "folder":  "Experimental",
-    "license":  "MIT",
-    "source":  "https://github.com/phirzcol/winter-os"
+  "author": "Winter Cluster",
+  "description": "Cozy 3D island RPG with 7 classes (incl. Boxer!), berry foraging, coffee chatbots, 6 area skins, custom .spmap worlds, 3x3 missions & 4-player PC/P4 LAN cross-play!",
+  "category": "games",
+  "folder": "Experimental",
+  "license": "MIT",
+  "source": "https://github.com/phirzcol/winter-os"
 }

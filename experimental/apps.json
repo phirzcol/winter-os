@@ -4,36 +4,20 @@
     "Emulators": {
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/folder_emulators.png"
     },
-    "Education": {
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/folder_education.png"
-    },
     "Games": {
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/folder_games.png"
     },
     "Tools": {
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/folder_tools.png"
     },
+    "Education": {
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/folder_education.png"
+    },
     "Experimental": {
       "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/folder_experimental.png"
     }
   },
   "apps": [
-    {
-      "id": "winter.sprawl_isle",
-      "name": "Sprawl Isle",
-      "version": "1.0.0",
-      "description": "Cozy 3D island RPG with 7 classes (incl. Boxer!), berry foraging, coffee chatbots, 6 area skins, custom .spmap worlds, 3x3 missions & 4-player PC/P4 LAN cross-play!",
-      "author": "Winter Cluster",
-      "category": "games",
-      "folder": "Experimental",
-      "license": "MIT",
-      "source": "https://github.com/phirzcol/winter-os",
-      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/sprawl_isle.papp",
-      "sha256": "bc1f854efb78a8de2a996513671bc71d655783372c6851da619ec4da4dfa83ef",
-      "size": 282432,
-      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/sprawl_isle_icon.png",
-      "screenshot": "https://github.com/phirzcol/winter-os/releases/download/experimental/sprawl_isle_screenshot.png"
-    },
     {
       "id": "emu.a26",
       "name": "Atari 2600",
@@ -103,20 +87,6 @@
       "category": "games",
       "description": "Infocom and Inform text adventures (Z-code .z1-.z8, .dat) from /sd/roms/azip; USB keyboard",
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/azip.png"
-    },
-    {
-      "id": "edu.bleremote",
-      "name": "BLE Remote",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "ble_remote",
-      "file": "ble_remote.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ble_remote.papp",
-      "size": 88512,
-      "sha256": "c7cff1c2722e2248955e2bf75daa79acc08ae33848e811a1089c13d3d094b8f7",
-      "category": "education",
-      "description": "Control the board from a phone over Bluetooth LE: mode, level, LED, messages and a UART console",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ble_remote.png"
     },
     {
       "id": "emu.c64",
@@ -189,20 +159,6 @@
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/col.png"
     },
     {
-      "id": "edu.dashboard",
-      "name": "Sensor Dashboard",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "dashboard",
-      "file": "dashboard.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/dashboard.papp",
-      "size": 523368,
-      "sha256": "f5ecfe4c7d80cb0f0e890eb9bb6638bf686aa0e662cd29a268ee80e66100e7c9",
-      "category": "education",
-      "description": "Live tiles and charts: Wi-Fi signal, nearby networks and BLE devices, free memory; records CSV logs",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/dashboard.png"
-    },
-    {
       "id": "game.descent",
       "name": "Descent",
       "version": "1.0.1",
@@ -271,20 +227,6 @@
       "category": "productivity",
       "description": "EPUB reader: a library of the books in /sd/books with covers, search, chapters, text styles and pictures",
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/epub-reader.png"
-    },
-    {
-      "id": "edu.espnowremote",
-      "name": "ESP-NOW Remote",
-      "version": "1.0.1",
-      "folder": "Education",
-      "dir": "espnow_remote",
-      "file": "espnow_remote.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/espnow_remote.papp",
-      "size": 86064,
-      "sha256": "f1fc097f8d4b7da32995a8cb75ee0140cbb4d90c23057e5fdd14de32a7ee966c",
-      "category": "education",
-      "description": "Boards and ESP32 nodes share a remote over ESP-NOW without a router; lists every device heard (0.39+)",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/espnow_remote.png"
     },
     {
       "id": "tool.files",
@@ -399,34 +341,6 @@
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/internet_archive.png"
     },
     {
-      "id": "edu.life",
-      "name": "Game of Life",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "life",
-      "file": "life.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/life.papp",
-      "size": 80940,
-      "sha256": "f218d6c8bb2d02d84abc876fa60d4205ea5dbce5b9cb6780283ab39d4b96f41a",
-      "category": "education",
-      "description": "Conway's Game of Life: draw cells with your finger, load patterns, watch them evolve",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/life.png"
-    },
-    {
-      "id": "edu.lvgl",
-      "name": "LVGL Demo",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "lvgl_demo",
-      "file": "lvgl_demo.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/lvgl_demo.papp",
-      "size": 472476,
-      "sha256": "831dbf4f5fa474dd32b9095edb9b11bdf958e3e3201c69f460e71340d0d4b360",
-      "category": "education",
-      "description": "LVGL widgets, charts and an on-screen keyboard, with the app's own LVGL 9 library",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/lvgl_demo.png"
-    },
-    {
       "id": "emu.lynx",
       "name": "Atari Lynx",
       "version": "0.2.0",
@@ -439,20 +353,6 @@
       "category": "emulators",
       "description": "Atari Lynx games (.lnx) from /sd/roms/lynx",
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/lynx.png"
-    },
-    {
-      "id": "edu.mandel",
-      "name": "Mandelbrot Race",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "mandel_race",
-      "file": "mandel_race.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/mandel_race.papp",
-      "size": 83496,
-      "sha256": "e861e2169f480a1717756c0157cb89f36c3939f49bada8360b5b59aa11fc7676",
-      "category": "education",
-      "description": "Mandelbrot timed on 1 core, 2 cores, fast internal RAM and fixed point: see what makes code fast",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/mandel_race.png"
     },
     {
       "id": "tool.muedit",
@@ -471,13 +371,13 @@
     {
       "id": "emu.neogeo",
       "name": "Neo Geo",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "folder": "Emulators",
       "dir": "neogeo",
       "file": "neogeo.papp",
       "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/neogeo.papp",
-      "size": 926920,
-      "sha256": "cdd866217888d7b8406eceb7541cd94f952306b8bc102f11fa592e7f1ec5872f",
+      "size": 928572,
+      "sha256": "57d83940e28619743c1e8968be71a402eccf8ae5e088f38eb511f539f4f87f1b",
       "category": "emulators",
       "description": "Neo Geo games (.zip) from /sd/roms/neogeo; needs the neogeo.zip BIOS",
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/neogeo.png"
@@ -542,20 +442,6 @@
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/opentyrian.png"
     },
     {
-      "id": "edu.paint",
-      "name": "Touch Paint",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "paint",
-      "file": "paint.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/paint.papp",
-      "size": 86312,
-      "sha256": "97ceb23cd0076e88264237fec0b7e5936b355374b908db80966a59e633627b74",
-      "category": "education",
-      "description": "Paint with several fingers at once: colours, brush sizes, flood fill, undo; BMP pictures in /sd/pictures",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/paint.png"
-    },
-    {
       "id": "emu.pce",
       "name": "PC Engine",
       "version": "0.2.3",
@@ -568,20 +454,6 @@
       "category": "emulators",
       "description": "PC Engine / TurboGrafx-16 games (.pce) from /sd/roms/pce",
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/pce.png"
-    },
-    {
-      "id": "edu.physics",
-      "name": "Physics Playground",
-      "version": "0.1.1",
-      "folder": "Education",
-      "dir": "physics",
-      "file": "physics.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/physics.papp",
-      "size": 87688,
-      "sha256": "74295fb46e98204f4a48cc6ea28f5733495b57f0a286b7475634031c19157018",
-      "category": "education",
-      "description": "Drop and throw balls: gravity, bounces and collisions, with an energy bar; drawn by the P4's PPA",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/physics.png"
     },
     {
       "id": "tool.player",
@@ -685,6 +557,132 @@
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/speedtest.png"
     },
     {
+      "id": "emu.ws",
+      "name": "WonderSwan",
+      "version": "0.1.1",
+      "folder": "Emulators",
+      "dir": "ws",
+      "file": "ws.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ws.papp",
+      "size": 156372,
+      "sha256": "5b99c724ef6467004e1f2da8d5caec0fafb5ac3180f443b7af83e2ff025070fe",
+      "category": "emulators",
+      "description": "WonderSwan and WonderSwan Color games (.ws, .wsc) from /sd/roms/ws",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ws.png"
+    },
+    {
+      "id": "edu.bleremote",
+      "name": "BLE Remote",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "ble_remote",
+      "file": "ble_remote.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ble_remote.papp",
+      "size": 88512,
+      "sha256": "c7cff1c2722e2248955e2bf75daa79acc08ae33848e811a1089c13d3d094b8f7",
+      "category": "education",
+      "description": "Control the board from a phone over Bluetooth LE: mode, level, LED, messages and a UART console",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ble_remote.png"
+    },
+    {
+      "id": "edu.dashboard",
+      "name": "Sensor Dashboard",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "dashboard",
+      "file": "dashboard.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/dashboard.papp",
+      "size": 523368,
+      "sha256": "f5ecfe4c7d80cb0f0e890eb9bb6638bf686aa0e662cd29a268ee80e66100e7c9",
+      "category": "education",
+      "description": "Live tiles and charts: Wi-Fi signal, nearby networks and BLE devices, free memory; records CSV logs",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/dashboard.png"
+    },
+    {
+      "id": "edu.espnowremote",
+      "name": "ESP-NOW Remote",
+      "version": "1.0.1",
+      "folder": "Education",
+      "dir": "espnow_remote",
+      "file": "espnow_remote.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/espnow_remote.papp",
+      "size": 86064,
+      "sha256": "f1fc097f8d4b7da32995a8cb75ee0140cbb4d90c23057e5fdd14de32a7ee966c",
+      "category": "education",
+      "description": "Boards and ESP32 nodes share a remote over ESP-NOW without a router; lists every device heard (0.39+)",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/espnow_remote.png"
+    },
+    {
+      "id": "edu.life",
+      "name": "Game of Life",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "life",
+      "file": "life.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/life.papp",
+      "size": 80940,
+      "sha256": "f218d6c8bb2d02d84abc876fa60d4205ea5dbce5b9cb6780283ab39d4b96f41a",
+      "category": "education",
+      "description": "Conway's Game of Life: draw cells with your finger, load patterns, watch them evolve",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/life.png"
+    },
+    {
+      "id": "edu.lvgl",
+      "name": "LVGL Demo",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "lvgl_demo",
+      "file": "lvgl_demo.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/lvgl_demo.papp",
+      "size": 472476,
+      "sha256": "831dbf4f5fa474dd32b9095edb9b11bdf958e3e3201c69f460e71340d0d4b360",
+      "category": "education",
+      "description": "LVGL widgets, charts and an on-screen keyboard, with the app's own LVGL 9 library",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/lvgl_demo.png"
+    },
+    {
+      "id": "edu.mandel",
+      "name": "Mandelbrot Race",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "mandel_race",
+      "file": "mandel_race.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/mandel_race.papp",
+      "size": 83496,
+      "sha256": "e861e2169f480a1717756c0157cb89f36c3939f49bada8360b5b59aa11fc7676",
+      "category": "education",
+      "description": "Mandelbrot timed on 1 core, 2 cores, fast internal RAM and fixed point: see what makes code fast",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/mandel_race.png"
+    },
+    {
+      "id": "edu.paint",
+      "name": "Touch Paint",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "paint",
+      "file": "paint.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/paint.papp",
+      "size": 86312,
+      "sha256": "97ceb23cd0076e88264237fec0b7e5936b355374b908db80966a59e633627b74",
+      "category": "education",
+      "description": "Paint with several fingers at once: colours, brush sizes, flood fill, undo; BMP pictures in /sd/pictures",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/paint.png"
+    },
+    {
+      "id": "edu.physics",
+      "name": "Physics Playground",
+      "version": "0.1.1",
+      "folder": "Education",
+      "dir": "physics",
+      "file": "physics.papp",
+      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/physics.papp",
+      "size": 87688,
+      "sha256": "74295fb46e98204f4a48cc6ea28f5733495b57f0a286b7475634031c19157018",
+      "category": "education",
+      "description": "Drop and throw balls: gravity, bounces and collisions, with an energy bar; drawn by the P4's PPA",
+      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/physics.png"
+    },
+    {
       "id": "edu.sprite",
       "name": "Sprite Demo",
       "version": "0.1.1",
@@ -725,20 +723,6 @@
       "category": "education",
       "description": "Control the board from a browser over Wi-Fi: a web page and JSON API, or its own hotspot",
       "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/wifi_remote.png"
-    },
-    {
-      "id": "emu.ws",
-      "name": "WonderSwan",
-      "version": "0.1.1",
-      "folder": "Emulators",
-      "dir": "ws",
-      "file": "ws.papp",
-      "url": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ws.papp",
-      "size": 156372,
-      "sha256": "5b99c724ef6467004e1f2da8d5caec0fafb5ac3180f443b7af83e2ff025070fe",
-      "category": "emulators",
-      "description": "WonderSwan and WonderSwan Color games (.ws, .wsc) from /sd/roms/ws",
-      "icon": "https://github.com/giltal/ESP32_P4_Launcher/releases/download/apps/ws.png"
     },
     {
       "id": "michael.cinderhorn",
@@ -804,6 +788,23 @@
       "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_pi_display.png",
       "category": "tools",
       "description": "High-speed Pi 3B turbo framebuffer display client over Wi-Fi or USB-NCM",
+      "author": "Winter Cluster",
+      "license": "MIT",
+      "source": "https://github.com/phirzcol/winter-os"
+    },
+    {
+      "id": "winter.sprawl_isle",
+      "name": "Sprawl Isle",
+      "version": "1.0.0",
+      "folder": "Experimental",
+      "dir": "sprawl_isle",
+      "file": "sprawl_isle.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_sprawl_isle.papp",
+      "size": 282432,
+      "sha256": "bc1f854efb78a8de2a996513671bc71d655783372c6851da619ec4da4dfa83ef",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_sprawl_isle.png",
+      "category": "games",
+      "description": "Cozy 3D island RPG with 7 classes (incl. Boxer!), berry foraging, coffee chatbots, 6 area skins, custom .spmap worlds, 3x3 missions & 4-player PC/P4 LAN cross-play!",
       "author": "Winter Cluster",
       "license": "MIT",
       "source": "https://github.com/phirzcol/winter-os"
@@ -1175,12 +1176,12 @@
     {
       "id": "youkorr.portallretro",
       "name": "PortallRetro",
-      "version": "1.1.0",
+      "version": "1.1.5",
       "folder": "Games",
       "dir": "portallretro",
       "file": "portallretro.papp",
-      "size": 114536,
-      "sha256": "68534f919382a2b3eae5fcb6cca8ce7b86a8e6844259e4a74c81f7c6d386f918",
+      "size": 117144,
+      "sha256": "69474aa5121c2665f496b2f947771d99e535e94956b2438fbbc5f4083955d442",
       "author": "youkorr",
       "description": "Play your own retro games over Wi-Fi. Needs the PortallRetro Docker server on a PC or NAS. No games or BIOS included",
       "license": "MIT",

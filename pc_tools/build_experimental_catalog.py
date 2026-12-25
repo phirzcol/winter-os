@@ -71,7 +71,7 @@ def build_catalog(exp_dir: Path, repo: str, tag: str, out_path: Path, upstream_u
         if not meta_path.is_file() or not papps:
             continue
         papp = papps[0]
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
         try:
             man = parse_papp_manifest(papp)
         except Exception:
