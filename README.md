@@ -12,7 +12,7 @@ A clean, modular snapshot of the **Winter Cluster** ecosystem: unified handheld/
 | [`p4_cluster_ai/`](p4_cluster_ai/) | RISC-V PIE SIMD Needle-2 on-device tool-calling firmware + 2/3-Pico GPIO/SPI split-inference orchestrator | Waveshare ESP32-P4-Pico (1–3 boards) |
 | [`p4_linux/`](p4_linux/) | ESP32-P4 no-MMU Linux SD kit scripts (`TCC`, `binutils`, `Python`, serial bridge, SD formatting) | Waveshare ESP32-P4-Pico / Headless 5" |
 | [`linux_nodes/`](linux_nodes/) | Raspberry Pi 3B Brain (`cluster_brain.py`, `chatroom_server.py`, `pi3b_turbo_display.c`, VNC + audio), AI personas, Anbernic RG556 Termux LLM setup, generic Linux/Orange Pi worker script | Raspberry Pi 3B, Anbernic RG556, Orange Pi / Linux |
-| [`pc_tools/`](pc_tools/) | Desktop worker (`pcompute_host.py`), YouTube relay (`yt_relay/`), and Experimental Store catalog builder (`build_experimental_catalog.py`) | Windows / Linux PC |
+| [`pc_tools/`](pc_tools/) | **PC Launcher** (`pc_tools/pc_launcher/`, Windows `.papp` desktop emulator for Gil P4 & Winter/S31 apps), desktop worker (`pcompute_host.py`), YouTube relay (`yt_relay/`), and Experimental Store catalog builder (`build_experimental_catalog.py`) | Windows / Linux PC |
 | [`experimental/`](experimental/) | Store-compatible **`Experimental`** `.papp` release channel (`app.json`, icons, built `.papp`s, and SHA-256 `apps.json`) | Any Winter P4 / S31 Launcher board |
 
 ---
@@ -33,7 +33,10 @@ A clean, modular snapshot of the **Winter Cluster** ecosystem: unified handheld/
   - **Dixie Flatline / Case** (Desktop PC heavy-compute / ROM-construct node)
   - **Tessa** (4.3" ESP32-S31 workshop companion)
   - `cluster_chat.papp` client + `chatroom_server.py` (Pi 3B `:8766`) with participant checkboxes and save/load chat transcripts.
-- **Custom `.papp` Suite**: `cluster_chat`, `cluster_mandel`, `pi_display`, `vnc` (with PulseAudio TCP audio), `voicepad`, `weather`, and `cinderhorn`.
+- **Custom `.papp` Suite**: `sprawl_isle` (public holiday 3D RPG + 4P LAN cross-play + World Builder), `cluster_chat`, `cluster_mandel`, `pi_display`, `vnc` (with PulseAudio TCP audio), `voicepad`, `weather`, and `cinderhorn`.
+- **Holiday Gift — PC Launcher (`pc_tools/pc_launcher/`) & Sprawl World Builder (`sprawl_flyover.exe`)**:
+  - Zero-dependency Windows desktop emulator for both **Gil P4 Launcher** and **Winter / S31** `.papp` binaries (full RV32IMAFC, audio, XInput gamepad, Winsock LAN, and automated `--shot`/`--auto-key` testing). Includes [`AI_README.md`](pc_tools/pc_launcher/AI_README.md) for AI coding assistants.
+  - One-click **`Builder`** button launches the PC-only **Sprawl World Builder** to sculpt, theme, and link custom `.spmap` worlds playable directly on ESP32-P4 and PC.
 
 ---
 
