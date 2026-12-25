@@ -39,6 +39,43 @@ const char *sp_weather_name(sp_weather_t w) {
     return (w < WEATHER_COUNT) ? names[w] : "Clear";
 }
 
+const char *sp_plaque_text(int plaque_id, const char **out_title) {
+    static const struct { const char *title; const char *body; } lore[12] = {
+        { "Sprawl Roast",      "Beans roasted over driftwood embers; fresh coffee sharpens code & blade." },
+        { "Four Bunks Inn",    "Built from cedar beams; four warm beds await every weary adventurer." },
+        { "Bram's Outfitter",  "Trading wild berries, cave crystals, and good steel since first landing." },
+        { "Mission Kiosk",     "Sea-charts pinned here open shifting trails to Forest, Cave, and Keep." },
+        { "Training Grounds",  "Five crates for footwork, six dummies for form, one fire to rest by." },
+        { "Pine-Ridge House",  "Winter's northeast timber watchhouse; its crystal lamp guides home." },
+        { "Harbor Cottage",    "Tessa's sunlit cottage with a sea breeze and clear view of East Pier." },
+        { "Lantern Loft",      "Nuro's two-story village home built for late-night debates & stars." },
+        { "Quiet Grove Cabin", "Mute's willow-shaded cabin watching peacefully over the west road." },
+        { "West Gate Arch",    "Beyond these stones lies the Wild West — travel alert and together." },
+        { "North Farm Barn",   "Golden grain, woolly sheep, and quiet mornings before the town wakes." },
+        { "Crossroads Hearth", "Centered where all paths meet so no traveler stands alone at dusk." },
+    };
+    int id = (plaque_id >= 0 && plaque_id < 12) ? plaque_id : 0;
+    if (out_title) *out_title = lore[id].title;
+    return lore[id].body;
+}
+
+const char *sp_daily_post_text(int day_count) {
+    static const char *posts[10] = {
+        "Daily Post: A journey of a thousand tiles begins with one curious step.",
+        "Daily Post: Honey never spoils — jars from ancient tombs remain edible!",
+        "Daily Post: Knowing yourself is the beginning of all wisdom. — Aristotle",
+        "Daily Post: Octopuses have three hearts and blue copper-based blood.",
+        "Daily Post: We are what we repeatedly do; excellence is a habit.",
+        "Daily Post: A day on Venus is longer than a full Venusian year!",
+        "Daily Post: Not all those who wander are lost. — J.R.R. Tolkien",
+        "Daily Post: Bananas are berries, while strawberries technically are not!",
+        "Daily Post: The only true wisdom is knowing you still have more to learn.",
+        "Daily Post: Sea otters hold hands while sleeping so they never drift apart.",
+    };
+    int idx = (day_count > 0 ? day_count - 1 : 0) % 10;
+    return posts[idx];
+}
+
 static uint32_t s_rng = 0x51A7C0DEu;
 static uint32_t rng_next(void) {
     s_rng ^= s_rng << 13;
@@ -681,10 +718,18 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
             if (g->tiles[z * SP_ISLE_W + x] != TILE_OCEAN) g->tiles[z * SP_ISLE_W + x] = TILE_PATH;
         }
     }
-    /* Practice Yard Spur (West-South branch) */
-    for (int z = 30; z <= 38; z++) {
+    /* Expanded AI Training Grounds Spur & Spectator Deck (tile x=44..52, z=33..47 -> world x=88..104, z=66..94) */
+    for (int z = 30; z <= 34; z++) {
         g->tiles[z * SP_ISLE_W + 49] = TILE_PATH;
         g->tiles[z * SP_ISLE_W + 50] = TILE_PATH;
+    }
+    for (int x = 44; x <= 52; x++) {
+        g->tiles[33 * SP_ISLE_W + x] = TILE_PATH; /* Spectator viewing terrace */
+        g->tiles[47 * SP_ISLE_W + x] = TILE_PATH; /* South target track */
+    }
+    for (int z = 34; z <= 47; z++) {
+        g->tiles[z * SP_ISLE_W + 44] = TILE_PATH; /* West sparring lane */
+        g->tiles[z * SP_ISLE_W + 52] = TILE_PATH; /* East return lane */
     }
     /* East Mission Pier Path */
     for (int x = 76; x <= 88; x++) {
@@ -730,15 +775,40 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
     add_prop(g, PROP_CROP_PLOT, 136.0f, 38.0f, 0.0f, 0.0f, false);
     add_prop(g, PROP_CROP_PLOT, 144.0f, 38.0f, 0.0f, 0.0f, false);
 
-    /* Cozy Community Cottages (5 total village homes vibe) */
-    add_prop(g, PROP_COTTAGE, 158.0f, 42.0f, 210.0f, 2.8f, true);
-    add_prop(g, PROP_COTTAGE, 158.0f, 76.0f, 150.0f, 2.8f, true);
+    /* Cozy Community & AI Resident Homes (Winter, Tessa, Nuro, Mute!) */
+    add_prop(g, PROP_COTTAGE,      158.0f, 42.0f, 210.0f, 2.8f, true); /* Winter's Pine-Ridge Watchhouse */
+    add_prop(g, PROP_CRYSTAL_LAMP, 154.5f, 45.2f,   0.0f, 0.45f, true); /* Winter's porch crystal lamp */
+    add_prop(g, PROP_COTTAGE,      158.0f, 76.0f, 150.0f, 2.8f, true); /* Tessa's Harbor Cottage */
+    add_prop(g, PROP_LANTERN,      154.5f, 73.2f,   0.0f, 0.35f, true); /* Tessa's porch lantern */
+    add_prop(g, PROP_TOWNHOME,     130.0f, 84.0f, 180.0f, 3.0f, true); /* Nuro's Lantern Loft */
+    add_prop(g, PROP_CRYSTAL_LAMP, 126.5f, 80.5f,   0.0f, 0.45f, true);
+    add_prop(g, PROP_COTTAGE,      100.0f, 42.0f, 330.0f, 2.8f, true); /* Mute's Quiet Grove Cabin */
+    add_prop(g, PROP_LANTERN,      103.2f, 45.2f,   0.0f, 0.35f, true);
 
-    /* Practice Yard (West-South Village: x=94..104, z=66..78) — 3 Attack Dummies + Obstacle Box! */
-    add_prop(g, PROP_DUMMY, 94.0f, 72.0f, 90.0f, 0.7f, true);
-    add_prop(g, PROP_DUMMY, 94.0f, 77.0f, 90.0f, 0.7f, true);
-    add_prop(g, PROP_DUMMY, 94.0f, 82.0f, 90.0f, 0.7f, true);
-    add_prop(g, PROP_OBSTACLE_BOX, 101.0f, 76.0f, 0.0f, 1.3f, true);
+    /* Expanded AI Training Grounds (x=86..105, z=66..95):
+     * Spectator Deck (north) + 5-Crate Slalom Course + 6 Target Dummies + 2 Berry Bushes + Campfire! */
+    add_prop(g, PROP_COFFEE_TABLE,  98.0f, 67.2f, 0.0f, 1.1f, true);  /* Spectator viewing table */
+    add_prop(g, PROP_CAMPFIRE,     103.2f, 67.2f, 0.0f, 0.65f, true); /* Training rest campfire */
+    add_prop(g, PROP_LANTERN,       88.0f, 67.0f, 0.0f, 0.35f, true);
+    add_prop(g, PROP_LANTERN,      104.2f, 89.5f, 0.0f, 0.35f, true);
+    /* 3 West Melee Sparring Dummies + 3 South Ranged Target Dummies (6 total: indices 0..5!) */
+    add_prop(g, PROP_DUMMY,  87.5f, 73.0f,  90.0f, 0.7f, true);
+    add_prop(g, PROP_DUMMY,  87.5f, 79.0f,  90.0f, 0.7f, true);
+    add_prop(g, PROP_DUMMY,  87.5f, 85.0f,  90.0f, 0.7f, true);
+    add_prop(g, PROP_DUMMY,  90.0f, 92.5f,   0.0f, 0.7f, true);
+    add_prop(g, PROP_DUMMY,  95.5f, 92.5f,   0.0f, 0.7f, true);
+    add_prop(g, PROP_DUMMY, 101.0f, 92.5f,   0.0f, 0.7f, true);
+    /* 5 Staggered Obstacle Crates forming a winding S-Curve Slalom Course! */
+    add_prop(g, PROP_OBSTACLE_BOX,  99.0f, 73.0f, 0.0f, 1.25f, true);
+    add_prop(g, PROP_OBSTACLE_BOX,  92.0f, 76.5f, 0.0f, 1.25f, true);
+    add_prop(g, PROP_OBSTACLE_BOX,  99.0f, 80.5f, 0.0f, 1.25f, true);
+    add_prop(g, PROP_OBSTACLE_BOX,  92.0f, 84.5f, 0.0f, 1.25f, true);
+    add_prop(g, PROP_OBSTACLE_BOX,  98.5f, 88.0f, 0.0f, 1.25f, true);
+    /* 2 Ripe Training Berry Bushes (guaranteed variant=1 for AI Forage Trials!) */
+    add_prop(g, PROP_BUSH, 103.8f, 76.0f,  45.0f, 0.45f, false);
+    if (g->nprops > 0) g->props[g->nprops - 1].variant = 1;
+    add_prop(g, PROP_BUSH, 103.8f, 83.5f, 225.0f, 0.45f, false);
+    if (g->nprops > 0) g->props[g->nprops - 1].variant = 1;
 
     /* Stone Arch to Wild West Perimeter */
     add_prop(g, PROP_ARCH, 85.0f, 60.0f, 0.0f, 0.0f, false);
@@ -751,8 +821,28 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
     };
     for (int i = 0; i < (int)(sizeof(lpos) / sizeof(lpos[0])); i++)
         add_prop(g, PROP_LANTERN, lpos[i][0], lpos[i][1], 0.0f, 0.35f, true);
-    /* Cozy Village Campfire, Crystal Lamp, Sakura/Willow Trees & Island Animals! */
-    add_prop(g, PROP_CAMPFIRE,       126.0f, 62.5f, 0.0f,   0.65f, true);
+    /* Centered Crossroads Hearth (dead-center of Main Road x Village Avenue!) + Daily Wisdom Post + Plaques! */
+    add_prop(g, PROP_CAMPFIRE,       125.0f, 59.0f, 0.0f,   0.65f, true);
+    add_prop(g, PROP_MSG_POST,       128.8f, 56.2f, 0.0f,   0.45f, true); /* Daily Fact / Saying Message Post */
+    /* 12 Small Brass Plaques mounted beside landmarks (undiscovered until explored!) */
+    static const struct { float x, z, yaw; uint8_t id; } plaques[] = {
+        { 140.0f, 51.6f,   0.0f,  0 }, /* Sprawl Roast */
+        { 112.0f, 69.8f,   0.0f,  1 }, /* Four Bunks Inn */
+        { 142.0f, 70.4f,   0.0f,  2 }, /* Bram's Shop */
+        { 159.8f, 56.0f,  90.0f,  3 }, /* Mission Kiosk */
+        {  96.0f, 66.2f,   0.0f,  4 }, /* Training Grounds */
+        { 155.5f, 44.2f,  45.0f,  5 }, /* Winter's Watchhouse */
+        { 155.5f, 74.2f, 135.0f,  6 }, /* Tessa's Harbor Cottage */
+        { 128.0f, 81.2f,   0.0f,  7 }, /* Nuro's Lantern Loft */
+        { 102.5f, 44.2f, 315.0f,  8 }, /* Mute's Quiet Grove Cabin */
+        {  85.8f, 57.6f,  90.0f,  9 }, /* West Gate Stone Arch */
+        { 108.0f, 33.8f,   0.0f, 10 }, /* North Farm Barn */
+        { 123.3f, 59.0f,  90.0f, 11 }, /* Crossroads Hearth */
+    };
+    for (int i = 0; i < (int)(sizeof(plaques) / sizeof(plaques[0])); i++) {
+        add_prop(g, PROP_PLAQUE, plaques[i].x, plaques[i].z, plaques[i].yaw, 0.35f, false);
+        if (g->nprops > 0) g->props[g->nprops - 1].variant = plaques[i].id;
+    }
     add_prop(g, PROP_CRYSTAL_LAMP,   159.5f, 60.5f, 0.0f,   0.45f, true);
     add_prop(g, PROP_CHERRY_TREE,    131.5f, 44.0f, 90.0f,  0.85f, true);
     add_prop(g, PROP_WILLOW_TREE,    100.0f, 52.0f, 270.0f, 0.90f, true);
@@ -765,7 +855,7 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
     /* Village Trees & Bushes (tidy yards, never blocking roads) */
     static const float vtrees[][2] = {
         { 102.0f, 46.0f }, { 116.0f, 46.0f }, { 148.0f, 42.0f }, { 164.0f, 48.0f },
-        { 164.0f, 68.0f }, { 126.0f, 82.0f }, { 104.0f, 84.0f }, { 148.0f, 84.0f },
+        { 164.0f, 68.0f }, { 126.0f, 82.0f }, { 112.0f, 88.0f }, { 148.0f, 84.0f },
         { 98.0f, 34.0f },  { 122.0f, 26.0f },
     };
     for (int i = 0; i < (int)(sizeof(vtrees) / sizeof(vtrees[0])); i++) {
@@ -1211,6 +1301,34 @@ void sp_world_update_env(sp_game_t *g, float dt) {
 /* ── Persistent Adventurer Save / Continue (/sd/apps/sprawl_isle_save.bin) ─ */
 #define SP_SAVE_MAGIC 0x53505356u /* "SPSV" */
 #define SP_SAVE_PATH  "/sd/apps/sprawl_isle_save.bin"
+#define SP_NAME_PATH  "/sd/apps/sprawl_player_name.txt"
+
+bool sp_world_save_name(const sp_game_t *g) {
+    if (!g || !g->player_name[0]) return false;
+    FILE *f = fopen(SP_NAME_PATH, "wb");
+    if (!f) return false;
+    size_t len = strlen(g->player_name);
+    size_t nw = fwrite(g->player_name, 1, len, f);
+    fclose(f);
+    return nw == len;
+}
+
+bool sp_world_load_name(sp_game_t *g) {
+    if (!g) return false;
+    FILE *f = fopen(SP_NAME_PATH, "rb");
+    if (!f) return false;
+    char buf[32];
+    memset(buf, 0, sizeof(buf));
+    size_t nr = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    if (nr == 0) return false;
+    while (nr > 0 && (buf[nr - 1] == '\r' || buf[nr - 1] == '\n' || buf[nr - 1] == ' ' || buf[nr - 1] == '\t')) {
+        buf[--nr] = '\0';
+    }
+    if (nr == 0) return false;
+    snprintf(g->player_name, sizeof(g->player_name), "%.14s", buf);
+    return true;
+}
 
 typedef struct {
     uint32_t magic;
@@ -1231,13 +1349,17 @@ typedef struct {
     int      aa_mode;
     uint8_t  show_fps;
     uint8_t  pad1[3];
+    int      level;
+    int      xp;
+    int      xp_next;
+    int      monsters_slain;
 } sp_save_data_t;
 
 bool sp_world_save_game(const sp_game_t *g) {
     sp_save_data_t d;
     memset(&d, 0, sizeof(d));
     d.magic = SP_SAVE_MAGIC;
-    d.version = 2;
+    d.version = 3;
     snprintf(d.player_name, sizeof(d.player_name), "%s", g->player_name);
     d.zone = (uint8_t)(g->zone == ZONE_MISSION ? ZONE_ISLAND : g->zone);
     d.hero_class = (uint8_t)g->hero_class;
@@ -1256,11 +1378,16 @@ bool sp_world_save_game(const sp_game_t *g) {
     d.render_scale = g->render_scale;
     d.aa_mode = g->aa_mode;
     d.show_fps = g->show_fps ? 1 : 0;
+    d.level = g->level > 0 ? g->level : 1;
+    d.xp = g->xp;
+    d.xp_next = g->xp_next >= 50 ? g->xp_next : 100;
+    d.monsters_slain = g->monsters_slain;
 
     FILE *f = fopen(SP_SAVE_PATH, "wb");
     if (!f) return false;
     size_t nw = fwrite(&d, 1, sizeof(d), f);
     fclose(f);
+    sp_world_save_name(g);
     return nw == sizeof(d);
 }
 
@@ -1268,9 +1395,11 @@ bool sp_world_load_save(sp_game_t *g) {
     FILE *f = fopen(SP_SAVE_PATH, "rb");
     if (!f) return false;
     sp_save_data_t d;
+    memset(&d, 0, sizeof(d));
     size_t nr = fread(&d, 1, sizeof(d), f);
     fclose(f);
-    if (nr != sizeof(d) || d.magic != SP_SAVE_MAGIC || d.version != 2) return false;
+    size_t v2_sz = offsetof(sp_save_data_t, level);
+    if (d.magic != SP_SAVE_MAGIC || !((d.version == 2 && nr >= v2_sz) || (d.version == 3 && nr == sizeof(d)))) return false;
 
     if (d.player_name[0]) snprintf(g->player_name, sizeof(g->player_name), "%.14s", d.player_name);
     g->hero_class = (d.hero_class < CLASS_COUNT) ? (sp_class_t)d.hero_class : CLASS_FIGHTER;
@@ -1287,6 +1416,10 @@ bool sp_world_load_save(sp_game_t *g) {
     if (d.render_scale >= 50 && d.render_scale <= 100) g->render_scale = d.render_scale;
     g->aa_mode = d.aa_mode ? 1 : 0;
     g->show_fps = (d.show_fps != 0);
+    g->level = (d.version >= 3 && d.level >= 1) ? d.level : 1;
+    g->xp = (d.version >= 3 && d.xp >= 0) ? d.xp : 0;
+    g->xp_next = (d.version >= 3 && d.xp_next >= 50) ? d.xp_next : (100 + (g->level - 1) * 45);
+    g->monsters_slain = (d.version >= 3 && d.monsters_slain >= 0) ? d.monsters_slain : 0;
 
     if (d.zone == ZONE_INN) {
         sp_world_load_inn(g);

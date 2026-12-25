@@ -47,3 +47,8 @@ devlink.txt
 .DS_Store
 Thumbs.db
 NUL
+
+# Local Sprawl Isle runtime saves & AI memories (personal per-device state)
+launcher/apps/sprawl_isle/ai_memories/
+pc_tools/pc_launcher/pc_sd/apps/sprawl_player_name.txt
+pc_tools/pc_launcher/pc_sd/apps/sprawl_isle_save.bin

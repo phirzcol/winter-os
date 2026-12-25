@@ -356,7 +356,7 @@ bool sp_followers_toggle_npc(sp_game_t *g, int npc_idx) {
         if (!g->followers[i].active) { open = i; break; }
     }
     if (open < 0) {
-        sp_world_toast(g, "Party is full (4/4)! Dismiss a follower in Party menu first.");
+        sp_world_toast(g, "Party is full (8/8)! Dismiss a follower in Party menu first.");
         return false;
     }
     sp_npc_t *n = &g->npcs[npc_idx];
@@ -364,7 +364,7 @@ bool sp_followers_toggle_npc(sp_game_t *g, int npc_idx) {
     init_follower_slot(g, open, n->name, cls, npc_idx, n->x, n->z);
     follower_say(&g->followers[open], "Count me in! Let's go!", 5.0f);
     char msg[84];
-    snprintf(msg, sizeof(msg), "%s joined your party! (%d/4)", n->name, sp_net_party_count(g));
+    snprintf(msg, sizeof(msg), "%s joined your party! (%d/%d)", n->name, sp_net_party_count(g), SP_MAX_PARTY);
     sp_world_toast(g, msg);
     return true;
 }
@@ -414,7 +414,7 @@ void sp_followers_fill_party(sp_game_t *g) {
         follower_say(&g->followers[slot], slot == 0 ? "I'll keep us healed!" : (slot == 1 ? "Gloves up! Let's roll!" : "Arrows ready!"), 4.5f);
         added++;
     }
-    sp_world_toast(g, added > 0 ? "Full 4-Hero Party assembled! Use EMOTE [E] to issue orders!" : "Party is already full (4/4)!");
+    sp_world_toast(g, added > 0 ? "AI Party assembled! Use EMOTE [E] to issue orders!" : "Party is already full!");
 }
 
 void sp_followers_dismiss_all(sp_game_t *g) {

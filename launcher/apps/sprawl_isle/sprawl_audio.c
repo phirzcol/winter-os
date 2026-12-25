@@ -10,7 +10,7 @@
 
 #define SP_AUD_RATE      22050
 #define SP_AUD_CHUNK     512
-#define SP_AUD_TARGET_Q  5600  /* ~254 ms lookahead buffer -> zero stutter even at 8 FPS! */
+#define SP_AUD_TARGET_Q  7680  /* ~348 ms lookahead buffer -> zero stutter/underruns even at 7-10 FPS! */
 
 typedef struct {
     bool     active;
@@ -25,6 +25,7 @@ typedef struct {
 
 static papp_audio_stream_t *s_aud = NULL;
 static int16_t  s_pcm[SP_AUD_CHUNK];
+static const int16_t s_zero[SP_AUD_CHUNK]; /* Zero-CPU silent fast-path when SFX Only is idle! */
 static uint32_t s_mel_phase = 0;
 static uint32_t s_bass_phase = 0;
 static int      s_note_pos = 0;
@@ -145,8 +146,16 @@ void sp_audio_tick(const sp_game_t *g) {
     const uint16_t *mel_tbl = (g->zone == ZONE_MISSION) ? s_miss_mel : (night ? s_night_mel : s_day_mel);
     int note_len = (g->zone == ZONE_MISSION) ? 4600 : (night ? 7600 : 6200);
 
-    int max_chunks = 6;
+    int max_chunks = 10;
     while (st.queued_frames < SP_AUD_TARGET_Q && max_chunks-- > 0) {
+        bool any_sfx = s_sfx[0].active || s_sfx[1].active || s_sfx[2].active;
+        if (!bgm_on && !any_sfx) {
+            /* Zero-CPU silent fast-path: skip 512-sample mixer loop completely when quiet! */
+            size_t nw = papp_audio_write(s_aud, s_zero, SP_AUD_CHUNK, 0);
+            if (nw == 0) break;
+            st.queued_frames += (uint32_t)nw;
+            continue;
+        }
         for (int i = 0; i < SP_AUD_CHUNK; i++) {
             int32_t mix = 0;
 

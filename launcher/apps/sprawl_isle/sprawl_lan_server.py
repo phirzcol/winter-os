@@ -15,7 +15,7 @@ PKT_FMT = "<IBBBBHHffffBBBB I16s64s".replace(" ", "")
 PKT_SIZE = struct.calcsize(PKT_FMT)
 
 PKT_DISCOVER, PKT_BEACON, PKT_JOIN, PKT_WELCOME = 1, 2, 3, 4
-PKT_STATE, PKT_CHAT, PKT_MISSION, PKT_LEAVE = 5, 6, 7, 8
+PKT_STATE, PKT_CHAT, PKT_MISSION, PKT_LEAVE, PKT_HIT, PKT_WORLD, PKT_SENSE, PKT_XP, PKT_READ = 5, 6, 7, 8, 9, 10, 11, 12, 13
 
 
 def make_pkt(ptype, slot=0, flags=0, name="LAN Server", text="", x=132.0, y=0.4, z=60.0):
@@ -33,7 +33,7 @@ def main():
 
     clients = {}  # slot (0..3) -> {"addr": (ip, port), "name": str, "seen": float}
     last_beacon = 0.0
-    print(f"[Sprawl Isle LAN Server] Listening on UDP :{PORT} (up to 4 cross-play P4/PC players)...")
+    print(f"[Sprawl Isle LAN Server] Listening on UDP :{PORT} (up to 8 cross-play P4/S31/PC/AI players)...")
 
     while True:
         now = time.time()
@@ -69,14 +69,15 @@ def main():
         if ptype == PKT_DISCOVER:
             sock.sendto(make_pkt(PKT_BEACON, 0, len(clients), "Sprawl LAN Hub"), addr)
         elif ptype == PKT_JOIN:
-            found = next((s for s, c in clients.items() if c["addr"] == addr), None)
+            uid = fields[15]
+            found = next((s for s, c in clients.items() if (uid and c.get("uid") == uid) or c["addr"] == addr), None)
             if found is None:
-                found = next((s for s in range(4) if s not in clients), None)
+                found = next((s for s in range(8) if s not in clients), None)
             if found is not None:
-                clients[found] = {"addr": addr, "name": name, "seen": now}
-                print(f"[+] P{found+1} {name} joined from {addr[0]}:{addr[1]} ({len(clients)}/4)")
+                clients[found] = {"addr": addr, "name": name, "uid": uid, "seen": now}
+                print(f"[+] P{found+1} {name} joined from {addr[0]}:{addr[1]} ({len(clients)}/8)")
                 sock.sendto(make_pkt(PKT_WELCOME, found, len(clients), "Sprawl LAN Hub"), addr)
-        elif ptype in (PKT_STATE, PKT_CHAT, PKT_MISSION):
+        elif ptype in (PKT_STATE, PKT_CHAT, PKT_MISSION, PKT_HIT, PKT_WORLD, PKT_SENSE, PKT_XP, PKT_READ):
             if slot in clients:
                 clients[slot]["seen"] = now
                 clients[slot]["addr"] = addr

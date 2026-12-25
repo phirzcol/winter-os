@@ -21,13 +21,15 @@ A self-contained 3D cozy island adventure, custom-world sandbox, and 4-player lo
 - **ESP32-P4 / S31 Performance, Audio & Graphics Controls (`MENU [M]`)**:
   - 3-Tier Preloaded Terrain LOD (Full 1:1 → Mid 2×2 Textured → Far 4×4 Fog Color Bleed) with PIE SIMD rendering + anti-flicker `960×540` PPA fit scaling on rotated `1280×720` 5" P4 panels.
   - Independent toggles for **Brightness** (`60–145%`), **Audio Volume** (`0–100%`), **Sound Mode** (`SFX Only` by default, or `BGM + SFX` / `Music Only` / `Muted` — 22 kHz stutter-free 250 ms lookahead audio), **Render Scale** (`40–100%`), **Draw Distance** (`Near / Mid / Full`), **Far Fog** (`OFF / Near / Mid / Full`), **Far-LOD Color Bleed**, **Edge Anti-Aliasing (AA)**, and **FPS Telemetry Counter**.
-- **4-Player Local LAN Cross-Play (`P4 <-> P4`, `PC <-> P4`, `PC <-> PC`) & AI Party Followers**:
-  - Host directly from **PC Launcher** or any **ESP32-P4 / S31** on UDP `41942` (or optional `sprawl_lan_server.py` relay), with instant subnet + port-41942 beacon auto-discovery, smooth peer interpolation, co-op combat damage sync, world/theme sync, **50%-transparent speech balloons**, **On-Screen QWERTY Keyboard**, and **12-button Party Emotes**.
-  - **AI Party Followers (`P` or `LAN [L]` → `AI Party Followers`, or `Recruit to Party!` in NPC chat)**: Bring up to 3 active companions (named town NPCs or any of the 7 Hero Classes) who fight, heal, obey **`EMOTE [E]`** orders (`FOLLOW / ATTACK / HOLD / HEAL ME`), and sync live over LAN when Hosting!
-
-## Next Up (Roadmap)
-- **AI Player Hooks & Dedicated PC AI Server**: Expose clean API/protocol hooks so local or cluster AI agents can connect as real playable party members via a PC server that P4/S31/PC clients join.
-- **Thin-Client FPS Boost Mode**: Offload enemy/AI/world simulation math to the PC server when handheld devices connect as clients, freeing extra CPU headroom to push handheld FPS even higher!
+- **8-Player Local LAN Cross-Play (`P4 <-> P4`, `S31 <-> P4`, `PC <-> P4`, `PC <-> PC`) & Shared Party XP**:
+  - Host directly from **PC Launcher** or any **ESP32-P4 / S31** on UDP `41942` (or optional `sprawl_lan_server.py` relay) with unique 32-bit `client_uid` slot locking (zero slot contention!), auto-saved **Player Name** (`MENU [M]` → `/sd/apps/sprawl_player_name.txt`), **Cross-World Monster Permanence** (Host-authoritative live sync & permanent destruction), **Shared Party XP Pool & Leveling** (`+15 Max HP` & `+2 ATK` per level), **50%-transparent speech balloons**, **On-Screen QWERTY Keyboard**, and **12-button Party Emotes**.
+  - **Thin-Client Handheld Performance**: Cached Mini-Map bitmap, zero-`sqrtf` frustum culling, zero-CPU silent audio fast-path (~348 ms lookahead), and Host-driven enemy simulation so handheld clients stay smooth (`11–13 FPS` on P4s, `~9 FPS` on S31).
+- **Living AI Residents, Perception Engine & Side-by-Side `AI View` (`sprawl_ai_agent.py`)**:
+  - Click **`AI View`** in `pc_launcher.exe` to snap the game and the **Living AI Dashboard** (`http://localhost:8788/`) side-by-side in one click!
+  - Real **`110°` Forward Vision Cone + 9-Ray Occluded Lidar**, live **`21×21` Host wall-tile bitmask** (hard wall collision + BFS doorway routing), realistic **Attention & Hearing** (name triggers, in-FOV speech, yells/emotes, footsteps, ignores distant background chatter), **Fog of War** & **Persistent Internal Cognitive Map** with world change detection.
+  - **12 Undiscovered Brass Plaques (`READ [A]`)**, centered **Crossroads Hearth**, and a **Daily Wisdom Message Post** (1 fresh daily fact/saying per calendar day from free public APIs with offline fallback).
+  - **Permanent Living Memory** (`ai_memories/memory_<persona>.json`): each AI resident (**Winter**, **Tessa**, **Nuro**, **Mute**) has their own permanent cottage on Sprawl Isle, persistent Bank Balance, Level/Shared XP, Inventory, Friends Played With, **Full-Length Private Direct Chat**, and a **`DELIVERED` → `READ` Comment Box**, plus automatic **Quest & Building Following** with live co-op combat!
+  - **AI Party Followers (`P` or `LAN [L]` → `AI Party Followers`, or `Recruit to Party!` in NPC chat)**: Bring up to 3 local companions who fight, heal, and obey **`EMOTE [E]`** orders.
 
 ## Controls
 - **Move**: Left Stick / D-Pad / `WASD` / Arrows / Bottom-Left Touch Circle Pad

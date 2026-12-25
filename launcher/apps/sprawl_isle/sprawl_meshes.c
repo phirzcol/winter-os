@@ -969,6 +969,27 @@ void sp_meshes_init(e3d_t *e) {
         mb_cone_t(&b,  0.0f, 2.52f, 0.0f, 0.38f, 2.08f, 6, 68, 186, 246, 0);
         g_mesh.crystal_lamp = mb_finish(&b, 25.0f);
     }
+    /* Small Brass Square Plaque on a neat short iron/wood pedestal (easy to spot up close!) */
+    {
+        mb_t b; mb_init(&b, 64, 96);
+        mb_box(&b, -0.07f, 0.0f, -0.07f, 0.07f, 1.05f, 0.07f, 68, 56, 44);
+        /* Dark bronze bevel frame */
+        mb_box(&b, -0.34f, 0.88f, -0.09f, 0.34f, 1.46f, 0.09f, 88, 66, 32);
+        /* Bright brushed brass square face on BOTH sides so readable from any angle */
+        mb_box(&b, -0.28f, 0.94f, -0.11f, 0.28f, 1.40f, 0.11f, 224, 184, 72);
+        g_mesh.plaque = mb_finish(&b, 22.0f);
+    }
+    /* Daily Fact / Famous Saying Message Post (Timber post + pitched hood + parchment notice!) */
+    {
+        mb_t b; mb_init(&b, 96, 140);
+        mb_box_t(&b, -0.12f, 0.0f, -0.12f, 0.12f, 2.35f, 0.12f, 96, 64, 38, TEX_BARK, 32, 64, false);
+        mb_box_t(&b, -0.68f, 1.18f, -0.14f, 0.68f, 2.18f, 0.14f, 118, 82, 48, TEX_TIMBER_WALL, 64, 64, false);
+        /* Bright cream parchment notice pinned to front & back */
+        mb_box(&b, -0.52f, 1.32f, -0.17f, 0.52f, 2.04f, 0.17f, 246, 236, 206);
+        /* Small peaked cedar rain-hood */
+        mb_box_t(&b, -0.78f, 2.18f, -0.30f, 0.78f, 2.36f, 0.30f, 146, 56, 44, TEX_ROOF_BROWN, 64, 32, false);
+        g_mesh.msg_post = mb_finish(&b, 26.0f);
+    }
 
     /* Stone Arch (textured stone gate to Wild West Perimeter) */
     {

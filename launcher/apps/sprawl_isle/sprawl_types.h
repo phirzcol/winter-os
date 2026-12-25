@@ -171,6 +171,8 @@ typedef enum {
     PROP_ANIMAL_SHEEP,  /* Fluffy grazing sheep */
     PROP_ANIMAL_CHICKEN,/* Island pecking chicken */
     PROP_ANIMAL_DEER,   /* Forest antlered deer */
+    PROP_PLAQUE,        /* Small brass square plaque mounted on landmarks (flavor text!) */
+    PROP_MSG_POST,      /* Village Crossroads Daily Fact / Saying Message Post */
 } sp_prop_kind_t;
 
 #define SP_MAX_PROPS   240
@@ -294,8 +296,8 @@ typedef struct {
 
 extern const sp_emote_def_t g_emotes[SP_EMOTE_COUNT];
 
-/* ── 4-Player Local LAN Cross-Play & AI Followers State ─────────────────── */
-#define SP_MAX_PARTY      4
+/* ── 8-Player Local LAN Cross-Play & AI Followers State ─────────────────── */
+#define SP_MAX_PARTY      8
 #define SP_MAX_FOLLOWERS  3
 #define SP_LAN_PORT       41942
 #define SP_MAX_DISCOVERED 6
@@ -346,9 +348,10 @@ typedef struct {
     char  balloon[64];
     float balloon_timer;
     float last_seen_t;
-    /* Host-only peer endpoint */
-    uint8_t ip[4];
+    /* Host-only peer endpoint & unique client ID (prevents slot contention!) */
+    uint8_t  ip[4];
     uint16_t port;
+    uint32_t client_uid;
 } sp_peer_t;
 
 typedef struct {
@@ -385,6 +388,10 @@ typedef struct {
     float cam_yaw;
     float cam_dist;
     int   hp, max_hp;
+    int   level;
+    int   xp;
+    int   xp_next;
+    int   monsters_slain;
     int   gold;
     int   coffee;
     int   potions;
@@ -484,6 +491,7 @@ typedef struct {
     /* Multiplayer LAN & AI Followers State */
     sp_lan_role_t lan_role;
     uint8_t       my_slot;
+    uint32_t      my_client_uid;
     uint8_t       local_ip_bytes[4];
     char          local_ip_str[20];
     char          join_ip_str[20];

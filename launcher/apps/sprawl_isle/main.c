@@ -53,6 +53,61 @@ void sp_spawn_ally_proj(sp_game_t *g, uint8_t kind, float x, float y, float z, f
     add_proj(g, kind, true, x, y, z, vx, vz, 1.8f, 0.85f, dmg);
 }
 
+/* ── Shared Party XP Pool & Level-Up Progression ────────────────────────── */
+static int enemy_xp_reward(const sp_game_t *g, const sp_enemy_t *e) {
+    int xp = 18;
+    switch (e->kind) {
+        case EN_SLIME_GREEN:  xp = 18; break;
+        case EN_SLIME_BLUE:   xp = 24; break;
+        case EN_SKEL_SWORD:   xp = 30; break;
+        case EN_SKEL_ARCHER:  xp = 32; break;
+        case EN_SKEL_MAGE:    xp = 36; break;
+        case EN_SKEL_BIG:     xp = 75; break;
+        case EN_MIMIC:        xp = 80; break;
+        case EN_DK_SWORD:     xp = 48; break;
+        case EN_DK_XBOW:      xp = 48; break;
+        case EN_DK_CAPTAIN:   xp = 105; break;
+        case EN_DREAD_LANCER: xp = 180; break;
+    }
+    if (!e->is_wild) xp += (int)g->mission_diff * 22;
+    if (e->is_boss) xp += 40;
+    return xp;
+}
+
+void sp_grant_shared_xp(sp_game_t *g, int xp_gain, int gold_share, const char *src_name) {
+    if (xp_gain <= 0) return;
+    if (g->level < 1) g->level = 1;
+    if (g->xp_next < 50) g->xp_next = 100 + (g->level - 1) * 45;
+    g->xp += xp_gain;
+    g->monsters_slain++;
+    if (gold_share > 0) g->gold += gold_share;
+
+    char xtxt[36];
+    if (gold_share > 0) snprintf(xtxt, sizeof(xtxt), "+%d XP +%dG", xp_gain, gold_share);
+    else snprintf(xtxt, sizeof(xtxt), "+%d XP (Shared)", xp_gain);
+    sp_world_add_float(g, g->px, g->py + 2.8f, g->pz, xtxt, sp_rgb565(120, 238, 255));
+
+    bool leveled = false;
+    while (g->xp >= g->xp_next) {
+        g->xp -= g->xp_next;
+        g->level++;
+        g->xp_next = 100 + (g->level - 1) * 45;
+        g->max_hp += 15;
+        g->hp = g->max_hp;
+        leveled = true;
+    }
+    if (leveled) {
+        sp_audio_play_sfx(g, SP_SFX_COIN);
+        char lvmsg[96];
+        snprintf(lvmsg, sizeof(lvmsg), "LEVEL UP! Lv.%d! Max HP %d (+2 ATK) [Shared XP]", g->level, g->max_hp);
+        sp_world_toast(g, lvmsg);
+    } else if (src_name && src_name[0] && gold_share > 0) {
+        char sh[88];
+        snprintf(sh, sizeof(sh), "Party defeated %s! Shared +%d XP & +%dG!", src_name, xp_gain, gold_share);
+        sp_world_toast(g, sh);
+    }
+}
+
 /* ── Apply Damage & Loot Drop for Any Hit Enemy (Local, Follower, OR Remote LAN!) ── */
 static void hit_enemy_impl(sp_game_t *g, int enemy_idx, int dmg, bool from_remote) {
     if (enemy_idx < 0 || enemy_idx >= SP_MAX_ENEMIES) return;
@@ -69,8 +124,15 @@ static void hit_enemy_impl(sp_game_t *g, int enemy_idx, int dmg, bool from_remot
     if (!from_remote) sp_audio_play_sfx(g, SP_SFX_HIT);
 
     if (e->hp <= 0) {
+        /* On LAN Client, wait a split second for Host's authoritative destruction + Shared XP broadcast! */
+        if (g->lan_role == LAN_CLIENT) {
+            e->hp = 1;
+            return;
+        }
         e->active = false;
-        if (e->is_wild) e->respawn_t = 22.0f;
+        e->hp = 0;
+        e->respawn_t = 0.0f; /* Cross-world monster permanence: cleared foes stay defeated! */
+        sp_net_broadcast_enemy_death(g, enemy_idx);
 
         int drop_id = LOOT_SLIME_GEL;
         int gold_drop = 6;
@@ -88,6 +150,10 @@ static void hit_enemy_impl(sp_game_t *g, int enemy_idx, int dmg, bool from_remot
         }
         g->loot[drop_id]++;
         g->gold += gold_drop;
+        int xp_gain = enemy_xp_reward(g, e);
+        sp_net_broadcast_xp(g, xp_gain, gold_drop, e->is_boss ? "Boss" : "Monster");
+        sp_grant_shared_xp(g, xp_gain, 0, e->is_boss ? "Boss" : "Monster");
+
         char ltxt[32];
         snprintf(ltxt, sizeof(ltxt), "+%s", g_loot_defs[drop_id].name);
         sp_world_add_float(g, e->x, e->y + 2.6f, e->z, ltxt, sp_rgb565(120, 248, 168));
@@ -113,6 +179,23 @@ void sp_apply_enemy_hit(sp_game_t *g, int enemy_idx, int dmg, bool from_remote) 
     hit_enemy_impl(g, enemy_idx, dmg, from_remote);
 }
 
+void sp_apply_dummy_hit(sp_game_t *g, int dummy_idx, int dmg) {
+    int dcnt = 0;
+    for (int i = 0; i < g->nprops; i++) {
+        sp_prop_t *p = &g->props[i];
+        if (p->kind != PROP_DUMMY) continue;
+        if (dcnt == dummy_idx) {
+            p->hit_flash = 10;
+            char txt[24];
+            snprintf(txt, sizeof(txt), "-%d!", dmg > 0 ? dmg : 14);
+            sp_world_add_float(g, p->x, p->y + 2.2f, p->z, txt, sp_rgb565(255, 224, 96));
+            sp_audio_play_sfx(g, SP_SFX_HIT);
+            return;
+        }
+        dcnt++;
+    }
+}
+
 static void hit_enemy(sp_game_t *g, sp_enemy_t *e, int dmg) {
     int idx = (int)(e - g->enemies);
     hit_enemy_impl(g, idx, dmg, false);
@@ -130,7 +213,7 @@ static void do_player_attack(sp_game_t *g) {
     float fx = cosf(rad), fz = sinf(rad);
     float hx = g->px + fx * (is_boxer ? 1.8f : 2.0f);
     float hz = g->pz + fz * (is_boxer ? 1.8f : 2.0f);
-    int dmg = (is_boxer ? 14 : 16) + g->weapon_tier * 10;
+    int dmg = (is_boxer ? 14 : 16) + g->weapon_tier * 10 + (g->level > 1 ? (g->level - 1) * 2 : 0);
 
     /* Ranged classes (Archmage, Priest, Gadgeteer, Ranger) launch 3D projectiles in all 360 directions! */
     if (g->hero_class == CLASS_ARCHMAGE || g->hero_class == CLASS_PRIEST ||
@@ -146,7 +229,8 @@ static void do_player_attack(sp_game_t *g) {
         }
     }
 
-    /* Practice Dummies in Practice Yard */
+    /* Practice Dummies in Practice Yard (sync hit flash over LAN too!) */
+    int dcnt = 0;
     for (int i = 0; i < g->nprops; i++) {
         sp_prop_t *p = &g->props[i];
         if (p->kind != PROP_DUMMY) continue;
@@ -155,7 +239,9 @@ static void do_player_attack(sp_game_t *g) {
             char txt[24];
             snprintf(txt, sizeof(txt), "-%d!", dmg);
             sp_world_add_float(g, p->x, p->y + 2.1f, p->z, txt, sp_rgb565(255, 224, 96));
+            sp_net_send_hit(g, 128 + dcnt, dmg);
         }
+        dcnt++;
     }
 
     /* Close-range 360-degree Melee Hit */
@@ -195,6 +281,24 @@ static void do_interact(sp_game_t *g) {
             sp_world_add_float(g, pr->x, pr->y + 1.6f, pr->z, ft, sp_rgb565(255, 198, 92));
             sp_audio_play_sfx(g, SP_SFX_PICK);
             sp_world_toast(g, msg);
+            return;
+        }
+        /* Brass Plaque Flavor Text! */
+        if (pr->kind == PROP_PLAQUE && dist2d(g->px, g->pz, pr->x, pr->z) < 3.4f) {
+            const char *ttl = "Plaque";
+            const char *body = sp_plaque_text(pr->variant, &ttl);
+            char msg[96];
+            snprintf(msg, sizeof(msg), "[%s] %.72s", ttl, body);
+            sp_audio_play_sfx(g, SP_SFX_PICK);
+            sp_world_add_float(g, pr->x, pr->y + 1.8f, pr->z, ttl, sp_rgb565(255, 224, 96));
+            sp_world_toast(g, msg);
+            return;
+        }
+        /* Daily Fact / Famous Saying Message Post! */
+        if (pr->kind == PROP_MSG_POST && dist2d(g->px, g->pz, pr->x, pr->z) < 3.8f) {
+            sp_audio_play_sfx(g, SP_SFX_EMOTE);
+            sp_world_add_float(g, pr->x, pr->y + 2.4f, pr->z, "Daily Post!", sp_rgb565(255, 236, 140));
+            sp_world_toast(g, sp_daily_post_text(g->day_count));
             return;
         }
         /* Cozy Campfire warmth heal! */
@@ -291,19 +395,11 @@ static void damage_player(sp_game_t *g, int raw_dmg) {
 static void update_enemies_and_projs(sp_game_t *g, float dt) {
     for (int i = 0; i < SP_MAX_ENEMIES; i++) {
         sp_enemy_t *e = &g->enemies[i];
-        if (!e->active) {
-            if (e->is_wild && g->zone == ZONE_ISLAND && e->respawn_t > 0.0f) {
-                e->respawn_t -= dt;
-                if (e->respawn_t <= 0.0f) {
-                    e->active = true; e->hp = e->max_hp;
-                    e->x = e->home_x; e->z = e->home_z;
-                    e->y = sp_world_height_at(g, e->x, e->z);
-                }
-            }
-            continue;
-        }
+        if (!e->active) continue;
         if (e->hit_flash > 0.0f) e->hit_flash -= dt;
         if (e->atk_cd > 0.0f) e->atk_cd -= dt;
+        /* On LAN Client, Host drives authoritative enemy movement & destruction (saves handheld CPU!) */
+        if (g->lan_role == LAN_CLIENT) continue;
 
         float dx = g->px - e->x, dz = g->pz - e->z;
         float d = sqrtf(dx * dx + dz * dz);
@@ -422,13 +518,18 @@ static void update_enemies_and_projs(sp_game_t *g, float dt) {
             if (!sp_world_is_walkable(g, p->x, p->z, 0.25f)) { p->active = false; continue; }
             if (p->from_player) {
                 /* Hit Practice Dummies with ranged spells/arrows! */
+                int dcnt = 0;
                 for (int k = 0; k < g->nprops; k++) {
                     sp_prop_t *pr = &g->props[k];
-                    if (pr->kind == PROP_DUMMY && dist2d(p->x, p->z, pr->x, pr->z) < 1.3f) {
-                        pr->hit_flash = 8;
-                        char txt[24]; snprintf(txt, sizeof(txt), "-%d!", p->dmg);
-                        sp_world_add_float(g, pr->x, pr->y + 2.1f, pr->z, txt, sp_rgb565(112, 234, 255));
-                        p->active = false; break;
+                    if (pr->kind == PROP_DUMMY) {
+                        if (dist2d(p->x, p->z, pr->x, pr->z) < 1.3f) {
+                            pr->hit_flash = 8;
+                            char txt[24]; snprintf(txt, sizeof(txt), "-%d!", p->dmg);
+                            sp_world_add_float(g, pr->x, pr->y + 2.1f, pr->z, txt, sp_rgb565(112, 234, 255));
+                            sp_net_send_hit(g, 128 + dcnt, p->dmg);
+                            p->active = false; break;
+                        }
+                        dcnt++;
                     }
                 }
                 if (!p->active) continue;
@@ -506,7 +607,10 @@ static void render_3d_scene(sp_game_t *g) {
     static const float sm_d[3]      = { 24.0f, 32.0f, 44.0f }; /* Bushes, Animals, Items (from PLAYER!) */
     static const float ent_d[3]     = { 34.0f, 44.0f, 58.0f }; /* NPCs & Enemies (from PLAYER!) */
 
-    /* Textured Sparkling Ocean + 3-Tier Preloaded Terrain Chunks (Full -> Mid 2x2 -> Far 4x4 Bleed!) */
+    /* Textured Sparkling Ocean + 3-Tier Preloaded Terrain Chunks (Squared-dist -> zero sqrtf in hot loops!) */
+    float near_ch_d2 = near_ch_d[dd] * near_ch_d[dd];
+    float mid_ch_d2  = mid_ch_d[dd] * mid_ch_d[dd];
+    float far_ch_d2  = 135.0f * 135.0f;
     if (g->ocean_mesh) draw_mesh_at(g->e3d, g->ocean_mesh, 0, 0, 0, 0, 1, 1, 1, -1, E3D_NO_SHADOW);
     for (int i = 0; i < g->nchunks; i++) {
         float vx = g->chunk_cx[i] - cam_x, vz = g->chunk_cz[i] - cam_z;
@@ -515,18 +619,24 @@ static void render_3d_scene(sp_game_t *g) {
         float side = fabsf(vx * crx + vz * crz);
         if (side > (fwd > 0.0f ? fwd * 1.15f : 0.0f) + 28.0f) continue;
 
-        float pd = dist2d(g->chunk_cx[i], g->chunk_cz[i], g->px, g->pz);
-        if (pd <= near_ch_d[dd]) {
+        float pdx = g->chunk_cx[i] - g->px, pdz = g->chunk_cz[i] - g->pz;
+        float pd2 = pdx * pdx + pdz * pdz;
+        if (pd2 <= near_ch_d2) {
             draw_mesh_at(g->e3d, g->terrain_chunks[i], 0, 0, 0, 0, 1, 1, 1, -1, E3D_NO_SHADOW);
-        } else if (g->far_lod && g->mid_chunks[i] && pd <= mid_ch_d[dd]) {
+        } else if (g->far_lod && g->mid_chunks[i] && pd2 <= mid_ch_d2) {
             draw_mesh_at(g->e3d, g->mid_chunks[i], 0, 0, 0, 0, 1, 1, 1, -1, E3D_NO_SHADOW);
-        } else if (g->far_lod && g->lod_chunks[i] && pd <= 135.0f) {
+        } else if (g->far_lod && g->lod_chunks[i] && pd2 <= far_ch_d2) {
             draw_mesh_at(g->e3d, g->lod_chunks[i], 0, 0, 0, 0, 1, 1, 1, -1, E3D_NO_SHADOW);
         }
     }
 
-    /* Static Props (Player-Centered Pre-Draw Radius + Fast Capped Night Halos!) */
+    /* Static Props (Player-Centered Pre-Draw Radius, Zero-sqrtf culling, Thin-Client Boost!) */
     int added_halos = 0;
+    float sm_scale = (g->lan_role == LAN_CLIENT && dd <= 1) ? 0.85f : 1.0f;
+    float big_d2 = big_d[dd] * big_d[dd];
+    float mid_d2 = mid_d[dd] * mid_d[dd];
+    float sm_d2  = (sm_d[dd] * sm_scale) * (sm_d[dd] * sm_scale);
+    float plq_d2 = 22.0f * 22.0f;
     for (int i = 0; i < g->nprops; i++) {
         sp_prop_t *p = &g->props[i];
         float vx = p->x - cam_x, vz = p->z - cam_z;
@@ -536,14 +646,15 @@ static void render_3d_scene(sp_game_t *g) {
                       p->kind == PROP_TOWNHOME || p->kind == PROP_GUILD_HALL || p->kind == PROP_PORTAL;
         bool is_small = (p->kind == PROP_BUSH || p->kind >= PROP_ANIMAL_CAT ||
                          (p->kind >= PROP_ITEM_COFFEE && p->kind <= PROP_ITEM_CHEST));
-        float d = dist2d(p->x, p->z, g->px, g->pz);
-        float max_d = is_big ? big_d[dd] : (is_small ? sm_d[dd] : mid_d[dd]);
-        if (d > max_d) continue;
+        float pdx = p->x - g->px, pdz = p->z - g->pz;
+        float d2 = pdx * pdx + pdz * pdz;
+        float max_d2 = (p->kind == PROP_PLAQUE) ? plq_d2 : (is_big ? big_d2 : (is_small ? sm_d2 : mid_d2));
+        if (d2 > max_d2) continue;
         float side = fabsf(vx * crx + vz * crz);
         if (side > (fwd > 0.0f ? fwd * 1.05f : 0.0f) + (is_big ? 13.0f : 8.0f)) continue;
 
         /* Night Light Halos capped to 4 closest lights within 24m (keeps night FPS silky smooth!) */
-        if (halos_on && added_halos < 4 && d < 24.0f) {
+        if (halos_on && added_halos < 4 && d2 < 24.0f * 24.0f) {
             if (p->kind == PROP_LANTERN) {
                 e3d_add_halo(g->e3d, p->x, p->y + 2.8f, p->z, 11.5f, 6);
                 added_halos++;
@@ -581,6 +692,8 @@ static void render_3d_scene(sp_game_t *g) {
             case PROP_LANTERN:        pm = g_mesh.lantern; break;
             case PROP_CAMPFIRE:       pm = g_mesh.campfire; break;
             case PROP_CRYSTAL_LAMP:   pm = g_mesh.crystal_lamp; break;
+            case PROP_PLAQUE:         pm = g_mesh.plaque; break;
+            case PROP_MSG_POST:       pm = g_mesh.msg_post; break;
             case PROP_COFFEE_SHOP:    pm = g_mesh.coffee_shop; break;
             case PROP_GEN_SHOP:       pm = g_mesh.gen_shop; break;
             case PROP_INN_EXT:        pm = g_mesh.inn_ext; break;
@@ -739,6 +852,7 @@ int main(int argc, char **argv) {
     /* Initial Player & Display Preferences */
     snprintf(g->player_name, sizeof(g->player_name), "Explorer");
     g->max_hp = 100; g->hp = 100;
+    g->level = 1; g->xp = 0; g->xp_next = 100; g->monsters_slain = 0;
     g->gold = 45;
     g->coffee = 2; /* Start with 2 Hot Coffees ready to share with island NPCs! */
     g->potions = 2;
@@ -764,12 +878,18 @@ int main(int argc, char **argv) {
     sp_npcs_init(g);
     sp_net_init(g);
     if (sp_world_load_save(g)) {
+        sp_world_load_name(g); /* Always reuse saved Player Name if set! */
         e3d_set_render_scale(g->e3d, g->render_scale);
         e3d_set_aa(g->e3d, g->aa_mode);
-        sp_world_toast(g, "Welcome back! Woke up right where you left off.");
+        char wmsg[88];
+        snprintf(wmsg, sizeof(wmsg), "Welcome back, %.15s! Woke up right where you left off.", g->player_name);
+        sp_world_toast(g, wmsg);
     } else {
+        sp_world_load_name(g);
         sp_world_load_island(g, 132.0f, 60.0f); /* Spawn right in Cozy Sprawl Village Square! */
-        sp_world_toast(g, "Welcome to Sprawl Isle! Share coffee, run Kiosk missions, or open LAN!");
+        char wmsg[96];
+        snprintf(wmsg, sizeof(wmsg), "Welcome to Sprawl Isle, %.15s! Open MENU [M] to set your name!", g->player_name);
+        sp_world_toast(g, wmsg);
     }
 
     uint64_t prev_us = papp_time_us();

@@ -15,6 +15,8 @@ void sp_world_spawn_enemy(sp_game_t *g, sp_enemy_kind_t k, float wx, float wz, b
 void sp_world_free_meshes(sp_game_t *g);
 bool sp_world_save_game(const sp_game_t *g);
 bool sp_world_load_save(sp_game_t *g);
+bool sp_world_save_name(const sp_game_t *g);
+bool sp_world_load_name(sp_game_t *g);
 
 float sp_world_height_at(const sp_game_t *g, float wx, float wz);
 bool  sp_world_is_walkable(const sp_game_t *g, float wx, float wz, float radius);
@@ -26,3 +28,5 @@ void  sp_world_sky_row(uint16_t *row, int y, int w, void *ctx);
 const char *sp_style_name(sp_mstyle_t s);
 const char *sp_diff_name(sp_mdiff_t d);
 const char *sp_weather_name(sp_weather_t w);
+const char *sp_plaque_text(int plaque_id, const char **out_title);
+const char *sp_daily_post_text(int day_count);

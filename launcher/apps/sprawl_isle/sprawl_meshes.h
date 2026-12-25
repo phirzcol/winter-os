@@ -68,6 +68,8 @@ typedef struct {
     e3d_mesh *portal;
     e3d_mesh *item_coffee;
     e3d_mesh *item_potion;
+    e3d_mesh *plaque;       /* Small faceted brass square plaque */
+    e3d_mesh *msg_post;     /* Crossroads Daily Fact / Wisdom Message Post */
 
     /* Nature, Trees & Dungeon Props */
     e3d_mesh *tree;

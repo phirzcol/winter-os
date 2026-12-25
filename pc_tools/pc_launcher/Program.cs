@@ -542,9 +542,13 @@ namespace PappPcRunner
             _btnLog.Location = new Point(x, 8); x += 52;
             _btnLog.Click += (s, e) => ToggleLogPanel();
 
-            var btnBuilder = MakeFlatBtn("Builder", 66, Color.FromArgb(92, 62, 134));
-            btnBuilder.Location = new Point(x, 8); x += 72;
+            var btnBuilder = MakeFlatBtn("Builder", 62, Color.FromArgb(92, 62, 134));
+            btnBuilder.Location = new Point(x, 8); x += 68;
             btnBuilder.Click += (s, e) => LaunchWorldBuilder();
+
+            var btnAi = MakeFlatBtn("AI View", 64, Color.FromArgb(30, 108, 92));
+            btnAi.Location = new Point(x, 8); x += 70;
+            btnAi.Click += (s, e) => LaunchAiViewSideBySide();
 
             var btnHelp = MakeFlatBtn("?", 30, Color.FromArgb(44, 62, 88));
             btnHelp.Location = new Point(x, 8);
@@ -553,7 +557,7 @@ namespace PappPcRunner
             _topBar.Controls.AddRange(new Control[]
             {
                 _btnSidebar, _btnRun, _btnStop, _btnRestart, _btnMute, _volSlider, _volLbl,
-                dispLbl, _dispCombo, abiLbl, _abiCombo, _smoothChk, btnShot, _btnLog, btnBuilder, btnHelp
+                dispLbl, _dispCombo, abiLbl, _abiCombo, _smoothChk, btnShot, _btnLog, btnBuilder, btnAi, btnHelp
             });
 
             // 2. Left Collapsible SD App Browser Panel
@@ -1083,6 +1087,80 @@ namespace PappPcRunner
                 }
             }
             MessageBox.Show(this, "sprawl_flyover.exe not found next to pc_launcher.exe.", "World Builder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void LaunchAiViewSideBySide()
+        {
+            // 1. Snap PC Launcher cleanly to the LEFT half of the current monitor!
+            var wa = Screen.FromControl(this).WorkingArea;
+            int leftW = (wa.Width * 54) / 100;
+            int rightW = wa.Width - leftW;
+            this.WindowState = FormWindowState.Normal;
+            this.Bounds = new Rectangle(wa.Left, wa.Top, leftW, wa.Height);
+
+            // 2. Ensure sprawl_ai_agent.py is running on http://127.0.0.1:8788/
+            bool running = false;
+            try
+            {
+                using (var tcp = new System.Net.Sockets.TcpClient())
+                {
+                    var ar = tcp.BeginConnect("127.0.0.1", 8788, null, null);
+                    running = ar.AsyncWaitHandle.WaitOne(250) && tcp.Connected;
+                }
+            }
+            catch { running = false; }
+
+            if (!running)
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string[] scripts = {
+                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\launcher\apps\sprawl_isle\sprawl_ai_agent.py")),
+                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\launcher\apps\sprawl_isle\sprawl_ai_agent.py")),
+                    Path.Combine(baseDir, "sprawl_ai_agent.py"),
+                };
+                foreach (string sc in scripts)
+                {
+                    if (File.Exists(sc))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo("python", "\"" + sc + "\" --persona winter --host auto --http-port 8788")
+                            {
+                                UseShellExecute = false,
+                                CreateNoWindow = true,
+                            });
+                            System.Threading.Thread.Sleep(700);
+                        }
+                        catch { }
+                        break;
+                    }
+                }
+            }
+
+            // 3. Open AI View cleanly on the RIGHT half of the screen (Edge/Chrome --app mode if installed, else default browser)!
+            string url = "http://localhost:8788/";
+            string[] browsers = {
+                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            };
+            string appArgs = string.Format("--app={0} --window-position={1},{2} --window-size={3},{4}",
+                url, wa.Left + leftW, wa.Top, rightW, wa.Height);
+            foreach (string br in browsers)
+            {
+                if (File.Exists(br))
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(br, appArgs) { UseShellExecute = false });
+                        AppendLog("[launcher] Opened AI View side-by-side (" + url + ")\n");
+                        return;
+                    }
+                    catch { }
+                }
+            }
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
         }
 
         private void ShowHelpDialog()
