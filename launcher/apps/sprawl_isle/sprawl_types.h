@@ -79,7 +79,8 @@ typedef enum {
     UI_CUSTOM_MAPS,  /* Load Custom .spmap Selector */
     UI_PARTY,        /* AI Party Followers & Stance Manager */
     UI_FORGE,        /* Blacksmith Forge & Works (+1 Upgrades for 5 Equipment Pieces!) */
-    UI_GOALS,        /* Main Storyline, Radial Quests & Compass Goal Selector! */
+    UI_GOALS,        /* Main Storyline, Radial Quests, Gotta Read Them All & Compass Goal Selector! */
+    UI_GUILD_DESK,   /* Guild Office Bunny Girl Receptionist: Recruit Followers (Archer/Fighter/Mage) & Tickets! */
 } sp_ui_mode_t;
 
 /* ── Remappable Controller Actions (Skyrim Xbox / Classic / Custom!) ────── */
@@ -253,7 +254,14 @@ typedef enum {
     PROP_TOMBSTONE,     /* Carved Graveyard Tombstone (variant 0 = Monique - Loved Child; 1..15 = funny epitaphs!) */
     PROP_ANIMAL_CRAB,   /* Scuttling Coastal Beach Crab (Seafoa & AI Island shores!) */
     PROP_ANIMAL_SEAGULL,/* Circling Coastal Seagull overhead (Seafoa & AI Island!) */
+    PROP_GUILD_DESK,    /* Long L-shaped Wooden Guild Reception Desk w/ Brass Bell, Ledgers & Quills */
+    PROP_QUEST_BOARD,   /* Wall-mounted Guild Quest & Bounty Board w/ Pinned Parchments & Map */
+    PROP_WEAPON_RACK,   /* Guild Hall Wall Weapon Rack displaying Swords, Spears & Battle-Axe */
+    PROP_RUG,           /* Warm Woven Geometric Tavern / Guild Hall Floor Rug (non-solid) */
 } sp_prop_kind_t;
+
+#define SP_PLAQUE_COUNT 48
+#define SP_SECRET_PLAQUE_FIRST 40
 
 #define SP_MAX_PROPS   2400
 #define SP_MAX_PORTALS 12
@@ -693,7 +701,10 @@ typedef struct {
     uint8_t      story_stage;      /* 0..7 (0..6 = 7 City Seals, 7 = Big Bad Unlocked! Resets to 0 after victory!) */
     uint8_t      big_bad_clears;   /* Total times Malakor, The Hollow Sovereign was defeated */
     uint8_t      radial_done_mask; /* Bitmask (bits 0..5) of completed Remote Themed Radial Dungeons */
-    uint8_t      active_goal;      /* 0 = Main Storyline, 1..6 = Radial Dungeon 0..5, 7 = Big Bad Sanctum */
+    uint8_t      active_goal;      /* 0 = Main Storyline, 1..6 = Radial Dungeon 0..5, 7 = Gotta Read Them All */
+    uint64_t     plaques_found_mask;/* 48-bit mask of discovered brass plaques ("Gotta Read Them All"!) */
+    uint8_t      follower_tickets; /* Guild Follower Tickets earned from plaque exploration (Archer/Fighter/Mage!) */
+    uint8_t      plaque_reward_mask;/* Bitmask of already-claimed milestone/secret plaque ticket rewards */
 
     /* UI State */
     sp_ui_mode_t ui_mode;

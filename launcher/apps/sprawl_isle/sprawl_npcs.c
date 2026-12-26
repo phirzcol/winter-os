@@ -333,9 +333,83 @@ int sp_npcs_find_nearest(const sp_game_t *g, float max_dist) {
     return best;
 }
 
+void sp_npcs_populate_guild_hall(sp_game_t *g) {
+    /* Remove any stale ZONE_INN NPCs (keep all ZONE_ISLAND outdoor NPCs untouched!) */
+    int out = 0;
+    for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
+        if (g->npcs[i].zone != ZONE_INN) {
+            if (out != i) {
+                g->npcs[out] = g->npcs[i];
+                g->npcs[out].id = out;
+                g->npcs[out].name = g->npcs[out].name_buf;
+                g->npcs[out].role = g->npcs[out].role_buf;
+            }
+            out++;
+        }
+    }
+    g->nnpcs = out;
+
+    /* 4 Permanent Adventurers' Guild Hall NPCs (Usagi Bunny Girl + 3 Recruitable Guild Followers!): */
+    static const struct {
+        const char *name;
+        const char *role;
+        uint8_t     model_id;
+        uint8_t     role_id;
+        float       x, z, yaw;
+        bool        sitting;
+        const char *greeting;
+    } gdefs[4] = {
+        { "Usagi",   "Guild Desk Bunny",   25,            25, 20.2f,  4.8f,  90.0f, false, "Welcome to the Guild! Ring the bell or talk to me!" },
+        { "Kira",    "Guild Archer",       CLASS_RANGER,   5, 13.4f, 15.2f, 270.0f, true,  "Need keen eyes & arrows? Recruit me at the desk!" },
+        { "Garrick", "Guild Fighter",      CLASS_FIGHTER,  0, 17.8f, 19.3f, 270.0f, true,  "My blade is sharp—redeem a ticket and let's ride!" },
+        { "Lyra",    "Guild Mage",         CLASS_ARCHMAGE, 1, 21.8f, 15.2f, 270.0f, true,  "Arcane fire at your service! Ask Usagi at the desk!" },
+    };
+
+    for (int i = 0; i < 4 && g->nnpcs < SP_MAX_NPCS; i++) {
+        sp_npc_t *n = &g->npcs[g->nnpcs];
+        memset(n, 0, sizeof(*n));
+        n->id = g->nnpcs;
+        snprintf(n->name_buf, sizeof(n->name_buf), "%s", gdefs[i].name);
+        snprintf(n->role_buf, sizeof(n->role_buf), "%s", gdefs[i].role);
+        n->name = n->name_buf;
+        n->role = n->role_buf;
+        n->role_id = gdefs[i].role_id;
+        n->model_id = gdefs[i].model_id;
+        n->home_x = n->x = gdefs[i].x;
+        n->home_z = n->z = gdefs[i].z;
+        n->y = 0.0f;
+        n->yaw = gdefs[i].yaw;
+        n->zone = ZONE_INN;
+        n->sitting = gdefs[i].sitting;
+        n->sit_timer = gdefs[i].sitting ? 99999.0f : 0.0f;
+        n->is_prisoner = true; /* Stays cleanly at Guild Desk / Guild Tables! */
+        n->sched_state = 0;
+        n->chatter_cd = 3.0f + (float)i * 4.0f;
+        snprintf(n->balloon, sizeof(n->balloon), "%.71s", gdefs[i].greeting);
+        n->balloon_timer = (i == 0) ? 7.0f : 4.5f;
+        g->nnpcs++;
+    }
+}
+
 void sp_npc_open_chat(sp_game_t *g, int npc_idx) {
     if (npc_idx < 0 || npc_idx >= g->nnpcs) return;
     sp_npc_t *n = &g->npcs[npc_idx];
+    if (n->model_id == 25) {
+        /* Trope Anime Bunny Girl Receptionist opens the Adventurers' Guild Desk directly! */
+        npc_say_balloon(n, "Welcome back, Adventurer-san! How can the Guild help?", 5.0f);
+        g->active_npc = npc_idx;
+        g->ui_mode = UI_GUILD_DESK;
+        g->ui_cursor = 0;
+        return;
+    }
+    if (n->zone == ZONE_INN && (n->model_id == CLASS_RANGER || n->model_id == CLASS_FIGHTER || n->model_id == CLASS_ARCHMAGE)) {
+        /* Talking to Kira, Garrick, or Lyra in the Guild Hall opens the Guild Desk to recruit them! */
+        npc_say_balloon(n, "Ready to travel anywhere! Sign my contract at Usagi's desk!", 5.0f);
+        g->active_npc = npc_idx;
+        g->ui_mode = UI_GUILD_DESK;
+        g->ui_cursor = (n->model_id == CLASS_RANGER) ? 0 : ((n->model_id == CLASS_FIGHTER) ? 1 : 2);
+        return;
+    }
     g->active_npc = npc_idx;
     g->dlg_node = 0;
     g->ui_mode = UI_NPC_CHAT;
@@ -596,6 +670,58 @@ bool sp_followers_toggle_npc(sp_game_t *g, int npc_idx) {
     follower_say(&g->followers[open], "Count me in! Let's go!", 5.0f);
     char msg[84];
     snprintf(msg, sizeof(msg), "%s joined your party! (%d/%d)", n->name, sp_net_party_count(g), SP_MAX_PARTY);
+    sp_world_toast(g, msg);
+    return true;
+}
+
+bool sp_followers_recruit_guild(sp_game_t *g, int guild_choice, bool use_ticket) {
+    static const char *g_names[3] = { "Kira", "Garrick", "Lyra" };
+    static const sp_class_t g_cls[3] = { CLASS_RANGER, CLASS_FIGHTER, CLASS_ARCHMAGE };
+    static const char *g_lines[3] = {
+        "My bow is yours! Let's hunt secrets across the world!",
+        "Shield up! I'll guard you wherever you go!",
+        "Arcane spells primed! Lead the way, explorer!"
+    };
+    int gc = (guild_choice >= 0 && guild_choice < 3) ? guild_choice : 0;
+
+    /* Check if this Guild Follower is already in the party -> dismiss */
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (g->followers[i].active && strcmp(g->followers[i].name, g_names[gc]) == 0) {
+            g->followers[i].active = false;
+            char msg[88];
+            snprintf(msg, sizeof(msg), "%s returned to the Adventurers' Guild Hall.", g_names[gc]);
+            sp_world_toast(g, msg);
+            return false;
+        }
+    }
+
+    int open = -1;
+    for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
+        if (!g->followers[i].active) { open = i; break; }
+    }
+    if (open < 0) {
+        sp_world_toast(g, "Follower slots full (3/3)! Dismiss a follower first.");
+        return false;
+    }
+
+    if (use_ticket && g->follower_tickets > 0) {
+        g->follower_tickets--;
+    } else if (g->gold >= 50) {
+        g->gold -= 50;
+    } else {
+        sp_world_toast(g, "Need 1 Follower Ticket (find Secret/10 Plaques!) or 50G guild fee!");
+        return false;
+    }
+
+    float ang = (g->pyaw + (open == 0 ? -135.0f : (open == 1 ? 135.0f : 180.0f))) * (3.1415926f / 180.0f);
+    float sx = g->px + cosf(ang) * 2.2f, sz = g->pz + sinf(ang) * 2.2f;
+    if (!sp_world_is_walkable(g, sx, sz, 0.45f)) { sx = g->px; sz = g->pz; }
+    init_follower_slot(g, open, g_names[gc], g_cls[gc], -1, sx, sz);
+    follower_say(&g->followers[open], g_lines[gc], 6.0f);
+    sp_world_save_game(g);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Recruited %s (%s)! Follows you anywhere! (Tickets left: %d)",
+             g_names[gc], gc == 0 ? "Archer" : (gc == 1 ? "Fighter" : "Mage"), (int)g->follower_tickets);
     sp_world_toast(g, msg);
     return true;
 }

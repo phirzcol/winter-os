@@ -37,6 +37,8 @@ const char *sp_style_name(sp_mstyle_t s);
 const char *sp_diff_name(sp_mdiff_t d);
 const char *sp_weather_name(sp_weather_t w);
 const char *sp_plaque_text(int plaque_id, const char **out_title);
+int  sp_plaques_found_count(const sp_game_t *g);
+bool sp_world_record_plaque_found(sp_game_t *g, int plaque_id);
 const char *sp_daily_post_text(int day_count);
 void sp_world_weapon_label(const sp_game_t *g, char *out, size_t sz);
 void sp_world_armor_label(const sp_game_t *g, char *out, size_t sz);

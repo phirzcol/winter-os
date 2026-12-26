@@ -92,6 +92,11 @@ typedef struct {
     e3d_mesh *lamia_woman;  /* Model 22: Egyptian Desert Lamia Woman (coiled golden-amber tail, asp crown!) */
     e3d_mesh *lamia_man;    /* Model 23: Egyptian Desert Lamia Man (coiled serpent tail, nemes headdress!) */
     e3d_mesh *gnome;        /* Model 24: Plucky Gnomish Rocket Engineer (short stature, brass goggles, pointy cap!) */
+    e3d_mesh *bunny_girl;   /* Model 25: Trope Anime Bunny Girl Guild Receptionist (tall ears, bow-tie, vest, fluffy tail!) */
+    e3d_mesh *guild_desk;   /* L-Shaped Oak Guild Reception Desk w/ Brass Bell, Open Ledgers, Inkwell & Quills */
+    e3d_mesh *quest_board;  /* Large Wooden Guild Quest / Bounty Board w/ Pinned Parchments & World Map */
+    e3d_mesh *weapon_rack;  /* Timber Wall Weapon Rack w/ Steel Swords, Spears & Battle-Axe */
+    e3d_mesh *rug;          /* Warm Woven Geometric Guild Hall Floor Rug */
     e3d_mesh *tent;         /* A-frame outdoor canvas camp tent w/ wood poles & bedroll */
     e3d_mesh *throne;       /* Gothic crimson-velvet Vampire Throne on carved stone dais */
     e3d_mesh *coffin;       /* Ornate ebony & crimson-lined Vampire Coffin */

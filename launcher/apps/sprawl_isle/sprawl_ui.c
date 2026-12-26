@@ -995,29 +995,40 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
             }
         }
 
-        float gdx = gx - g->px, gdz = gz - g->pz;
-        float gdist = sqrtf(gdx * gdx + gdz * gdz);
-        float tdeg = atan2f(gdz, gdx) * (180.0f / 3.1415926f);
-        float grel = tdeg - g->cam_yaw;
-        while (grel >  180.0f) grel -= 360.0f;
-        while (grel < -180.0f) grel += 360.0f;
-        int gpx = cx + (int)(grel * px_per_deg);
-        if (grel < -66.0f) {
-            sp_ui_draw_text(fb, W, H, cx0 + 4, cy0 + 7, "<<", sp_rgb565(255, 236, 92), 1);
-        } else if (grel > 66.0f) {
-            sp_ui_draw_text(fb, W, H, cx0 + cw - 18, cy0 + 7, ">>", sp_rgb565(255, 236, 92), 1);
+        if (g->active_goal == 7) {
+            /* Side Quest: "Gotta Read Them All" — ONLY show Found / Total, NEVER reveal directions or locations! */
+            char gsub[84];
+            snprintf(gsub, sizeof(gsub), "GOTTA READ THEM ALL: %d/%d Found  |  Tickets: %d  [G]",
+                     sp_plaques_found_count(g), SP_PLAQUE_COUNT, (int)g->follower_tickets);
+            int gsw = (int)strlen(gsub) * 6 + 14;
+            if (gsw > W - 260) gsw = W - 260;
+            fill_rect_50(fb, W, H, cx - gsw / 2, cy0 + 23, gsw, 13, sp_rgb565(18, 16, 34));
+            sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 7, cy0 + 26, gsub, sp_rgb565(255, 224, 102), 1);
         } else {
-            fill_rect(fb, W, H, gpx - 5, cy0 + 5, 11, 11, sp_rgb565(10, 12, 18));
-            fill_rect(fb, W, H, gpx - 3, cy0 + 7,  7,  7, sp_rgb565(255, 224, 64));
-            fill_rect(fb, W, H, gpx - 1, cy0 + 9,  3,  3, sp_rgb565(255, 255, 255));
-        }
+            float gdx = gx - g->px, gdz = gz - g->pz;
+            float gdist = sqrtf(gdx * gdx + gdz * gdz);
+            float tdeg = atan2f(gdz, gdx) * (180.0f / 3.1415926f);
+            float grel = tdeg - g->cam_yaw;
+            while (grel >  180.0f) grel -= 360.0f;
+            while (grel < -180.0f) grel += 360.0f;
+            int gpx = cx + (int)(grel * px_per_deg);
+            if (grel < -66.0f) {
+                sp_ui_draw_text(fb, W, H, cx0 + 4, cy0 + 7, "<<", sp_rgb565(255, 236, 92), 1);
+            } else if (grel > 66.0f) {
+                sp_ui_draw_text(fb, W, H, cx0 + cw - 18, cy0 + 7, ">>", sp_rgb565(255, 236, 92), 1);
+            } else {
+                fill_rect(fb, W, H, gpx - 5, cy0 + 5, 11, 11, sp_rgb565(10, 12, 18));
+                fill_rect(fb, W, H, gpx - 3, cy0 + 7,  7,  7, sp_rgb565(255, 224, 64));
+                fill_rect(fb, W, H, gpx - 1, cy0 + 9,  3,  3, sp_rgb565(255, 255, 255));
+            }
 
-        char gsub[84];
-        snprintf(gsub, sizeof(gsub), "%s (%dm) [G]", glbl, (int)gdist);
-        int gsw = (int)strlen(gsub) * 6 + 14;
-        if (gsw > W - 260) gsw = W - 260;
-        fill_rect_50(fb, W, H, cx - gsw / 2, cy0 + 23, gsw, 13, sp_rgb565(10, 16, 28));
-        sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 7, cy0 + 26, gsub, sp_rgb565(255, 236, 138), 1);
+            char gsub[84];
+            snprintf(gsub, sizeof(gsub), "%s (%dm) [G]", glbl, (int)gdist);
+            int gsw = (int)strlen(gsub) * 6 + 14;
+            if (gsw > W - 260) gsw = W - 260;
+            fill_rect_50(fb, W, H, cx - gsw / 2, cy0 + 23, gsw, 13, sp_rgb565(10, 16, 28));
+            sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 7, cy0 + 26, gsub, sp_rgb565(255, 236, 138), 1);
+        }
     }
 
     if (g->zone_banner_t > 0.0f) {
@@ -1198,7 +1209,10 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
             sp_prop_t *pr = &g->props[i];
             float dx = g->px - pr->x, dz = g->pz - pr->z;
             float d2 = dx * dx + dz * dz;
-            if (pr->kind == PROP_ANVIL && d2 < 3.6f * 3.6f) { act_lbl = "FORGE [A]"; act_hi = true; }
+            if (pr->kind == PROP_GUILD_DESK && d2 < 4.4f * 4.4f) { act_lbl = "DESK [A]"; act_hi = true; }
+            else if (pr->kind == PROP_QUEST_BOARD && d2 < 4.0f * 4.0f) { act_lbl = "GOALS [A]"; act_hi = true; }
+            else if (pr->kind == PROP_PLAQUE && d2 < 3.0f * 3.0f) { act_lbl = "READ [A]"; act_hi = true; }
+            else if (pr->kind == PROP_ANVIL && d2 < 3.6f * 3.6f) { act_lbl = "FORGE [A]"; act_hi = true; }
             else if (pr->kind == PROP_BARREL_WEAP && d2 < 3.2f * 3.2f) { act_lbl = "WEAP [A]"; act_hi = true; }
             else if (pr->kind == PROP_BARREL_ARMOR && d2 < 3.2f * 3.2f) { act_lbl = "ARMOR [A]"; act_hi = true; }
             else if (pr->kind == PROP_ITEM_TORCH && d2 < 3.2f * 3.2f) { act_lbl = "GET [A]"; act_hi = true; }
@@ -1957,28 +1971,66 @@ void sp_ui_draw_modals(sp_game_t *g) {
             "Radial [Vampire Mire SW]: Howling Bog Catacombs (Cave)"
         };
 
-        char rows[8][88];
+        char rows[9][88];
         int stg = (g->story_stage < 8) ? (int)g->story_stage : 7;
+        int pfound = sp_plaques_found_count(g);
         snprintf(rows[0], 88, "%s MAIN STORY: %s", (g->active_goal == 0) ? "[ACTIVE]" : "[TRACK ]", st_desc[stg]);
         for (int i = 0; i < 6; i++) {
             bool done = (g->radial_done_mask & (1u << i)) != 0;
             bool act = (g->active_goal == (uint8_t)(i + 1));
             snprintf(rows[i + 1], 88, "%s %s %s", act ? "[ACTIVE]" : "[TRACK ]", done ? "[DONE]" : "[OPEN]", rd_desc[i]);
         }
-        snprintf(rows[7], 88, "<< CLOSE GOAL CHOICE [B / ESC / G]");
+        snprintf(rows[7], 88, "%s %s Gotta Read Them All: %d/%d Found (%d Undiscovered | Tickets:%d)",
+                 (g->active_goal == 7) ? "[ACTIVE]" : "[TRACK ]",
+                 (pfound >= SP_PLAQUE_COUNT) ? "[DONE]" : "[SIDE]",
+                 pfound, SP_PLAQUE_COUNT, SP_PLAQUE_COUNT - pfound, (int)g->follower_tickets);
+        snprintf(rows[8], 88, "<< CLOSE GOAL CHOICE [B / ESC / G]");
 
-        int rh = (ph - 76) / 8;
-        for (int i = 0; i < 8; i++) {
+        int rh = (ph - 76) / 9;
+        for (int i = 0; i < 9; i++) {
             int by = py + 54 + i * rh;
             bool sel = (g->ui_cursor == i);
-            bool act = (i < 7 && g->active_goal == (uint8_t)i);
-            uint16_t bg = act ? sp_rgb565(34, 82, 56) : (i == 0 ? sp_rgb565(48, 32, 74) : (i == 7 ? sp_rgb565(36, 44, 66) : sp_rgb565(22, 32, 52)));
+            bool act = (i <= 7 && g->active_goal == (uint8_t)i);
+            uint16_t bg = act ? sp_rgb565(34, 82, 56) : (i == 0 ? sp_rgb565(48, 32, 74) : (i == 7 ? sp_rgb565(58, 42, 22) : (i == 8 ? sp_rgb565(36, 44, 66) : sp_rgb565(22, 32, 52))));
             draw_panel(fb, W, H, px + 18, by, pw - 36, rh - 4,
                        sel ? sp_rgb565(56, 112, 184) : bg,
                        sel ? sp_rgb565(255, 236, 96) : (act ? sp_rgb565(126, 252, 168) : sp_rgb565(116, 152, 198)), false);
             sp_ui_draw_text(fb, W, H, px + 28, by + (rh - 11) / 2, rows[i], sp_rgb565(255, 255, 255), 1);
         }
-        sp_ui_draw_text(fb, W, H, px + 18, py + ph - 18, "Press [A]/Enter to Track on Top Compass  |  Defeating Malakor resets Story Cycle!", sp_rgb565(184, 214, 240), 1);
+        sp_ui_draw_text(fb, W, H, px + 18, py + ph - 18, "Plaques stay hidden until discovered! Find Secret Plaques for Guild Follower Tickets!", sp_rgb565(184, 214, 240), 1);
+    }
+    else if (g->ui_mode == UI_GUILD_DESK) {
+        int pw = (W - 24 < 640) ? W - 24 : 640;
+        int ph = 390;
+        int px = cx - pw / 2, py = cy - ph / 2;
+        draw_panel(fb, W, H, px, py, pw, ph, sp_rgb565(26, 18, 34), sp_rgb565(255, 188, 214), false);
+        sp_ui_draw_text(fb, W, H, px + 18, py + 14, "USAGI'S ADVENTURERS' GUILD DESK", sp_rgb565(255, 206, 224), 2);
+        char ginfo[96];
+        int pf = sp_plaques_found_count(g);
+        snprintf(ginfo, sizeof(ginfo), "Gotta Read Them All: %d/%d Found (%d Left)  |  Tickets: %d  |  Gold: %dG",
+                 pf, SP_PLAQUE_COUNT, SP_PLAQUE_COUNT - pf, (int)g->follower_tickets, g->gold);
+        sp_ui_draw_text(fb, W, H, px + 18, py + 40, ginfo, sp_rgb565(255, 236, 152), 1);
+        sp_ui_draw_text(fb, W, H, px + 18, py + 56, "\"Welcome, Adventurer-san! Redeem a Follower Ticket or hire a Guild Ally!\"", sp_rgb565(224, 218, 246), 1);
+
+        const char *cost_lbl = (g->follower_tickets > 0) ? "1 TICKET (FREE)" : "50G CONTRACT";
+        char rows[6][84];
+        snprintf(rows[0], 84, "Recruit KIRA (Guild Archer - Ranged Bow)       [%s]", cost_lbl);
+        snprintf(rows[1], 84, "Recruit GARRICK (Guild Fighter - Heavy Blade)  [%s]", cost_lbl);
+        snprintf(rows[2], 84, "Recruit LYRA (Guild Mage - Arcane Bolts)       [%s]", cost_lbl);
+        snprintf(rows[3], 84, "Open 3x3 Guild Mission Contracts (Forest / Cave / Castle)");
+        snprintf(rows[4], 84, "Dismiss All Current Followers (%d/3 Active)", sp_followers_count(g));
+        snprintf(rows[5], 84, "<< Leave Reception Desk [B / ESC]");
+
+        for (int i = 0; i < 6; i++) {
+            int by = py + 80 + i * 44;
+            bool sel = (g->ui_cursor == i);
+            uint16_t bg = (i < 3) ? sp_rgb565(42, 30, 56) : (i == 5 ? sp_rgb565(36, 42, 58) : sp_rgb565(28, 42, 58));
+            draw_panel(fb, W, H, px + 18, by, pw - 36, 38,
+                       sel ? sp_rgb565(126, 58, 114) : bg,
+                       sel ? sp_rgb565(255, 236, 112) : sp_rgb565(214, 156, 188), false);
+            sp_ui_draw_text(fb, W, H, px + 28, by + 13, rows[i], sp_rgb565(255, 255, 255), 1);
+        }
+        sp_ui_draw_text(fb, W, H, px + 18, py + ph - 22, "Tip: Sleeping Beds are right through the East Archway! Guild Allies follow anywhere!", sp_rgb565(188, 224, 255), 1);
     }
 }
 
@@ -2440,12 +2492,26 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
             g->ui_mode = UI_NONE;
         }
     } else if (g->ui_mode == UI_GOALS) {
-        if (idx >= 0 && idx <= 6) {
+        if (idx >= 0 && idx <= 7) {
             g->active_goal = (uint8_t)idx;
             sp_audio_play_sfx(g, SP_SFX_PICK);
             sp_world_save_game(g);
-            sp_world_toast(g, idx == 0 ? "Compass set to MAIN STORYLINE!" : "Compass set to Remote Radial Dungeon!");
+            sp_world_toast(g, idx == 0 ? "Compass set to MAIN STORYLINE!" :
+                              (idx == 7 ? "Tracking Side Quest: Gotta Read Them All (No Spoilers)!" :
+                                          "Compass set to Remote Radial Dungeon!"));
             g->ui_mode = UI_NONE;
+        } else {
+            g->ui_mode = UI_NONE;
+        }
+    } else if (g->ui_mode == UI_GUILD_DESK) {
+        if (idx >= 0 && idx <= 2) {
+            sp_followers_recruit_guild(g, idx, true);
+            sp_audio_play_sfx(g, SP_SFX_PICK);
+        } else if (idx == 3) {
+            g->ui_mode = UI_KIOSK; g->ui_cursor = 0;
+        } else if (idx == 4) {
+            sp_followers_dismiss_all(g);
+            sp_audio_play_sfx(g, SP_SFX_PICK);
         } else {
             g->ui_mode = UI_NONE;
         }
@@ -2657,9 +2723,19 @@ bool sp_ui_handle_touch(sp_game_t *g, int tx, int ty, bool pressed, bool down) {
             int pw = (W - 20 < 680) ? W - 20 : 680;
             int ph = (H - 16 < 448) ? H - 16 : 448;
             int px = cx - pw / 2, py = cy - ph / 2;
-            int rh = (ph - 76) / 8;
-            for (int i = 0; i < 8; i++) {
+            int rh = (ph - 76) / 9;
+            for (int i = 0; i < 9; i++) {
                 rect_t r = { px + 18, py + 54 + i * rh, pw - 36, rh - 4 };
+                if (pt_in(r, tx, ty)) { g->ui_cursor = i; exec_modal_choice(g, i); return true; }
+            }
+            if (!pt_in((rect_t){ px, py, pw, ph }, tx, ty)) g->ui_mode = UI_NONE;
+            return true;
+        }
+        if (g->ui_mode == UI_GUILD_DESK) {
+            int pw = (W - 24 < 640) ? W - 24 : 640, ph = 390;
+            int px = cx - pw / 2, py = cy - ph / 2;
+            for (int i = 0; i < 6; i++) {
+                rect_t r = { px + 18, py + 80 + i * 44, pw - 36, 38 };
                 if (pt_in(r, tx, ty)) { g->ui_cursor = i; exec_modal_choice(g, i); return true; }
             }
             if (!pt_in((rect_t){ px, py, pw, ph }, tx, ty)) g->ui_mode = UI_NONE;
@@ -2800,7 +2876,8 @@ bool sp_ui_handle_buttons(sp_game_t *g, uint32_t newly_pressed, char typed_char,
     else if (g->ui_mode == UI_CUSTOM_MAPS)  { count = 1 + (g->nmap_list < 7 ? g->nmap_list : 7); cols = 1; }
     else if (g->ui_mode == UI_PARTY)        { count = 7; cols = 1; }
     else if (g->ui_mode == UI_FORGE)        { count = 5; cols = 1; }
-    else if (g->ui_mode == UI_GOALS)        { count = 8; cols = 1; }
+    else if (g->ui_mode == UI_GOALS)        { count = 9; cols = 1; }
+    else if (g->ui_mode == UI_GUILD_DESK)   { count = 6; cols = 1; }
 
     /* Column-jump navigation for 2-column Display & Audio and Controls pages! */
     if (g->ui_mode == UI_SET_DISPLAY && (newly_pressed & (PAPP_BTN_LEFT | PAPP_BTN_RIGHT))) {

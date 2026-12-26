@@ -42,7 +42,8 @@ const char *sp_weather_name(sp_weather_t w) {
 }
 
 const char *sp_plaque_text(int plaque_id, const char **out_title) {
-    static const struct { const char *title; const char *body; } lore[12] = {
+    static const struct { const char *title; const char *body; } lore[SP_PLAQUE_COUNT] = {
+        /* 0..11: Original AI Island (The Sprawl) Landmarks */
         { "Sprawl Roast",      "Beans roasted over driftwood embers; fresh coffee sharpens code & blade." },
         { "Four Bunks Inn",    "Built from cedar beams; four warm beds await every weary adventurer." },
         { "Bram's Outfitter",  "Trading wild berries, cave crystals, and good steel since first landing." },
@@ -55,10 +56,92 @@ const char *sp_plaque_text(int plaque_id, const char **out_title) {
         { "West Gate Arch",    "Beyond these stones lies the Wild West — travel alert and together." },
         { "North Farm Barn",   "Golden grain, woolly sheep, and quiet mornings before the town wakes." },
         { "Crossroads Hearth", "Centered where all paths meet so no traveler stands alone at dusk." },
+
+        /* 12..39: World Landmarks & Mundane Curiosity Plaques (Seafoa, Vampire Isle, Continent, Space!) */
+        { "Seafoa Pier Post",  "Salt-crusted bollard: three ferries a day, zero sea-monster refunds." },
+        { "Mayor's Ramble",    "Engraved by Mayor Hammond: 'InGen? Labyrinth? Laboratory? Yes!'" },
+        { "Herbalist Barrel",  "Smells faintly of mint and spider-antidote. Definitely not pickles." },
+        { "Old Coastal Rock",  "This boulder has been sitting here longer than the town charter." },
+        { "Guild Desk Notice", "Bunny Receptionist Rule #1: Ring the bell twice for Adventurer Contracts!" },
+        { "Suspicious Crate",  "The cake is a lie. Someone bolted brass to a plain crate just to warn you." },
+        { "Whispered Rumor",   "Psst! Secret plaques hide in hard-to-reach places — find one for a Follower Ticket!" },
+        { "Lantern Post #7",   "Local moths voted this iron lamp post the #1 tourist destination." },
+        { "Mirehaven Fence",   "Moss grows on the north side, south side, and honestly everywhere in the mire." },
+        { "Hollow Rest Bench", "Reserved for tired feet, brooding poets, and polite nocturnal neighbors." },
+        { "Bog Barrel",        "Definitely not a Mimic. Probably. Do not knock three times." },
+        { "Castle Courtyard",  "Count Vaelor naps upstairs by day and takes the throne after sunset." },
+        { "Ironspire Valve",   "Brass Steam Valve #42: Turn left for whistles, right for espresso." },
+        { "Clockwork Crate",   "Stamped 'Property of Cogswell Gearworks — Contains 99% Spare Springs.'" },
+        { "River Bridge Post", "Troll toll officially waived on Tuesdays and holidays." },
+        { "Highkeep Well",     "Toss a copper coin in; local knights claim it sharpens swordsmanship." },
+        { "Knight's Stable",   "Please do not feed the warhorses espresso. Last time took three days." },
+        { "Silverleaf Trunk",  "Carved into ancient bark: 'Count the rings and you owe the elves tea.'" },
+        { "Woodland Bench",    "A quiet mossy seat where arrows are fletched and songs begin." },
+        { "Yukimi Cedar Post", "Leave your sword by the snowbank; hot springs cure everything else." },
+        { "Snowy Lantern",     "Still warm to the touch even when mountain flurries drift past." },
+        { "Khem-Sands Pillar", "Sun-baked sandstone: 'Hydrate first, argue with desert lamia never.'" },
+        { "Bazaar Spice Jar",  "Warning: Cardamom blend rated 'Mild' by locals, 'Volcanic' by tourists." },
+        { "Crossroads Sign",   "Three roads meet here: grab a tent, a coffee, or a better map." },
+        { "Outpost Hearth",    "Travelers who stop to read tiny brass plates tend to survive longer." },
+        { "Launchpad Warning", "Gnomish Safety Rule #1: Duck when the rocket makes a kazoo noise." },
+        { "Tin Bulkhead",      "Riveted by Gnome Engineers: 'If it rattles, that means it is working!'" },
+        { "Discworld Window",  "Look closely outside — four elephants? A great turtle? Ask a gnome!" },
+
+        /* 40..47: 8 SECRET PLAQUES in Hard-to-Reach Places (Exploration Incentive -> Follower Tickets!) */
+        { "Secret: Seafoa Peak",    "SECRET PLAQUE! You climbed Seafoa's steepest overlook — true explorer!" },
+        { "Secret: Labyrinth Rim",  "SECRET PLAQUE! Tucked on the rocky ridge above the Spider Labyrinth!" },
+        { "Secret: Mire Cliff",     "SECRET PLAQUE! Perched at the mistiest northern crag of Vampire Island!" },
+        { "Secret: Volcano Crest",  "SECRET PLAQUE! Scorching views from the high volcanic rim of Khem-Sands!" },
+        { "Secret: Frost Summit",   "SECRET PLAQUE! Above the Yukimi snowline where only bold climbers tread!" },
+        { "Secret: Fork Overlook",  "SECRET PLAQUE! Hidden high above the Silverleaf river fork!" },
+        { "Secret: Blast Zone",     "SECRET PLAQUE! Behind the Gnomish Rocket gantry — smell that gunpowder!" },
+        { "Secret: Aether Airlock", "SECRET PLAQUE! Wedged behind the Gnome Station airlock in deep space!" },
     };
-    int id = (plaque_id >= 0 && plaque_id < 12) ? plaque_id : 0;
+    int id = (plaque_id >= 0 && plaque_id < SP_PLAQUE_COUNT) ? plaque_id : 0;
     if (out_title) *out_title = lore[id].title;
     return lore[id].body;
+}
+
+int sp_plaques_found_count(const sp_game_t *g) {
+    int c = 0;
+    uint64_t m = g->plaques_found_mask;
+    for (int i = 0; i < SP_PLAQUE_COUNT; i++) {
+        if (m & (1ULL << i)) c++;
+    }
+    return c;
+}
+
+bool sp_world_record_plaque_found(sp_game_t *g, int plaque_id) {
+    if (plaque_id < 0 || plaque_id >= SP_PLAQUE_COUNT) return false;
+    uint64_t bit = (1ULL << plaque_id);
+    if (g->plaques_found_mask & bit) return false; /* already discovered */
+    g->plaques_found_mask |= bit;
+    int cnt = sp_plaques_found_count(g);
+    int bonus_tickets = 0;
+    bool is_secret = (plaque_id >= SP_SECRET_PLAQUE_FIRST);
+    if (is_secret && !(g->plaque_reward_mask & 1u)) {
+        g->plaque_reward_mask |= 1u;
+        bonus_tickets += 1;
+    }
+    if (cnt >= 10 && !(g->plaque_reward_mask & 2u)) {
+        g->plaque_reward_mask |= 2u;
+        bonus_tickets += 1;
+    }
+    if (cnt >= 25 && !(g->plaque_reward_mask & 4u)) {
+        g->plaque_reward_mask |= 4u;
+        bonus_tickets += 1;
+    }
+    if (cnt >= SP_PLAQUE_COUNT && !(g->plaque_reward_mask & 8u)) {
+        g->plaque_reward_mask |= 8u;
+        bonus_tickets += 2;
+        g->gold += 500;
+    }
+    if (bonus_tickets > 0) {
+        int nt = (int)g->follower_tickets + bonus_tickets;
+        g->follower_tickets = (uint8_t)(nt > 99 ? 99 : nt);
+    }
+    sp_world_save_game(g);
+    return true;
 }
 
 const char *sp_daily_post_text(int day_count) {
@@ -1131,8 +1214,11 @@ void sp_world_load_interior(sp_game_t *g, sp_prop_kind_t bldg_kind, const char *
     g->zone_banner_t = 30.0f;
     g->interior_kind = bldg_kind;
     snprintf(g->interior_title, sizeof(g->interior_title), "%.39s", (title && title[0]) ? title : "Cozy Interior");
-    g->map_w = SP_INN_W;
-    g->map_h = SP_INN_H;
+    bool is_guild_inn = (bldg_kind == PROP_GUILD_HALL || bldg_kind == PROP_INN_EXT);
+    int iw = is_guild_inn ? 22 : SP_INN_W;
+    int ih = SP_INN_H;
+    g->map_w = iw;
+    g->map_h = ih;
     g->nprops = 0;
     g->tent_pitched = false;
     g->in_tent = false;
@@ -1141,42 +1227,95 @@ void sp_world_load_interior(sp_game_t *g, sp_prop_kind_t bldg_kind, const char *
     memset(g->projs, 0, sizeof(g->projs));
     memset(g->drops, 0, sizeof(g->drops));
 
-    bool stone_room = (bldg_kind == PROP_GUILD_HALL || bldg_kind == PROP_GEN_SHOP ||
-                       bldg_kind == PROP_FORGE || bldg_kind == PROP_HOUSE_CHALET);
+    bool stone_room = (bldg_kind == PROP_GEN_SHOP || bldg_kind == PROP_FORGE || bldg_kind == PROP_HOUSE_CHALET);
     bool couple_home = (title && strchr(title, '&') != NULL);
 
-    for (int z = 0; z < SP_INN_H; z++) {
-        for (int x = 0; x < SP_INN_W; x++) {
-            int idx = z * SP_INN_W + x;
-            bool border = (x == 0 || x == SP_INN_W - 1 || z == 0 || z == SP_INN_H - 1);
-            if (border && !(z == SP_INN_H - 1 && (x == 7 || x == 8))) {
+    for (int z = 0; z < ih; z++) {
+        for (int x = 0; x < iw; x++) {
+            int idx = z * iw + x;
+            bool border = (x == 0 || x == iw - 1 || z == 0 || z == ih - 1);
+            /* Guild Office / Inn Permanent 2-Room Partition Wall at x == 15 w/ Open Doorway at z == 4..5! */
+            bool partition = (is_guild_inn && x == 15 && z > 0 && z < ih - 1 && !(z == 4 || z == 5));
+            if ((border && !(z == ih - 1 && (x == 7 || x == 8))) || partition) {
                 g->tiles[idx] = stone_room ? TILE_WALL_STONE : TILE_WALL_WOOD;
             } else {
-                g->tiles[idx] = (bldg_kind == PROP_BARN) ? TILE_FARM :
-                                (bldg_kind == PROP_GUILD_HALL) ? TILE_CASTLE_FLOOR : TILE_WOOD_FLOOR;
+                g->tiles[idx] = (bldg_kind == PROP_BARN) ? TILE_FARM : TILE_WOOD_FLOOR;
             }
             g->heights[idx] = 0.0f;
         }
     }
     build_terrain_mesh(g);
 
-    if (bldg_kind == PROP_INN_EXT) {
-        /* Four Bunks Inn: 4 Beds along back wall + Stone Fireplace + Dining Table & 4-Legged Chairs! */
-        add_prop(g, PROP_BED,          5.6f,  5.6f,   0.0f, 0.95f, true);
-        add_prop(g, PROP_BED,         10.6f,  5.6f,   0.0f, 0.95f, true);
-        add_prop(g, PROP_BED,         21.4f,  5.6f,   0.0f, 0.95f, true);
-        add_prop(g, PROP_BED,         26.4f,  5.6f,   0.0f, 0.95f, true);
-        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
-        add_prop(g, PROP_DINING_TABLE,16.0f, 13.8f,   0.0f, 1.15f, true);
-        add_prop(g, PROP_CHAIR,       13.4f, 13.8f,  90.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       18.6f, 13.8f, 270.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       16.0f, 11.4f,   0.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       16.0f, 16.2f, 180.0f, 0.45f, true);
-        add_prop(g, PROP_SHELF,        4.2f, 12.0f,  90.0f, 0.70f, true);
-        add_prop(g, PROP_CANDLE,       8.2f,  6.2f,   0.0f, 0.25f, false);
-        add_prop(g, PROP_CANDLE,      23.8f,  6.2f,   0.0f, 0.25f, false);
-        add_prop(g, PROP_LANTERN,      4.5f, 18.0f,   0.0f, 0.35f, true);
-        add_prop(g, PROP_LANTERN,     27.5f, 18.0f,   0.0f, 0.35f, true);
+    if (is_guild_inn) {
+        /* ── PERMANENT GUILD OFFICE / INN 2-ROOM INTERIOR ───────────────────────
+         * Main Guild Hall (x=2..30, z=2..22):
+         *   - Left Wall: Roaring Stone Fireplace, Woven Rug & 2 Hearth Benches
+         *   - Back-Left Corner: Weapon Rack, Stacked Crates & Barrels, Brass Pipes & Wall Lantern
+         *   - Back-Center-Right: L-Shaped Guild Reception Desk (run by Trope Anime Bunny Girl Usagi!)
+         *     + Wall Quest / Bounty Board flanked by 2 Torches
+         *   - Center & Front Floor: 3 Round Tavern/Adventurer Tables w/ Stools, Benches, Rugs
+         *     & Recruitable Guild Followers (Archer Kira, Fighter Garrick, Mage Lyra!)
+         *   - Right Partition Doorway (x=30..32, z=8..12) -> Back Sleeping Quarters (x=32..42):
+         *     4 Cozy Inn Beds through the doorway w/ bedside candles & lanterns! */
+        /* Woven Geometric Floor Rugs (non-solid) */
+        add_prop(g, PROP_RUG,           6.8f, 11.5f,  90.0f, 0.00f, false); /* Fireplace hearth rug */
+        add_prop(g, PROP_RUG,          20.0f,  9.2f,   0.0f, 0.00f, false); /* Reception desk runner */
+        add_prop(g, PROP_RUG,          16.0f, 19.6f,   0.0f, 0.00f, false); /* Entry doormat rug */
+        add_prop(g, PROP_RUG,          17.8f, 17.6f,   0.0f, 0.00f, false); /* Front adventurer table rug */
+
+        /* Left Wall: Roaring Stone Fireplace + Firewood + 2 Hearth Benches */
+        add_prop(g, PROP_FIREPLACE,     3.6f, 11.5f,  90.0f, 1.15f, true);
+        add_prop(g, PROP_BENCH,         6.8f,  9.4f,  90.0f, 0.75f, true);
+        add_prop(g, PROP_BENCH,         6.8f, 13.8f,  90.0f, 0.75f, true);
+        add_prop(g, PROP_LANTERN,       3.8f,  7.6f,   0.0f, 0.35f, true);
+
+        /* Back-Left Corner: Weapon Rack + Stacked Crates & Barrels + Brass Wall Pipes */
+        add_prop(g, PROP_WEAPON_RACK,   6.8f,  3.1f,   0.0f, 0.85f, true);
+        add_prop(g, PROP_OBSTACLE_BOX,  9.8f,  3.5f,   0.0f, 0.75f, true);
+        add_prop(g, PROP_BARREL_WEAP,  11.8f,  3.5f,   0.0f, 0.55f, true);
+        add_prop(g, PROP_BARREL_ARMOR, 13.1f,  3.5f,   0.0f, 0.55f, true);
+        add_prop(g, PROP_SP_STEAM_PIPE,11.6f,  2.7f,   0.0f, 0.00f, false);
+
+        /* Back-Center-Right: L-Shaped Guild Reception Desk + Quest Board + Flanking Torches */
+        add_prop(g, PROP_GUILD_DESK,   20.2f,  6.8f,   0.0f, 1.10f, true);
+        add_prop(g, PROP_QUEST_BOARD,  20.2f,  2.6f,   0.0f, 0.00f, false);
+        add_prop(g, PROP_TORCH,        15.6f,  3.0f,   0.0f, 0.30f, true);
+        add_prop(g, PROP_TORCH,        24.8f,  3.0f,   0.0f, 0.30f, true);
+
+        /* Right Partition Wall Accents beside the Archway Doorway (x=28.4) */
+        add_prop(g, PROP_LANTERN,      28.4f,  7.2f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_SHELF,        28.4f, 14.8f, 270.0f, 0.70f, true);
+        add_prop(g, PROP_LANTERN,      28.4f, 18.6f,   0.0f, 0.35f, true);
+
+        /* Center & Front Floor: 3 Round Tavern / Adventurer Tables w/ Stools & Benches */
+        add_prop(g, PROP_DINING_TABLE, 13.4f, 13.4f,   0.0f, 1.05f, true);
+        add_prop(g, PROP_CHAIR,        11.2f, 13.4f,  90.0f, 0.40f, true);
+        add_prop(g, PROP_CHAIR,        15.6f, 13.4f, 270.0f, 0.40f, true);
+
+        add_prop(g, PROP_COFFEE_TABLE, 21.8f, 13.4f,   0.0f, 1.00f, true);
+        add_prop(g, PROP_CHAIR,        19.6f, 13.4f,  90.0f, 0.40f, true);
+        add_prop(g, PROP_CHAIR,        24.0f, 13.4f, 270.0f, 0.40f, true);
+
+        add_prop(g, PROP_DINING_TABLE, 17.8f, 17.6f,   0.0f, 1.05f, true);
+        add_prop(g, PROP_CHAIR,        15.5f, 17.6f,  90.0f, 0.40f, true);
+        add_prop(g, PROP_CHAIR,        20.1f, 17.6f, 270.0f, 0.40f, true);
+
+        /* Guild Desk Brass Plaque (#16) tucked beside the desk corner */
+        add_prop(g, PROP_PLAQUE,       15.2f,  6.8f,   0.0f, 0.35f, false);
+        if (g->nprops > 0) g->props[g->nprops - 1].variant = 16;
+
+        /* Back Sleeping Quarters (Through the Right Doorway x=30..32, z=8..12 -> Room x=32..42!): */
+        add_prop(g, PROP_BED,          35.0f,  5.0f,   0.0f, 0.95f, true);
+        add_prop(g, PROP_BED,          39.6f,  5.0f,   0.0f, 0.95f, true);
+        add_prop(g, PROP_BED,          35.0f, 17.2f, 180.0f, 0.95f, true);
+        add_prop(g, PROP_BED,          39.6f, 17.2f, 180.0f, 0.95f, true);
+        add_prop(g, PROP_CANDLE,       37.3f,  5.2f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_CANDLE,       37.3f, 17.0f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_LANTERN,      33.5f, 11.0f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,      40.8f, 11.0f,   0.0f, 0.35f, true);
+
+        /* Populate Bunny Girl Guild Receptionist (Usagi) + Recruitable Guild Followers! */
+        sp_npcs_populate_guild_hall(g);
     } else if (bldg_kind == PROP_COFFEE_SHOP) {
         /* Cozy Roast Cafe: Stone Fireplace + 3 Dining/Coffee Tables + 6 4-Legged Chairs + Shelves & Candles! */
         add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
@@ -1210,21 +1349,6 @@ void sp_world_load_interior(sp_game_t *g, sp_prop_kind_t bldg_kind, const char *
         add_prop(g, PROP_CANDLE,      13.6f, 11.2f,   0.0f, 0.25f, false);
         add_prop(g, PROP_LANTERN,      4.5f, 18.0f,   0.0f, 0.35f, true);
         add_prop(g, PROP_LANTERN,     27.5f, 18.0f,   0.0f, 0.35f, true);
-    } else if (bldg_kind == PROP_GUILD_HALL) {
-        /* Grand Merchants' Guild Hall: Stone Fireplace, Council Banquet Table, 6 Chairs, Trophy Shelves! */
-        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
-        add_prop(g, PROP_DINING_TABLE,16.0f, 12.2f,   0.0f, 1.20f, true);
-        add_prop(g, PROP_CHAIR,       13.4f, 11.4f,  90.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       13.4f, 13.4f,  90.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       18.6f, 11.4f, 270.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       18.6f, 13.4f, 270.0f, 0.45f, true);
-        add_prop(g, PROP_CHAIR,       16.0f,  9.6f,   0.0f, 0.45f, true);
-        add_prop(g, PROP_SHELF,        4.8f,  6.0f,  90.0f, 0.70f, true);
-        add_prop(g, PROP_SHELF,       27.2f,  6.0f, 270.0f, 0.70f, true);
-        add_prop(g, PROP_BED,         26.0f, 16.5f, 270.0f, 0.95f, true);
-        add_prop(g, PROP_CRYSTAL_LAMP, 5.2f, 16.5f,   0.0f, 0.45f, true);
-        add_prop(g, PROP_LANTERN,      9.5f,  4.8f,   0.0f, 0.35f, true);
-        add_prop(g, PROP_LANTERN,     22.5f,  4.8f,   0.0f, 0.35f, true);
     } else if (bldg_kind == PROP_BARN) {
         /* Cozy Farm Barn: Hay Crates, Warm Lanterns, Workbench Table, Sheep & Chickens! */
         add_prop(g, PROP_OBSTACLE_BOX, 5.8f,  5.6f,   0.0f, 0.90f, true);
@@ -2236,13 +2360,17 @@ typedef struct {
     uint8_t  radial_done_mask;
     uint8_t  active_goal;
     char     saved_map[48];
+    /* v10 tail fields: "Gotta Read Them All" 48-plaque bitmask & Guild Follower Tickets! */
+    uint64_t plaques_found_mask;
+    uint8_t  follower_tickets;
+    uint8_t  plaque_reward_mask;
 } sp_save_data_t;
 
 bool sp_world_save_game(const sp_game_t *g) {
     sp_save_data_t d;
     memset(&d, 0, sizeof(d));
     d.magic = SP_SAVE_MAGIC;
-    d.version = 9;
+    d.version = 10;
     snprintf(d.player_name, sizeof(d.player_name), "%s", g->player_name);
     d.zone = (uint8_t)(g->zone == ZONE_MISSION ? ZONE_ISLAND : g->zone);
     d.hero_class = (uint8_t)g->hero_class;
@@ -2291,6 +2419,9 @@ bool sp_world_save_game(const sp_game_t *g) {
     d.radial_done_mask = g->radial_done_mask;
     d.active_goal = g->active_goal;
     snprintf(d.saved_map, sizeof(d.saved_map), "%.47s", g->is_custom_map ? g->custom_map_file : "");
+    d.plaques_found_mask = g->plaques_found_mask;
+    d.follower_tickets   = g->follower_tickets;
+    d.plaque_reward_mask = g->plaque_reward_mask;
 
     FILE *f = fopen(SP_SAVE_PATH, "wb");
     if (!f) return false;
@@ -2312,10 +2443,12 @@ bool sp_world_load_save(sp_game_t *g) {
     size_t v4_sz = offsetof(sp_save_data_t, ctrl_preset);
     size_t v7_sz = offsetof(sp_save_data_t, weapon_plus);
     size_t v8_sz = offsetof(sp_save_data_t, body_type);
+    size_t v9_sz = offsetof(sp_save_data_t, plaques_found_mask);
     if (d.magic != SP_SAVE_MAGIC ||
         !((d.version == 2 && nr >= v2_sz) || (d.version == 3 && nr >= v3_sz) ||
           (d.version == 4 && nr >= v4_sz) || ((d.version >= 5 && d.version <= 7) && nr >= v7_sz) ||
-          (d.version == 8 && nr >= v8_sz) || (d.version == 9 && nr == sizeof(d))))
+          (d.version == 8 && nr >= v8_sz) || (d.version == 9 && nr >= v9_sz) ||
+          (d.version == 10 && nr == sizeof(d))))
         return false;
 
     if (d.player_name[0]) snprintf(g->player_name, sizeof(g->player_name), "%.14s", d.player_name);
@@ -2366,6 +2499,11 @@ bool sp_world_load_save(sp_game_t *g) {
             snprintf(g->custom_map_file, sizeof(g->custom_map_file), "%.47s", d.saved_map);
             g->is_custom_map = true;
         }
+    }
+    if (d.version >= 10) {
+        g->plaques_found_mask = d.plaques_found_mask;
+        g->follower_tickets   = d.follower_tickets;
+        g->plaque_reward_mask = d.plaque_reward_mask;
     }
     memcpy(g->missions_cleared, d.missions_cleared, sizeof(g->missions_cleared));
     g->time_of_day = (d.time_of_day >= 0.0f && d.time_of_day < 24.0f) ? d.time_of_day : 10.5f;

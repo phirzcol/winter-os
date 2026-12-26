@@ -4449,6 +4449,120 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -0.22f, 1.72f,  0.42f,  0.22f, 2.22f, 0.54f, 152, 46, 224); /* Glowing Aether Rift Core */
         g_mesh.big_bad = mb_finish(&b, 24.0f);
     }
+
+    /* ══════════════════════════════════════════════════════════════════════════
+     * GUILD HALL INTERIOR: TROPE ANIME BUNNY GIRL RECEPTIONIST (Model 25)
+     * + L-SHAPED RECEPTION DESK, QUEST BOARD, WEAPON RACK & WOVEN RUGS!
+     * ══════════════════════════════════════════════════════════════════════════ */
+    {
+        /* Model 25: Trope Anime Bunny Girl Guild Receptionist ("Usagi")
+         * Tall white/pink bunny ears, chestnut-lavender anime bob, sparkling eyes,
+         * crisp white collar + crimson bow-tie, navy-black guild vest & pleated skirt,
+         * fluffy white cotton bunny tail, knee-high boots, and Guild Ledger! */
+        mb_t b; mb_init(&b, 280, 420);
+        /* Knee-high black guild boots + legs */
+        mb_box(&b, -0.14f, 0.00f, -0.16f, -0.02f, 0.48f, -0.04f,  28,  26,  38);
+        mb_box(&b, -0.14f, 0.00f,  0.04f, -0.02f, 0.48f,  0.16f,  28,  26,  38);
+        mb_box(&b, -0.13f, 0.48f, -0.15f, -0.03f, 0.72f, -0.05f, 246, 206, 182);
+        mb_box(&b, -0.13f, 0.48f,  0.05f, -0.03f, 0.72f,  0.15f, 246, 206, 182);
+        /* Pleated dark-navy receptionist skirt w/ gold hem trim + fluffy white bunny tail! */
+        mb_box(&b, -0.24f, 0.68f, -0.26f,  0.24f, 0.98f,  0.26f,  34,  38,  64);
+        mb_box(&b, -0.25f, 0.68f, -0.27f,  0.25f, 0.74f,  0.27f, 232, 186,  72);
+        mb_box(&b, -0.34f, 0.74f, -0.11f, -0.18f, 0.92f,  0.11f, 248, 246, 250); /* Fluffy white bunny tail! */
+        /* Crisp white collared blouse + fitted guild waistcoat + crimson bow-tie */
+        mb_box(&b, -0.19f, 0.96f, -0.22f,  0.20f, 1.44f,  0.22f,  36,  40,  68);
+        mb_box(&b,  0.14f, 1.12f, -0.12f,  0.22f, 1.44f,  0.12f, 246, 246, 250); /* White blouse front */
+        mb_box(&b,  0.18f, 1.32f, -0.11f,  0.25f, 1.42f,  0.11f, 214,  38,  56); /* Crimson bow-tie! */
+        mb_box(&b,  0.18f, 1.06f, -0.03f,  0.23f, 1.24f,  0.03f, 236, 194,  74); /* Gold vest buttons */
+        /* Arms + White Cuffs + Open Guild Ledger Clipboard in right hand */
+        mb_box(&b, -0.08f, 0.98f, -0.34f,  0.14f, 1.40f, -0.22f, 244, 244, 248);
+        mb_box(&b, -0.08f, 0.98f,  0.22f,  0.14f, 1.40f,  0.34f, 244, 244, 248);
+        mb_box(&b,  0.12f, 0.96f,  0.16f,  0.42f, 1.16f,  0.38f, 156, 102,  54); /* Wooden clipboard */
+        mb_box(&b,  0.15f, 1.12f,  0.19f,  0.40f, 1.19f,  0.35f, 248, 242, 224); /* Guild quest ledger */
+        /* Cute Anime Head, Blush, Big Violet Eyes & Chestnut-Rose Bob Hair */
+        mb_box(&b, -0.18f, 1.46f, -0.19f,  0.20f, 1.86f,  0.19f, 250, 212, 188);
+        mb_box(&b,  0.18f, 1.62f, -0.13f,  0.23f, 1.72f, -0.04f, 126,  64, 188); /* Big anime eye L */
+        mb_box(&b,  0.18f, 1.62f,  0.04f,  0.23f, 1.72f,  0.13f, 126,  64, 188); /* Big anime eye R */
+        mb_box(&b,  0.19f, 1.55f, -0.16f,  0.22f, 1.60f, -0.08f, 248, 152, 168); /* Cheek blush L */
+        mb_box(&b,  0.19f, 1.55f,  0.08f,  0.22f, 1.60f,  0.16f, 248, 152, 168); /* Cheek blush R */
+        mb_box(&b, -0.23f, 1.44f, -0.23f,  0.16f, 1.92f,  0.23f, 152,  82,  92); /* Stylish anime bob hair */
+        mb_box(&b,  0.04f, 1.78f, -0.21f,  0.23f, 1.92f,  0.21f, 164,  92, 102); /* Front hair bangs */
+        /* Hairband + Tall Perky White/Pink Anime Bunny Ears! */
+        mb_box(&b, -0.06f, 1.88f, -0.22f,  0.08f, 1.96f,  0.22f,  32,  32,  46); /* Black headband */
+        mb_box(&b, -0.06f, 1.94f, -0.18f,  0.08f, 2.52f, -0.06f, 248, 246, 250); /* Tall white Bunny Ear L */
+        mb_box(&b, -0.06f, 1.94f,  0.06f,  0.08f, 2.52f,  0.18f, 248, 246, 250); /* Tall white Bunny Ear R */
+        mb_box(&b,  0.04f, 2.00f, -0.15f,  0.10f, 2.44f, -0.09f, 252, 168, 192); /* Pink inner ear L */
+        mb_box(&b,  0.04f, 2.00f,  0.09f,  0.10f, 2.44f,  0.15f, 252, 168, 192); /* Pink inner ear R */
+        g_mesh.bunny_girl = mb_finish(&b, 28.0f);
+    }
+    {
+        /* L-Shaped Wooden Guild Reception Desk (matches isometric reference: main front counter + left return,
+         * brass service bell, open guild ledger books, stacked parchment, inkwell & white feather quills!) */
+        mb_t b; mb_init(&b, 220, 320);
+        /* Main front counter (8.4m wide along X, 1.15m tall) */
+        mb_box_t(&b, -4.20f, 0.00f, -0.65f,  4.20f, 1.10f,  0.65f, 126,  84,  48, TEX_TIMBER_WALL, 64, 32, true);
+        mb_box_t(&b, -4.35f, 1.08f, -0.78f,  4.35f, 1.24f,  0.78f, 152, 102,  58, TEX_WOOD_FLOOR,  64, 24, true);
+        /* Left L-return counter wing (-X side extending toward -Z wall) */
+        mb_box_t(&b, -4.20f, 0.00f, -2.55f, -2.90f, 1.10f, -0.65f, 126,  84,  48, TEX_TIMBER_WALL, 32, 32, true);
+        mb_box_t(&b, -4.35f, 1.08f, -2.65f, -2.78f, 1.24f, -0.65f, 152, 102,  58, TEX_WOOD_FLOOR,  32, 24, true);
+        /* Brass service bell on left counter */
+        mb_box(&b, -2.70f, 1.24f, -0.18f, -2.32f, 1.46f,  0.18f, 238, 194,  62);
+        mb_box(&b, -2.55f, 1.46f, -0.05f, -2.47f, 1.54f,  0.05f, 250, 224, 118);
+        /* Open Guild Ledger Book + Parchment Stacks + Inkwell & White Feather Quills! */
+        mb_box(&b, -0.85f, 1.24f, -0.28f,  0.35f, 1.32f,  0.34f, 244, 234, 204); /* Open ledger */
+        mb_box(&b,  0.75f, 1.24f, -0.24f,  1.55f, 1.32f,  0.26f, 238, 228, 198); /* Contract sheet */
+        mb_box(&b,  2.10f, 1.24f, -0.28f,  2.95f, 1.52f,  0.30f, 228, 214, 182); /* Stacked parchment */
+        mb_box(&b,  1.62f, 1.24f,  0.18f,  1.82f, 1.40f,  0.38f,  36,  42,  62); /* Inkwell */
+        mb_box(&b,  1.68f, 1.38f,  0.24f,  1.78f, 1.76f,  0.34f, 248, 248, 252); /* White feather quill */
+        mb_box(&b,  3.15f, 1.24f, -0.35f,  3.95f, 1.68f,  0.32f, 118,  74,  42); /* Oak guild strongbox */
+        g_mesh.guild_desk = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Large Wall-Mounted Guild Quest / Bounty Board (oak frame, corkboard, pinned maps & parchment flyers!) */
+        mb_t b; mb_init(&b, 180, 260);
+        mb_box_t(&b, -2.85f, 1.35f, -0.18f,  2.85f, 3.85f,  0.12f, 108,  68,  38, TEX_TIMBER_WALL, 64, 32, true);
+        mb_box(&b, -2.55f, 1.58f,  0.10f,  2.55f, 3.62f,  0.18f, 158, 118,  74); /* Corkboard backing */
+        /* Pinned parchment notices, wanted posters & central archipelago map! */
+        mb_box(&b, -2.30f, 2.75f,  0.18f, -1.45f, 3.45f,  0.24f, 242, 230, 196);
+        mb_box(&b, -1.25f, 2.55f,  0.18f, -0.35f, 3.40f,  0.24f, 238, 224, 186);
+        mb_box(&b, -0.15f, 2.25f,  0.18f,  1.25f, 3.42f,  0.25f, 218, 206, 168); /* Pinned world map! */
+        mb_box(&b,  1.45f, 2.70f,  0.18f,  2.30f, 3.42f,  0.24f, 244, 232, 198);
+        mb_box(&b, -2.20f, 1.78f,  0.18f, -1.35f, 2.52f,  0.24f, 236, 222, 184);
+        mb_box(&b, -1.10f, 1.75f,  0.18f, -0.30f, 2.38f,  0.24f, 246, 236, 202);
+        mb_box(&b,  1.40f, 1.78f,  0.18f,  2.28f, 2.52f,  0.24f, 232, 218, 182);
+        /* Red wax seal pins */
+        mb_box(&b, -1.92f, 3.34f,  0.22f, -1.80f, 3.44f,  0.28f, 212,  44,  44);
+        mb_box(&b,  0.50f, 3.30f,  0.22f,  0.64f, 3.42f,  0.28f, 212,  44,  44);
+        mb_box(&b,  1.82f, 3.32f,  0.22f,  1.94f, 3.42f,  0.28f, 212,  44,  44);
+        g_mesh.quest_board = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Guild Hall Timber Weapon Rack (holding steel longswords, polearms & battle-axe!) */
+        mb_t b; mb_init(&b, 160, 240);
+        mb_box(&b, -1.45f, 0.00f, -0.35f, -1.25f, 2.20f,  0.35f, 112,  72,  40); /* Left upright */
+        mb_box(&b,  1.25f, 0.00f, -0.35f,  1.45f, 2.20f,  0.35f, 112,  72,  40); /* Right upright */
+        mb_box(&b, -1.45f, 0.12f, -0.32f,  1.45f, 0.28f,  0.32f, 128,  84,  48); /* Base rail */
+        mb_box(&b, -1.45f, 1.48f, -0.22f,  1.45f, 1.66f,  0.22f, 128,  84,  48); /* Upper crossbar */
+        /* Two upright steel swords + spear + battle-axe */
+        mb_box(&b, -0.95f, 0.28f, -0.06f, -0.83f, 2.05f,  0.06f, 206, 214, 224); /* Longsword 1 blade */
+        mb_box(&b, -1.12f, 0.62f, -0.08f, -0.66f, 0.72f,  0.08f, 198, 158,  62); /* Crossguard 1 */
+        mb_box(&b, -0.35f, 0.28f, -0.06f, -0.23f, 1.92f,  0.06f, 198, 208, 220); /* Longsword 2 blade */
+        mb_box(&b, -0.52f, 0.58f, -0.08f, -0.06f, 0.68f,  0.08f, 198, 158,  62); /* Crossguard 2 */
+        mb_box(&b,  0.28f, 0.22f, -0.05f,  0.38f, 2.55f,  0.05f, 134,  92,  52); /* Spear shaft */
+        mb_box(&b,  0.24f, 2.48f, -0.08f,  0.42f, 2.95f,  0.08f, 214, 222, 232); /* Spearhead */
+        mb_box(&b,  0.86f, 0.24f, -0.05f,  0.96f, 2.30f,  0.05f, 126,  84,  48); /* Battle-axe shaft */
+        mb_box(&b,  0.64f, 1.85f, -0.08f,  1.18f, 2.26f,  0.08f, 192, 202, 214); /* Battle-axe head */
+        g_mesh.weapon_rack = mb_finish(&b, 28.0f);
+    }
+    {
+        /* Warm Woven Geometric Guild Hall Floor Rug (non-solid flat tapestry) */
+        mb_t b; mb_init(&b, 60, 96);
+        mb_box(&b, -2.40f, 0.00f, -1.55f,  2.40f, 0.03f,  1.55f, 146,  64,  54); /* Crimson border */
+        mb_box(&b, -2.05f, 0.01f, -1.22f,  2.05f, 0.04f,  1.22f, 206, 156,  84); /* Ochre inner band */
+        mb_box(&b, -1.65f, 0.02f, -0.88f,  1.65f, 0.05f,  0.88f,  58, 108, 114); /* Teal diamond field */
+        mb_box(&b, -0.85f, 0.03f, -0.42f,  0.85f, 0.06f,  0.42f, 186,  84,  56); /* Center motif */
+        g_mesh.rug = mb_finish(&b, 32.0f);
+    }
 }
 
 void sp_meshes_free(void) {

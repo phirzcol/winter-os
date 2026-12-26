@@ -142,6 +142,7 @@ MSTYLE_NAMES = ["Forest", "Cave", "Castle"]
 MDIFF_NAMES = ["Easy", "Normal", "Hard"]
 
 PLAQUE_LORE = [
+    # 0..11: Original AI Island (The Sprawl) Landmarks
     ("Sprawl Roast",      "Beans roasted over driftwood embers; fresh coffee sharpens code & blade."),
     ("Four Bunks Inn",    "Built from cedar beams; four warm beds await every weary adventurer."),
     ("Bram's Outfitter",  "Trading wild berries, cave crystals, and good steel since first landing."),
@@ -154,6 +155,44 @@ PLAQUE_LORE = [
     ("West Gate Arch",    "Beyond these stones lies the Wild West - travel alert and together."),
     ("North Farm Barn",   "Golden grain, woolly sheep, and quiet mornings before the town wakes."),
     ("Crossroads Hearth", "Centered where all paths meet so no traveler stands alone at dusk."),
+    # 12..39: World Landmarks & Mundane Curiosity Plaques (withheld until physically spotted!)
+    ("Seafoa Pier Post",  "Salt-crusted bollard: three ferries a day, zero sea-monster refunds."),
+    ("Mayor's Ramble",    "Engraved by Mayor Hammond: 'InGen? Labyrinth? Laboratory? Yes!'"),
+    ("Herbalist Barrel",  "Smells faintly of mint and spider-antidote. Definitely not pickles."),
+    ("Old Coastal Rock",  "This boulder has been sitting here longer than the town charter."),
+    ("Guild Desk Notice", "Bunny Receptionist Rule #1: Ring the bell twice for Adventurer Contracts!"),
+    ("Suspicious Crate",  "The cake is a lie. Someone bolted brass to a plain crate just to warn you."),
+    ("Whispered Rumor",   "Psst! Secret plaques hide in hard-to-reach places - find one for a Follower Ticket!"),
+    ("Lantern Post #7",   "Local moths voted this iron lamp post the #1 tourist destination."),
+    ("Mirehaven Fence",   "Moss grows on the north side, south side, and honestly everywhere in the mire."),
+    ("Hollow Rest Bench", "Reserved for tired feet, brooding poets, and polite nocturnal neighbors."),
+    ("Bog Barrel",        "Definitely not a Mimic. Probably. Do not knock three times."),
+    ("Castle Courtyard",  "Count Vaelor naps upstairs by day and takes the throne after sunset."),
+    ("Ironspire Valve",   "Brass Steam Valve #42: Turn left for whistles, right for espresso."),
+    ("Clockwork Crate",   "Stamped 'Property of Cogswell Gearworks - Contains 99% Spare Springs.'"),
+    ("River Bridge Post", "Troll toll officially waived on Tuesdays and holidays."),
+    ("Highkeep Well",     "Toss a copper coin in; local knights claim it sharpens swordsmanship."),
+    ("Knight's Stable",   "Please do not feed the warhorses espresso. Last time took three days."),
+    ("Silverleaf Trunk",  "Carved into ancient bark: 'Count the rings and you owe the elves tea.'"),
+    ("Woodland Bench",    "A quiet mossy seat where arrows are fletched and songs begin."),
+    ("Yukimi Cedar Post", "Leave your sword by the snowbank; hot springs cure everything else."),
+    ("Snowy Lantern",     "Still warm to the touch even when mountain flurries drift past."),
+    ("Khem-Sands Pillar", "Sun-baked sandstone: 'Hydrate first, argue with desert lamia never.'"),
+    ("Bazaar Spice Jar",  "Warning: Cardamom blend rated 'Mild' by locals, 'Volcanic' by tourists."),
+    ("Crossroads Sign",   "Three roads meet here: grab a tent, a coffee, or a better map."),
+    ("Outpost Hearth",    "Travelers who stop to read tiny brass plates tend to survive longer."),
+    ("Launchpad Warning", "Gnomish Safety Rule #1: Duck when the rocket makes a kazoo noise."),
+    ("Tin Bulkhead",      "Riveted by Gnome Engineers: 'If it rattles, that means it is working!'"),
+    ("Discworld Window",  "Look closely outside - four elephants? A great turtle? Ask a gnome!"),
+    # 40..47: 8 Secret Hard-to-Reach Plaques -> Guild Follower Ticket Rewards!
+    ("Secret: Seafoa Peak",    "SECRET PLAQUE! You climbed Seafoa's steepest overlook - true explorer!"),
+    ("Secret: Labyrinth Rim",  "SECRET PLAQUE! Tucked on the rocky ridge above the Spider Labyrinth!"),
+    ("Secret: Mire Cliff",     "SECRET PLAQUE! Perched at the mistiest northern crag of Vampire Island!"),
+    ("Secret: Volcano Crest",  "SECRET PLAQUE! Scorching views from the high volcanic rim of Khem-Sands!"),
+    ("Secret: Frost Summit",   "SECRET PLAQUE! Above the Yukimi snowline where only bold climbers tread!"),
+    ("Secret: Fork Overlook",  "SECRET PLAQUE! Hidden high above the Silverleaf river fork!"),
+    ("Secret: Blast Zone",     "SECRET PLAQUE! Behind the Gnomish Rocket gantry - smell that gunpowder!"),
+    ("Secret: Aether Airlock", "SECRET PLAQUE! Wedged behind the Gnome Station airlock in deep space!"),
 ]
 
 FALLBACK_DAILY_POSTS = [
@@ -743,22 +782,47 @@ def load_spmap_into_zone(path):
 
 
 def build_four_bunks_inn():
-    zw = ZoneWorld(ZONE_INN, 16, 12)
+    """Exact 22x12 Permanent 2-Room Guild Office / Inn Interior (matches sp_world_load_interior!)."""
+    zw = ZoneWorld(ZONE_INN, 22, 12)
+    zw.map_name = "Adventurers' Guild Hall & Inn"
     for z in range(12):
-        for x in range(16):
-            border = (x == 0 or x == 15 or z == 0 or z == 11)
-            if border and not (z == 11 and x in (7, 8)):
-                zw.tiles[z * 16 + x] = TILE_WALL_WOOD
+        for x in range(22):
+            border = (x == 0 or x == 21 or z == 0 or z == 11)
+            partition = (x == 15 and 0 < z < 11 and z not in (4, 5))
+            if (border and not (z == 11 and x in (7, 8))) or partition:
+                zw.tiles[z * 22 + x] = TILE_WALL_WOOD
             else:
-                zw.tiles[z * 16 + x] = TILE_WOOD_FLOOR
-            zw.heights[z * 16 + x] = 0.0
-    for bx in (6.0, 12.0, 20.0, 26.0):
-        zw.add_prop(PROP_BED, bx, 6.0, 0.0, 1.0, True)
-    zw.add_prop(PROP_COFFEE_TABLE, 16.0, 14.0, 0.0, 1.1, True)
-    zw.add_prop(PROP_LANTERN, 4.5, 15.0, 0.0, 0.35, True)
-    zw.add_prop(PROP_LANTERN, 27.5, 15.0, 0.0, 0.35, True)
-    zw.npcs.append({"idx": 5, "name": "Gideon", "x": 16.0, "y": 0.0, "z": 10.5, "yaw": 90.0})
+                zw.tiles[z * 22 + x] = TILE_WOOD_FLOOR
+            zw.heights[z * 22 + x] = 0.0
+    # Main Hall furniture + Guild Desk + Plaque #16 + East Sleeping Quarters (4 beds)
+    zw.add_prop(PROP_CAMPFIRE,     3.6, 11.5, 90.0, 1.15, True)   # Stone Fireplace
+    zw.add_prop(PROP_OBSTACLE_BOX, 9.8,  3.5,  0.0, 0.75, True)
+    zw.add_prop(PROP_COFFEE_TABLE,20.2,  6.8,  0.0, 1.10, True)   # L-shaped Guild Reception Desk
+    zw.add_prop(PROP_COFFEE_TABLE,13.4, 13.4,  0.0, 1.05, True)
+    zw.add_prop(PROP_COFFEE_TABLE,21.8, 13.4,  0.0, 1.00, True)
+    zw.add_prop(PROP_COFFEE_TABLE,17.8, 17.6,  0.0, 1.05, True)
+    zw.add_prop(PROP_PLAQUE,      15.2,  6.8,  0.0, 0.35, False, variant=16)  # Guild Desk Plaque #16!
+    for bx, bz in ((35.0, 5.0), (39.6, 5.0), (35.0, 17.2), (39.6, 17.2)):
+        zw.add_prop(PROP_BED, bx, bz, 0.0, 0.95, True)
+    zw.npcs.append({"idx": 0, "name": "Usagi",   "x": 20.2, "y": 0.0, "z":  4.8, "yaw":  90.0})
+    zw.npcs.append({"idx": 1, "name": "Kira",    "x": 13.4, "y": 0.0, "z": 15.2, "yaw": 270.0})
+    zw.npcs.append({"idx": 2, "name": "Garrick", "x": 17.8, "y": 0.0, "z": 19.3, "yaw": 270.0})
+    zw.npcs.append({"idx": 3, "name": "Lyra",    "x": 21.8, "y": 0.0, "z": 15.2, "yaw": 270.0})
     return zw
+
+MULTI_MAP_CATALOG = [
+    (0, "western_archipelago.spmap", "Western Archipelago (AI & Seafoa)"),
+    (1, "southern_island.spmap",     "Vampire Island (Mirehaven & Hollow Rest)"),
+    (2, "vampire_castle_f1.spmap",   "Vampire Castle (Main Floor)"),
+    (3, "continent.spmap",           "Continent (6 Cities & Launchpad)"),
+    (4, "gnome_station.spmap",       "Gnomish Space Station"),
+]
+
+GUILD_FOLLOWER_DEFS = {
+    "archer":  {"name": "Kira",    "hero_class": 5, "role": "Guild Archer",  "hp": 115},
+    "fighter": {"name": "Garrick", "hero_class": 0, "role": "Guild Fighter", "hp": 140},
+    "mage":    {"name": "Lyra",    "hero_class": 1, "role": "Guild Mage",    "hp": 105},
+}
 
 
 def build_mission_dungeon(style, diff, seed):
@@ -892,18 +956,42 @@ class PersistentWorldServer:
         self.sock.bind(("0.0.0.0", udp_port))
         self.sock.settimeout(0.05)
 
-        default_arch = os.path.normpath(
-            os.path.join(base_dir, "..", "..", "..", "pc_tools", "pc_launcher", "pc_sd", "maps", "western_archipelago.spmap")
-        )
+        maps_dir_candidates = [
+            os.path.normpath(os.path.join(base_dir, "..", "..", "..", "pc_tools", "pc_launcher", "pc_sd", "maps")),
+            os.path.normpath(os.path.join(base_dir, "..", "sd", "maps")),
+            os.path.normpath(os.path.join(base_dir, "maps")),
+        ]
+        self.maps_dir = next((d for d in maps_dir_candidates if os.path.isdir(d)), maps_dir_candidates[0])
+        default_arch = os.path.join(self.maps_dir, "western_archipelago.spmap")
         chosen_map = map_path if map_path else (default_arch if os.path.exists(default_arch) else "")
         self.map_path = chosen_map
+        self.maps = {}
+        self.map_files = {}
         if chosen_map and os.path.exists(chosen_map):
             self.island = load_spmap_into_zone(chosen_map)
         else:
             self.island = build_sprawl_island()
+        self.maps[0] = self.island
+        self.map_files[0] = "western_archipelago.spmap"
+        # Load all additional explorable realm maps so players & Winter can travel across every island/continent!
+        for mid, mfile, mlabel in MULTI_MAP_CATALOG:
+            if mid == 0:
+                continue
+            mp = os.path.join(self.maps_dir, mfile)
+            if os.path.exists(mp):
+                try:
+                    zm = load_spmap_into_zone(mp)
+                    zm.map_id = mid
+                    self.maps[mid] = zm
+                    self.map_files[mid] = mfile
+                except Exception as e:
+                    self._log(f"Warning: could not load map {mfile}: {e}")
+        self.island.map_id = 0
         self.inn = build_four_bunks_inn()
+        self.inn.map_id = -1
         self.mission = None
         self.mission_meta = {"style": 0, "diff": 0, "seed": 0, "start_x": 19.0, "start_z": 81.0}
+        self.guild_followers = {}  # owner_slot -> {name, choice, hero_class, map_id, zone, x, y, z, yaw, hp, max_hp, atk_cd}
 
         # Canonical persistent world clock & ledger
         self.time_of_day = 10.5
@@ -926,9 +1014,8 @@ class PersistentWorldServer:
         self._load_state()
         self._refresh_daily_post()
         self._log(
-            f"Loaded world '{self.island.map_name}' ({self.island.w}x{self.island.h}, "
-            f"props={len(self.island.props)}, npcs={len(self.island.npcs)}, "
-            f"wild={len(self.island.enemies)}, ferries={len(self.island.portals)})"
+            f"Loaded {len(self.maps)} multi-map worlds (primary '{self.island.map_name}' {self.island.w}x{self.island.h}, "
+            f"props={len(self.island.props)}, wild={len(self.island.enemies)}, ferries={len(self.island.portals)}) + 2-Room Guild Hall"
         )
 
     def _log(self, msg):
@@ -1030,14 +1117,14 @@ class PersistentWorldServer:
         for t in targets:
             self._send(b, t)
 
-    def _zone_world(self, zone_id):
+    def _zone_world(self, zone_id, map_id=0):
         if zone_id == ZONE_INN:
             return self.inn
         if zone_id == ZONE_MISSION and self.mission is not None:
             return self.mission
-        return self.island
+        return self.maps.get(map_id, self.island)
 
-    def _world_pkt_for_client(self, zone_id):
+    def _world_pkt_for_client(self, zone_id, map_id=0):
         return pack_pkt(
             PKT_WORLD,
             slot=0,
@@ -1049,8 +1136,172 @@ class PersistentWorldServer:
             y=0.0,
             z=0.0,
             weapon_tier=self.map_theme,
+            mstyle=int(map_id) & 0xFF,
             name=self.server_name,
         )
+
+    def travel_client(self, slot=None, name=None, map_id=0, zone=0, x=None, z=None, via="Transit"):
+        """Transition a connected player or AI across maps (Ferry, Steam Train, Rocket, Castle Gate, Guild Hall)."""
+        with self.lock:
+            target_s = None
+            if slot is not None:
+                s0 = int(slot) - 1 if int(slot) >= 1 and (int(slot) - 1) in self.clients else int(slot)
+                if s0 in self.clients:
+                    target_s = s0
+            if target_s is None and name:
+                for s, c in self.clients.items():
+                    if c["name"].lower() == str(name).strip().lower():
+                        target_s = s
+                        break
+            if target_s is None:
+                return {"ok": False, "error": "client not found"}
+            c = self.clients[target_s]
+            mid = int(map_id)
+            if mid not in self.maps:
+                return {"ok": False, "error": f"map_id {mid} not loaded"}
+            z_id = int(zone) if int(zone) in (0, 1, 2) else 0
+            zw = self._zone_world(z_id, mid)
+            nx = float(x) if x is not None else (16.0 if z_id == ZONE_INN else zw.spawn_x)
+            nz = float(z) if z is not None else (19.0 if z_id == ZONE_INN else zw.spawn_z)
+            ny = 0.0 if z_id == ZONE_INN else zw.height_at(nx, nz)
+            c["map_id"] = mid
+            c["zone"] = z_id
+            c["x"], c["y"], c["z"] = nx, ny, nz
+            # Warp their recruited Guild Follower right along with them!
+            gf = self.guild_followers.get(target_s)
+            if gf:
+                gf["map_id"] = mid
+                gf["zone"] = z_id
+                gf["x"], gf["y"], gf["z"] = max(2.0, nx - 1.8), ny, max(2.0, nz - 1.2)
+            self._send(self._world_pkt_for_client(z_id, mid), c["addr"])
+            self._send(zw.pack_tilemap_sense(nx, nz), c["addr"])
+            self._log(f"[TRAVEL] {c['name']} -> {zw.map_name} (map={mid}, zone={z_id}) @ ({nx:.1f},{nz:.1f}) via {via}")
+            return {
+                "ok": True,
+                "map_id": mid,
+                "map_name": zw.map_name,
+                "map_file": self.map_files.get(mid, ""),
+                "w": zw.w,
+                "h": zw.h,
+                "zone": z_id,
+                "x": round(nx, 2),
+                "y": round(ny, 2),
+                "z": round(nz, 2),
+            }
+
+    def recruit_guild_follower(self, owner_slot=None, owner_name=None, choice="archer"):
+        """Redeem a Guild Follower Ticket at Usagi's Guild Desk -> spawns live cross-map Guild Follower!"""
+        with self.lock:
+            target_s = None
+            if owner_slot is not None:
+                s0 = int(owner_slot) - 1 if int(owner_slot) >= 1 and (int(owner_slot) - 1) in self.clients else int(owner_slot)
+                if s0 in self.clients:
+                    target_s = s0
+            if target_s is None and owner_name:
+                for s, c in self.clients.items():
+                    if c["name"].lower() == str(owner_name).strip().lower():
+                        target_s = s
+                        break
+            if target_s is None:
+                return {"ok": False, "error": "owner not connected"}
+            ckey = str(choice).strip().lower()
+            if ckey not in GUILD_FOLLOWER_DEFS:
+                ckey = "archer"
+            gdef = GUILD_FOLLOWER_DEFS[ckey]
+            c = self.clients[target_s]
+            gf = {
+                "owner_slot": target_s,
+                "owner_name": c["name"],
+                "choice": ckey,
+                "name": gdef["name"],
+                "role": gdef["role"],
+                "hero_class": gdef["hero_class"],
+                "map_id": c["map_id"],
+                "zone": c["zone"],
+                "x": c["x"] - 1.8,
+                "y": c["y"],
+                "z": c["z"] - 1.2,
+                "yaw": c["yaw"],
+                "hp": gdef["hp"],
+                "max_hp": gdef["hp"],
+                "atk_cd": 0.0,
+                "atk_anim": 0,
+                "last_bcast": 0.0,
+            }
+            self.guild_followers[target_s] = gf
+            self._log(f"[GUILD] {c['name']} redeemed Follower Ticket -> recruited {gf['name']} ({gf['role']})!")
+            return {"ok": True, "follower": dict(gf)}
+
+    def _tick_guild_followers(self, dt, now):
+        """Move recruited Guild Followers smoothly behind their owner across every map & help fight enemies!"""
+        for owner_s, gf in list(self.guild_followers.items()):
+            c = self.clients.get(owner_s)
+            if not c:
+                continue
+            gf["map_id"] = c["map_id"]
+            gf["zone"] = c["zone"]
+            zw = self._zone_world(gf["zone"], gf["map_id"])
+            if gf["atk_cd"] > 0.0:
+                gf["atk_cd"] = max(0.0, gf["atk_cd"] - dt)
+            gf["atk_anim"] = 0
+
+            # Follow behind owner (~2.4m offset)
+            ang = math.radians(c["yaw"] + 150.0)
+            tx = c["x"] + math.cos(ang) * 2.4
+            tz = c["z"] + math.sin(ang) * 2.4
+            dx, dz = tx - gf["x"], tz - gf["z"]
+            d = math.hypot(dx, dz)
+            if d > 18.0:
+                gf["x"], gf["z"] = tx, tz
+            elif d > 0.65:
+                step = min(d, 5.4 * dt)
+                nx = gf["x"] + (dx / d) * step
+                nz = gf["z"] + (dz / d) * step
+                if zw.is_walkable(nx, nz, 0.45):
+                    gf["x"], gf["z"] = nx, nz
+                gf["yaw"] = math.degrees(math.atan2(dz, dx)) % 360.0
+            gf["y"] = 0.0 if gf["zone"] == ZONE_INN else zw.height_at(gf["x"], gf["z"])
+
+            # Assist in combat against nearby wild monsters on the same map!
+            if gf["zone"] != ZONE_INN and gf["atk_cd"] <= 0.0:
+                rng_r = 9.5 if gf["choice"] in ("archer", "mage") else 3.2
+                for e in zw.enemies:
+                    if not e["active"]:
+                        continue
+                    ed = math.hypot(e["x"] - gf["x"], e["z"] - gf["z"])
+                    if ed <= rng_r:
+                        gf["yaw"] = math.degrees(math.atan2(e["z"] - gf["z"], e["x"] - gf["x"])) % 360.0
+                        gf["atk_cd"] = 1.6
+                        gf["atk_anim"] = 12
+                        dmg = 14 if gf["choice"] == "fighter" else 11
+                        self._handle_enemy_hit(gf["zone"], e["idx"], dmg, f"{gf['name']} ({gf['owner_name']}'s Ally)", map_id=gf["map_id"])
+                        break
+
+            # Broadcast Guild Follower avatar at ~5 Hz to all clients on the same map!
+            if now - gf["last_bcast"] >= 0.20:
+                gf["last_bcast"] = now
+                fslot = 7 if 7 not in self.clients else (6 if 6 not in self.clients else None)
+                if fslot is not None:
+                    fpkt = pack_pkt(
+                        PKT_STATE,
+                        slot=fslot,
+                        zone=gf["zone"],
+                        flags=gf["hero_class"],
+                        hp=gf["hp"],
+                        max_hp=gf["max_hp"],
+                        x=gf["x"],
+                        y=gf["y"],
+                        z=gf["z"],
+                        yaw=gf["yaw"],
+                        weapon_tier=2,
+                        atk_anim=gf["atk_anim"],
+                        mstyle=gf["map_id"] & 0xFF,
+                        seed=0xF0110000 | owner_s,
+                        name=f"{gf['name']} ({gf['choice'][0].upper()})",
+                    )
+                    for os2, oc in list(self.clients.items()):
+                        if oc["map_id"] == gf["map_id"] and oc["zone"] == gf["zone"]:
+                            self._send(fpkt, oc["addr"])
 
     def _broadcast_all(self, raw, exclude_slot=None):
         for s, c in list(self.clients.items()):
@@ -1063,8 +1314,8 @@ class PersistentWorldServer:
                 return s
         return None
 
-    def _handle_enemy_hit(self, zone_id, enemy_idx, dmg, attacker_name):
-        zw = self._zone_world(zone_id)
+    def _handle_enemy_hit(self, zone_id, enemy_idx, dmg, attacker_name, map_id=0):
+        zw = self._zone_world(zone_id, map_id)
         if enemy_idx < 0 or enemy_idx >= len(zw.enemies):
             return
         e = zw.enemies[enemy_idx]
@@ -1090,18 +1341,23 @@ class PersistentWorldServer:
                 text="Boss" if e["is_boss"] else "Monster",
             )
             for c in list(self.clients.values()):
-                if c["zone"] == zone_id:
+                if c["zone"] == zone_id and c.get("map_id", 0) == map_id:
                     self._send(dp, c["addr"])
                 self._send(xp_pkt, c["addr"])
             self._log(f"{attacker_name} defeated Enemy #{enemy_idx} (zone {zone_id}) -> Shared +{xp_gain} XP +{gold_share}G!")
             self.save_state()
 
     def _tick_enemies(self, dt):
-        """Authoritative server enemy AI for Wild West & active Mission Dungeon."""
-        for zw in (self.island, self.mission):
-            if zw is None:
-                continue
-            z_clients = [c for c in self.clients.values() if c["zone"] == zw.zone_id]
+        """Authoritative server enemy AI across all populated maps & active Mission Dungeon."""
+        worlds_to_tick = []
+        active_mids = set(c.get("map_id", 0) for c in self.clients.values() if c["zone"] == ZONE_ISLAND)
+        for mid in active_mids:
+            if mid in self.maps:
+                worlds_to_tick.append((self.maps[mid], mid))
+        if self.mission is not None:
+            worlds_to_tick.append((self.mission, -1))
+        for zw, mid in worlds_to_tick:
+            z_clients = [c for c in self.clients.values() if c["zone"] == zw.zone_id and (mid < 0 or c.get("map_id", 0) == mid)]
             for e in zw.enemies:
                 if not e["active"]:
                     continue
@@ -1142,9 +1398,9 @@ class PersistentWorldServer:
                             e["yaw"] = math.degrees(math.atan2(mz, mx)) % 360.0
 
     def _stream_spatial_sense(self):
-        """Server-side spatial interest filtering (21x21 wall bitmask + nearby entities per client!)."""
+        """Server-side spatial interest filtering (21x21 wall bitmask + nearby entities per client's current map!)."""
         for s, c in list(self.clients.items()):
-            zw = self._zone_world(c["zone"])
+            zw = self._zone_world(c["zone"], c.get("map_id", 0))
             addr = c["addr"]
             cx, cz = c["x"], c["z"]
 
@@ -1258,6 +1514,7 @@ class PersistentWorldServer:
                     "uid": uid,
                     "name": name,
                     "zone": p["zone"] if p["zone"] in (0, 1, 2) else 0,
+                    "map_id": 0,
                     "x": p["x"] if p["x"] > 1.0 else self.island.spawn_x,
                     "y": p["y"],
                     "z": p["z"] if p["z"] > 1.0 else self.island.spawn_z,
@@ -1314,12 +1571,12 @@ class PersistentWorldServer:
             if t == PKT_STATE:
                 c["name"] = p["name"] or c["name"]
                 c["zone"] = p["zone"] if p["zone"] in (0, 1, 2) else 0
-                zw = self._zone_world(c["zone"])
+                zw = self._zone_world(c["zone"], c.get("map_id", 0))
                 py_snap = zw.height_at(p["x"], p["z"]) if c["zone"] == ZONE_ISLAND else p["y"]
                 c["x"], c["y"], c["z"], c["yaw"] = p["x"], py_snap, p["z"], p["yaw"]
                 c["hp"], c["max_hp"] = p["hp"], p["max_hp"]
                 c["weapon_tier"] = p["weapon_tier"]
-                # Rewrite authoritative slot byte & terrain-snapped Y before forwarding to all peers!
+                # Rewrite authoritative slot byte & terrain-snapped Y before forwarding to peers on SAME map!
                 fwd = pack_pkt(
                     PKT_STATE,
                     slot=s,
@@ -1333,13 +1590,15 @@ class PersistentWorldServer:
                     yaw=p["yaw"],
                     weapon_tier=p["weapon_tier"],
                     atk_anim=p["atk_anim"],
-                    mstyle=p["mstyle"],
+                    mstyle=c.get("map_id", 0),
                     mdiff=p["mdiff"],
                     seed=c["uid"],
                     name=c["name"],
                     text=p["text"],
                 )
-                self._broadcast_all(fwd, exclude_slot=s)
+                for os2, oc in list(self.clients.items()):
+                    if os2 != s and oc.get("map_id", 0) == c.get("map_id", 0):
+                        self._send(fwd, oc["addr"])
 
             elif t == PKT_CHAT:
                 fwd = pack_pkt(
@@ -1366,7 +1625,7 @@ class PersistentWorldServer:
                     if 0 <= didx < 6:
                         self.dummy_hits[didx] += 1
                 else:
-                    self._handle_enemy_hit(p["zone"], p["flags"], p["hp"], c["name"])
+                    self._handle_enemy_hit(p["zone"], p["flags"], p["hp"], c["name"], map_id=c.get("map_id", 0))
                 fwd = pack_pkt(
                     PKT_HIT,
                     slot=s,
@@ -1408,7 +1667,7 @@ class PersistentWorldServer:
                 self._log(f"[MISSION] {c['name']} launched {MSTYLE_NAMES[style]} [{MDIFF_NAMES[diff]}] (seed {seed})!")
 
             elif t == PKT_READ:
-                zw = self._zone_world(c["zone"])
+                zw = self._zone_world(c["zone"], c.get("map_id", 0))
                 best_i = -1
                 best_d2 = 5.5 * 5.5
                 for idx, pr in enumerate(zw.props):
@@ -1485,8 +1744,9 @@ class PersistentWorldServer:
                     del self.clients[s]
                     self._log(f"[-] P{s+1} '{nm}' timed out ({len(self.clients)}/7 active)")
 
-                # 3. Authoritative enemy AI
+                # 3. Authoritative enemy AI + Recruited Guild Followers
                 self._tick_enemies(dt)
+                self._tick_guild_followers(dt, now)
 
                 # 4. 1 Hz LAN Discovery Beacon
                 if now - last_beacon >= 1.0:
@@ -1512,11 +1772,11 @@ class PersistentWorldServer:
                     )
                     self._broadcast_all(hb)
 
-                # 7. 0.25 Hz Canonical World Time/Weather Sync (per-client zone so nobody gets yanked!)
+                # 7. 0.25 Hz Canonical World Time/Weather Sync (per-client zone & map_id so nobody gets yanked!)
                 if now - last_world >= 4.0 and self.clients:
                     last_world = now
                     for c in list(self.clients.values()):
-                        self._send(self._world_pkt_for_client(c["zone"]), c["addr"])
+                        self._send(self._world_pkt_for_client(c["zone"], c.get("map_id", 0)), c["addr"])
 
                 # 8. Autosave world_state.json every 25s
                 if now - last_save >= 25.0:
@@ -1558,12 +1818,31 @@ class PersistentWorldServer:
                 "total_xp_shared": self.total_xp_shared,
                 "dummy_hits": list(self.dummy_hits),
                 "daily_post": {"day": self.daily_post_day, "text": self.daily_post_text, "source": self.daily_post_source},
+                "loaded_maps": [
+                    {"id": mid, "file": self.map_files.get(mid, ""), "name": zw.map_name, "size": f"{zw.w}x{zw.h}", "props": len(zw.props)}
+                    for mid, zw in sorted(self.maps.items())
+                ],
+                "guild_followers": [
+                    {
+                        "owner": gf["owner_name"],
+                        "name": gf["name"],
+                        "role": gf["role"],
+                        "map_id": gf["map_id"],
+                        "map_name": self.maps.get(gf["map_id"], self.island).map_name,
+                        "zone": gf["zone"],
+                        "x": round(gf["x"], 1),
+                        "z": round(gf["z"], 1),
+                    }
+                    for gf in self.guild_followers.values()
+                ],
                 "players": [
                     {
                         "slot": s + 1,
                         "name": c["name"],
                         "ip": c["addr"][0],
                         "zone": c["zone"],
+                        "map_id": c.get("map_id", 0),
+                        "map_name": self.inn.map_name if c["zone"] == ZONE_INN else self.maps.get(c.get("map_id", 0), self.island).map_name,
                         "x": round(c["x"], 1),
                         "z": round(c["z"], 1),
                         "hp": c["hp"],
@@ -1613,9 +1892,10 @@ async function tick(){
       `<b>Server:</b> ${d.server} (${d.ip}:${d.udp_port}) | <b>World:</b> ${d.map_name||'Sprawl Isle'} (${d.map_size||'96x60'}, ${(d.ferries||[]).length} Free Ferries) | <b>Day ${d.day} ${d.time_str}</b> | <b>Weather:</b> ${d.weather} | `+
       `<b>Wild Monsters:</b> ${d.wild_alive}/${d.wild_total} | <b>Total Slain:</b> ${d.total_kills} | <b>Shared XP:</b> ${d.total_xp_shared}<br>`+
       `<span style="color:#ffe066">${d.daily_post.text}</span>`;
-    document.getElementById('players').innerHTML=d.players.length
-      ? d.players.map(p=>`P${p.slot} <b>${p.name}</b> (${p.ip}) — Zone ${p.zone} @ (${p.x}, ${p.z}) HP ${p.hp}/${p.max_hp}`).join('<br>')
-      : 'No players connected yet — join from 7" P4, 5" P4, S31, PC Launcher, or AI Agent!';
+    document.getElementById('players').innerHTML=(d.players.length
+      ? d.players.map(p=>`P${p.slot} <b>${p.name}</b> (${p.ip}) — <b>${p.map_name||'World'}</b> (Z${p.zone}) @ (${p.x}, ${p.z}) HP ${p.hp}/${p.max_hp}`).join('<br>')
+      : 'No players connected yet — join from 7" P4, 5" P4, S31, PC Launcher, or AI Agent!') +
+      ((d.guild_followers&&d.guild_followers.length)?'<br><span style="color:#8cf7b4"><b>Active Guild Followers:</b> '+d.guild_followers.map(f=>`${f.name} (${f.role}) following ${f.owner} on ${f.map_name}`).join(' | ')+'</span>':'');
     document.getElementById('events').innerHTML=d.events.slice().reverse().join('<br>')||'Waiting for events...';
   }catch(e){}
 }
@@ -1666,6 +1946,24 @@ def make_http_server(world_srv, http_port):
                     world_srv.weather = int(body.get("weather", 0)) % 4
                 world_srv.save_state()
                 self._json(200, {"ok": True, "weather": WEATHER_NAMES[world_srv.weather]})
+            elif self.path == "/api/travel":
+                res = world_srv.travel_client(
+                    slot=body.get("slot"),
+                    name=body.get("name"),
+                    map_id=body.get("map_id", 0),
+                    zone=body.get("zone", 0),
+                    x=body.get("x"),
+                    z=body.get("z"),
+                    via=body.get("via", "Transit"),
+                )
+                self._json(200 if res.get("ok") else 400, res)
+            elif self.path == "/api/recruit_follower":
+                res = world_srv.recruit_guild_follower(
+                    owner_slot=body.get("owner_slot"),
+                    owner_name=body.get("owner_name"),
+                    choice=body.get("choice", "archer"),
+                )
+                self._json(200 if res.get("ok") else 400, res)
             else:
                 self._json(404, {"error": "not found"})
 

@@ -63,3 +63,6 @@ python launcher\apps\vnc\build.py
 
 ### 4. Publishing the `Experimental` `.papp` Store Channel
 See [`experimental/README.md`](experimental/README.md).
+
+### 5. Verified Hardware Benchmarks
+See [`BENCHMARK.md`](BENCHMARK.md) for the live **Winter Cluster** CoreMark 1.0 (`9,425.4 iter/s` across 4 boards / 8 cores), 128-bit PIE SIMD (`11.75 GOPS INT8`), 3-Pico SPI2 Needle-2 (`15.64 tok/s` priming), and portable AI node scores.

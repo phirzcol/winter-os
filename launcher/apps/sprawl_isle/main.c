@@ -564,10 +564,21 @@ static bool do_interact(sp_game_t *g) {
         if (pr->kind == PROP_PLAQUE && dist2d(g->px, g->pz, pr->x, pr->z) < 3.0f) {
             const char *ttl = "Plaque";
             const char *body = sp_plaque_text(pr->variant, &ttl);
+            uint8_t prev_tix = g->follower_tickets;
+            bool is_new = sp_world_record_plaque_found(g, pr->variant);
+            int pcnt = sp_plaques_found_count(g);
             char msg[96];
-            snprintf(msg, sizeof(msg), "[%s] %.72s", ttl, body);
+            if (g->follower_tickets > prev_tix) {
+                snprintf(msg, sizeof(msg), "TICKET EARNED! [%s] %.50s (%d/%d)", ttl, body, pcnt, SP_PLAQUE_COUNT);
+                sp_world_add_float(g, pr->x, pr->y + 2.1f, pr->z, "+1 FOLLOWER TICKET!", sp_rgb565(126, 255, 168));
+            } else if (is_new) {
+                snprintf(msg, sizeof(msg), "NEW (%d/%d) [%s] %.54s", pcnt, SP_PLAQUE_COUNT, ttl, body);
+                sp_world_add_float(g, pr->x, pr->y + 1.9f, pr->z, ttl, sp_rgb565(255, 224, 96));
+            } else {
+                snprintf(msg, sizeof(msg), "[%s] %.72s", ttl, body);
+                sp_world_add_float(g, pr->x, pr->y + 1.8f, pr->z, ttl, sp_rgb565(255, 224, 96));
+            }
             sp_audio_play_sfx(g, SP_SFX_PICK);
-            sp_world_add_float(g, pr->x, pr->y + 1.8f, pr->z, ttl, sp_rgb565(255, 224, 96));
             sp_world_toast(g, msg);
             return true;
         }
@@ -688,6 +699,14 @@ static bool do_interact(sp_game_t *g) {
     } else if (g->zone == ZONE_INN) {
         for (int i = 0; i < g->nprops; i++) {
             sp_prop_t *pr = &g->props[i];
+            if (pr->kind == PROP_GUILD_DESK && dist2d(g->px, g->pz, pr->x, pr->z) < 4.4f) {
+                g->ui_mode = UI_GUILD_DESK; g->ui_cursor = 0;
+                return true;
+            }
+            if (pr->kind == PROP_QUEST_BOARD && dist2d(g->px, g->pz, pr->x, pr->z) < 4.0f) {
+                g->ui_mode = UI_GOALS; g->ui_cursor = 0;
+                return true;
+            }
             if (pr->kind == PROP_ANVIL && dist2d(g->px, g->pz, pr->x, pr->z) < 3.6f) {
                 g->ui_mode = UI_FORGE; g->ui_cursor = 0;
                 return true;
@@ -1900,6 +1919,10 @@ static void render_3d_scene(sp_game_t *g) {
             case PROP_FIREPLACE:      pm = g_mesh.fireplace; break;
             case PROP_DINING_TABLE:   pm = g_mesh.dining_table; break;
             case PROP_SHELF:          pm = g_mesh.shelf; break;
+            case PROP_GUILD_DESK:     pm = g_mesh.guild_desk; break;
+            case PROP_QUEST_BOARD:    pm = g_mesh.quest_board; break;
+            case PROP_WEAPON_RACK:    pm = g_mesh.weapon_rack; break;
+            case PROP_RUG:            pm = g_mesh.rug; break;
             case PROP_ARCH:           pm = g_mesh.arch; break;
             case PROP_PORTAL:         pm = g_mesh.portal; break;
             case PROP_ANIMAL_CAT:     pm = g_mesh.animal_cat;     bob = 0.04f * fabsf(sinf(g->sim_time * 2.4f + i)); yaw += 14.0f * sinf(g->sim_time * 0.7f + i); break;
@@ -2273,6 +2296,7 @@ static void render_3d_scene(sp_game_t *g) {
                              (n->model_id == 22) ? g_mesh.lamia_woman :
                              (n->model_id == 23) ? g_mesh.lamia_man :
                              (n->model_id == 24) ? g_mesh.gnome :
+                             (n->model_id == 25) ? g_mesh.bunny_girl :
                              (n->model_id < 6)   ? g_mesh.hero_cls[n->model_id] :
                                                    g_mesh.npc_cls[(n->model_id - 6) % 6];
         draw_mesh_at(g->e3d, nm, n->x, n->y + nbob, n->z, n->yaw, 1.0f, sy, 1.0f, -1, E3D_NO_SHADOW);

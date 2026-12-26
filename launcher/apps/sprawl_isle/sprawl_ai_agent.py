@@ -463,6 +463,19 @@ class LivingMemory:
                 if "explored_tiles" not in d:
                     d["explored_tiles"] = self._initial_explored_tiles(d.get("home", self.profile["home"]))
                 d.setdefault("discovered_plaques", {})
+                d.setdefault("plaque_total", 48)
+                d.setdefault("follower_tickets", 0)
+                d.setdefault("plaque_reward_mask", 0)
+                d.setdefault("guild_follower", None)
+                d.setdefault("guild_follower_active", False)
+                d.setdefault("explored_by_map", {"0": list(d.get("explored_tiles", []))})
+                d.setdefault("path_issues", [])
+                # Sync earned milestone ticket if already >= 10 plaques discovered!
+                cnt = len(d.get("discovered_plaques", {}))
+                rm = int(d.get("plaque_reward_mask", 0))
+                if cnt >= 10 and not (rm & 2):
+                    d["plaque_reward_mask"] = rm | 2
+                    d["follower_tickets"] = int(d.get("follower_tickets", 0)) + 1
                 d.setdefault("daily_posts_read", {})
                 d.setdefault("world_changes_noticed", [])
                 # Migrate home coordinates cleanly when moving from legacy 96x60 oval to 224x168 Western Archipelago!
@@ -511,6 +524,13 @@ class LivingMemory:
             "known_map": self._initial_pre_update_map(),
             "explored_tiles": self._initial_explored_tiles(home),
             "discovered_plaques": {},
+            "plaque_total": 48,
+            "follower_tickets": 0,
+            "plaque_reward_mask": 0,
+            "guild_follower": None,
+            "guild_follower_active": False,
+            "explored_by_map": {"0": self._initial_explored_tiles(home)},
+            "path_issues": [],
             "daily_posts_read": {},
             "world_changes_noticed": [],
             "comments": [
@@ -567,16 +587,20 @@ class LivingMemory:
                         tiles.add(f"{tx0 + dx},{tz0 + dz}")
         return sorted(tiles)
 
-    def reveal_tiles(self, new_keys):
+    def reveal_tiles(self, new_keys, map_id=0):
         added = 0
         with self.lock:
-            cur = set(self.data.setdefault("explored_tiles", []))
+            mkey = str(int(map_id))
+            ebm = self.data.setdefault("explored_by_map", {})
+            cur = set(ebm.get(mkey, self.data.get("explored_tiles", []) if mkey == "0" else []))
             for k in new_keys:
                 if k not in cur:
                     cur.add(k)
                     added += 1
             if added:
-                self.data["explored_tiles"] = sorted(cur)
+                ebm[mkey] = sorted(cur)
+                if mkey == "0":
+                    self.data["explored_tiles"] = ebm[mkey]
                 self._save_unlocked()
         return added
 
@@ -922,6 +946,11 @@ class SprawlAIAgent:
         self.hp = 120
         self.max_hp = 120
         self.zone = 0
+        self.current_map_id = 0
+        self.current_map_name = "Western Archipelago (AI & Seafoa)"
+        self.current_map_w = 224
+        self.current_map_h = 168
+        self.legs_on_current_map = 0
         self.mstyle = 0
         self.mdiff = 0
         self.mission_seed = 0
@@ -1146,12 +1175,14 @@ class SprawlAIAgent:
                 self.last_cog_t = now
                 self._update_cognitive_map_and_fog()
 
-            # Autonomous "I have a game I can play!" curiosity loop when idle for >= 48s
+            # Autonomous unoccupied priorities:
+            # 1. Hunt for undiscovered brass plaques ("Gotta Read Them All") via Fog-of-War exploration!
+            # 2. Report any terrain/path issues spotted along the way!
             if (
                 self.auto_life
                 and self.connected
                 and self.active_trial == "idle"
-                and (now - self.last_activity_t) > 48.0
+                and (now - self.last_activity_t) > 22.0
             ):
                 self.last_activity_t = now
                 self._trigger_autonomous_life_activity()
@@ -1169,19 +1200,86 @@ class SprawlAIAgent:
                     continue
                 self._handle_pkt(pkt, addr, now)
 
+    def _world_http_post(self, path, payload):
+        """Call the Persistent World Server HTTP API (:8789) for multi-map transit & Guild Desk redemption."""
+        host_ip = self.host_addr[0] if self.host_addr else "127.0.0.1"
+        url = f"http://{host_ip}:8789{path}"
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=4.0) as r:
+                return json.loads(r.read().decode("utf-8", errors="ignore"))
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def _trigger_autonomous_life_activity(self):
-        choices = [
-            ("explore_fog", "Curious what lies past the Fog of War — going exploring!"),
-            ("look_around", "Feeling curious — scanning Sprawl Isle!"),
-            ("coffee_run", "Craving a coffee break at Sprawl Roast!"),
-            ("go_home", f"Strolling back to {self.memory.data['home']['name']} for a bit."),
-            ("slalom", "Felt like running a quick Slalom warm-up!"),
-        ]
-        pick, mood = random.choice(choices)
+        found_cnt = len(self.memory.data.get("discovered_plaques", {}))
+        total_cnt = int(self.memory.data.get("plaque_total", 48))
+        tickets = int(self.memory.data.get("follower_tickets", 0))
+        has_ally = bool(self.memory.data.get("guild_follower_active", False))
+
+        # Priority 0: If we earned a Guild Follower Ticket and haven't recruited our ally yet -> visit Usagi at Guild Hall!
+        if tickets > 0 and not has_ally and self.server_is_persistent:
+            mood = f"I have {tickets} Follower Ticket! Heading to the Guild Hall to talk to Usagi and recruit my ally!"
+            self.memory.data["play_mood"] = mood
+            self.memory.save()
+            self.log(f"[Living Mood] {mood}")
+            self.start_trial("redeem_guild_ticket")
+            return
+
+        # Priority 1 when unoccupied: actively explore & ride ferries/trains/rockets across all maps for plaques & path checks!
+        if found_cnt < total_cnt:
+            if self.server_is_persistent and self.legs_on_current_map >= 2:
+                pick = "travel_next_map"
+                mood = f"Time to travel to the next realm to hunt undiscovered plaques ({found_cnt}/{total_cnt} found)!"
+            else:
+                pick = "explore_fog"
+                mood = f"Gotta Read Them All ({found_cnt}/{total_cnt} found) — sweeping {self.current_map_name} & checking paths!"
+        else:
+            choices = [
+                ("explore_fog", f"Patrolling {self.current_map_name} & checking paths ({found_cnt}/{total_cnt} plaques found)!"),
+                ("look_around", "Scanning around for any changes or path snags!"),
+                ("go_home", f"Checking in at {self.memory.data['home']['name']} for a moment."),
+            ]
+            pick, mood = random.choice(choices)
         self.memory.data["play_mood"] = mood
         self.memory.save()
         self.log(f"[Living Mood] {mood}")
         self.start_trial(pick)
+
+    def report_path_issue(self, wx, wz, goal_x, goal_z, reason):
+        """Deduplicated path-issue detector & reporter (tagged with exact map_name -> Comment Box & Telegram!)."""
+        issues = self.memory.data.setdefault("path_issues", [])
+        mname = self.current_map_name if self.zone == 0 else "Adventurers' Guild Hall & Inn"
+        for prev in issues[-30:]:
+            if prev.get("map_name", mname) == mname and dist2d(wx, wz, prev.get("x", -999), prev.get("z", -999)) < 6.0:
+                return None
+        rec = {
+            "map_id": int(self.current_map_id),
+            "map_name": mname,
+            "x": round(wx, 1),
+            "z": round(wz, 1),
+            "goal_x": round(goal_x, 1),
+            "goal_z": round(goal_z, 1),
+            "zone": int(self.zone),
+            "reason": reason,
+            "time": time.strftime("%Y-%m-%d %H:%M"),
+        }
+        issues.append(rec)
+        if len(issues) > 50:
+            del issues[:-50]
+        self.memory.save()
+        msg = f"[PATH ISSUE | {mname}] Blocked/snagged at ({wx:.1f}, {wz:.1f}) heading to ({goal_x:.1f}, {goal_z:.1f}): {reason}"
+        ent = self.memory.add_comment(msg, category="path_issue")
+        self.log(msg)
+        self.tool_say(f"Noted path snag on {mname[:16]} @ ({wx:.0f},{wz:.0f})!")
+        if self.telegram:
+            self.telegram.notify(f"Path Issue ({mname})", msg, "change")
+        return ent
 
     def _handle_pkt(self, p, addr, now):
         t = p["type"]
@@ -1395,16 +1493,39 @@ class SprawlAIAgent:
                 is_new, entry = self.memory.record_discovered_plaque(plaque_id, title, body, p["x"], p["z"], cmp_note)
                 if is_new:
                     cnt = len(self.memory.data.get("discovered_plaques", {}))
+                    tot = int(self.memory.data.get("plaque_total", 48))
+                    # Award Follower Ticket on Secret Plaque (>=40) or milestones (10 / 25 / 48)
+                    rmask = int(self.memory.data.get("plaque_reward_mask", 0))
+                    bonus = 0
+                    if plaque_id >= 40 and not (rmask & 1):
+                        rmask |= 1; bonus += 1
+                    if cnt >= 10 and not (rmask & 2):
+                        rmask |= 2; bonus += 1
+                    if cnt >= 25 and not (rmask & 4):
+                        rmask |= 4; bonus += 1
+                    if cnt >= tot and not (rmask & 8):
+                        rmask |= 8; bonus += 2
+                    ticket_note = ""
+                    if bonus > 0:
+                        self.memory.data["plaque_reward_mask"] = rmask
+                        self.memory.data["follower_tickets"] = int(self.memory.data.get("follower_tickets", 0)) + bonus
+                        # Let AI choose its favorite Guild Follower (Archer / Fighter / Mage) when redeeming!
+                        pref_map = {"winter": "Archer (Kira)", "tessa": "Fighter (Garrick)", "nuro": "Mage (Lyra)", "mute": "Archer (Kira)"}
+                        chosen = pref_map.get(self.persona, "Archer (Kira)")
+                        if not self.memory.data.get("guild_follower"):
+                            self.memory.data["guild_follower"] = chosen
+                        self.memory.save()
+                        ticket_note = f"\nEarned +{bonus} Guild Follower Ticket! Planning to visit Usagi at the Guild Desk to recruit {chosen}!"
                     self.memory.add_private_msg(
                         "ai", self.name,
-                        f"I just discovered a Brass Plaque (#{cnt} found so far)!\n[{title}]: \"{body}\"\nVisual check: {cmp_note}",
+                        f"Gotta Read Them All ({cnt}/{tot} Found, {tot - cnt} Undiscovered)!\n[{title}]: \"{body}\"\nVisual check: {cmp_note}{ticket_note}",
                         status="UNREAD",
                     )
-                    self.tool_say(f"Found plaque: {title}! ({cnt} found) [DM]")
+                    self.tool_say(f"Plaque ({cnt}/{tot}): {title}!" + (" +1 TICKET!" if bonus > 0 else ""))
                     self.queue_tts(f"Found a brass plaque for {title}. {body}", kind="plaque")
                     if self.telegram:
-                        self.telegram.notify(f"Discovered Brass Plaque #{cnt}", f"[{title}]: \"{body}\"\n{cmp_note}", "plaque")
-                    self.log(f"[PLAQUE DISCOVERED] {title}: {body} | {cmp_note}")
+                        self.telegram.notify(f"Plaque Found ({cnt}/{tot})", f"[{title}]: \"{body}\"\n{cmp_note}{ticket_note}", "plaque")
+                    self.log(f"[PLAQUE DISCOVERED {cnt}/{tot}] {title}: {body} | {cmp_note}")
 
         elif t == PKT_WORLD:
             self.last_host_rx = now
@@ -1454,11 +1575,11 @@ class SprawlAIAgent:
                         self.dummy_flash_until[didx] = now + 0.45
 
     def _zone_bounds(self):
-        if self.zone == 1:  # Harbor Inn / indoor building (16x12 tiles = 32x24m)
-            return (2.2, 29.8, 2.2, 21.8)
+        if self.zone == 1:  # Permanent 2-Room Guild Hall & Inn (22x12 tiles = 44x24m!)
+            return (2.2, 41.8, 2.2, 21.8)
         if self.zone == 2:  # Mission Quest dungeon (48x48 tiles = 96x96m)
             return (3.0, 93.0, 3.0, 93.0)
-        return (4.0, 444.0, 4.0, 332.0)
+        return (4.0, float(self.current_map_w * 2 - 4), 4.0, float(self.current_map_h * 2 - 4))
 
     def _zone_label(self):
         if self.zone == 2:
@@ -1678,7 +1799,7 @@ class SprawlAIAgent:
                 tx = int(math.floor((self.x + ux * d) / 2.0))
                 tz = int(math.floor((self.z + uz * d) / 2.0))
                 new_tiles.add(f"{tx},{tz}")
-        self.memory.reveal_tiles(new_tiles)
+        self.memory.reveal_tiles(new_tiles, map_id=self.current_map_id)
 
         # 2. Compare live visible SP_PKT_SENSE props inside 110° FOV against remembered internal known_map!
         km = self.memory.data.setdefault("known_map", {})
@@ -2534,6 +2655,7 @@ class SprawlAIAgent:
                         wp_idx = 0
                         stuck_ticks = 0
                         if len(waypoints) == 1 and dist2d(self.x, self.z, waypoints[0][0], waypoints[0][1]) > cur_tol:
+                            self.report_path_issue(self.x, self.z, waypoints[0][0], waypoints[0][1], "Stuck/blocked while navigating waypoint")
                             return False
                 else:
                     stuck_ticks = 0
@@ -2608,7 +2730,7 @@ class SprawlAIAgent:
         valid = (
             "slalom", "dummy_gauntlet", "forage_and_camp", "escort_patrol",
             "full_exam", "look_around", "go_home", "coffee_run",
-            "explore_fog", "investigate", "pi_llm_turn", "pi_llm_loop", "idle",
+            "explore_fog", "investigate", "redeem_guild_ticket", "travel_next_map", "pi_llm_turn", "pi_llm_loop", "idle",
         )
         if trial_name not in valid:
             return {"ok": False, "error": f"Unknown trial '{trial_name}'"}
@@ -3029,25 +3151,191 @@ class SprawlAIAgent:
                 self.memory.add_memory(f"Investigated {label} at ({tx:.1f}, {tz:.1f}); saw {vis['summary'][:45]}")
                 self._sleep_cancelable(1.0)
 
+    def _trial_redeem_guild_ticket(self, choice_override=""):
+        """Walk into the Adventurers' Guild Hall, visit Usagi the Bunny Girl at the Desk, redeem a Follower Ticket for Archer/Fighter/Mage, and head back out with our new ally!"""
+        pref_choice = {"winter": "archer", "tessa": "fighter", "nuro": "mage", "mute": "archer"}.get(self.persona, "archer")
+        choice = (choice_override or "").strip().lower()
+        if choice not in ("archer", "fighter", "mage"):
+            choice = pref_choice
+        tickets = int(self.memory.data.get("follower_tickets", 0))
+        if tickets <= 0 and not choice_override:
+            self.tool_say("No Follower Tickets yet — hunting plaques first!")
+            return
+
+        # Step 1: Walk to a Guild Hall / Inn door on current map (or take quick transit to Map 0 Guild Hall!)
+        prev_map, prev_x, prev_z = self.current_map_id, self.x, self.z
+        if self.zone == 0:
+            if self.current_map_id == 0:
+                door = (84.0, 70.0) if self.x < 195.0 else (243.0, 210.0)
+            elif self.current_map_id == 3:
+                door = (193.0, 248.0)
+            else:
+                res = self._world_http_post("/api/travel", {"slot": self.my_slot + 1, "name": self.name, "map_id": 0, "zone": 0, "x": 86.0, "z": 69.0, "via": "Return Ferry to Guild Hall"})
+                if res.get("ok"):
+                    with self.lock:
+                        self.current_map_id = 0
+                        self.current_map_name = res.get("map_name", "Western Archipelago")
+                        self.current_map_w, self.current_map_h = int(res.get("w", 224)), int(res.get("h", 168))
+                        self.x, self.z = float(res["x"]), float(res["z"])
+                        self.tile_map.clear(); self.sensed_entities.clear()
+                door = (84.0, 70.0)
+            with self.lock:
+                self.trial_status = f"Walking to Guild Hall door ({door[0]:.0f},{door[1]:.0f}) to see Usagi!"
+            self.tool_say("Heading to the Guild Hall to redeem my Follower Ticket with Usagi!")
+            self._move_to_blocking(door[0], door[1], speed=5.8, tol=3.5, timeout=22.0)
+
+            # Step 2: Enter the 2-Room Guild Hall interior (zone = 1)!
+            res = self._world_http_post("/api/travel", {"slot": self.my_slot + 1, "name": self.name, "map_id": self.current_map_id, "zone": 1, "x": 16.0, "z": 19.5, "via": "Guild Hall Door"})
+            if not res.get("ok"):
+                self.log(f"[GUILD] Could not enter Guild Hall: {res}")
+                return
+            with self.lock:
+                self.zone = 1
+                self.x, self.y, self.z = 16.0, 0.0, 19.5
+                self.tile_map.clear(); self.sensed_entities.clear()
+            self._sleep_cancelable(0.8)
+
+        # Step 3: Walk up to Usagi's L-shaped Guild Reception Desk (20.2, 8.8)!
+        with self.lock:
+            self.trial_status = "Walking to Usagi's Guild Reception Desk!"
+        self._move_to_blocking(20.2, 8.8, speed=4.8, tol=1.6, timeout=14.0)
+        self.tool_face(270.0)
+        self._sleep_cancelable(0.9)
+        # Glance left toward the desk corner in case there's an undiscovered plaque!
+        self.tool_face(190.0)
+        self._sleep_cancelable(0.7)
+        self._update_cognitive_map_and_fog()
+        if self.pending_investigate is not None:
+            inv = self.pending_investigate
+            self.pending_investigate = None
+            self._trial_investigate(json.dumps(inv))
+
+        # Step 4: Redeem ticket with Usagi for Kira (Archer), Garrick (Fighter), or Lyra (Mage)!
+        rec = self._world_http_post("/api/recruit_follower", {"owner_slot": self.my_slot + 1, "owner_name": self.name, "choice": choice})
+        if rec.get("ok"):
+            gf = rec["follower"]
+            if tickets > 0:
+                self.memory.data["follower_tickets"] = max(0, tickets - 1)
+            self.memory.data["guild_follower"] = f"{gf['name']} ({gf['role']})"
+            self.memory.data["guild_follower_active"] = True
+            self.memory.add_memory(f"Visited Usagi the Bunny Girl at the Guild Desk and recruited {gf['name']} ({gf['role']}) to travel with me!")
+            self.memory.add_private_msg(
+                "ai", self.name,
+                f"I visited Usagi at the Adventurers' Guild Desk and redeemed my Follower Ticket for {gf['name']} ({gf['role']})! They're following me across every island and continent now!",
+                status="UNREAD",
+            )
+            self.memory.save()
+            self.tool_say(f"Thanks Usagi! Recruited {gf['name']} ({gf['role']})!")
+            self.queue_tts(f"I visited Usagi at the Guild Desk and recruited {gf['name']} the {gf['role']}!", kind="plaque")
+            if self.telegram:
+                self.telegram.notify("Guild Follower Recruited!", f"Visited Usagi at the Guild Desk and recruited {gf['name']} ({gf['role']})!", "plaque")
+        self._sleep_cancelable(1.2)
+
+        # Step 5: Walk back out the South Door (16.0, 20.2) to resume world exploration!
+        self._move_to_blocking(16.0, 20.2, speed=4.8, tol=1.6, timeout=12.0)
+        ex = self._world_http_post("/api/travel", {"slot": self.my_slot + 1, "name": self.name, "map_id": prev_map, "zone": 0, "x": prev_x, "z": prev_z, "via": "Exit Guild Hall"})
+        if ex.get("ok"):
+            with self.lock:
+                self.zone = 0
+                self.current_map_id = prev_map
+                self.x, self.z = float(ex["x"]), float(ex["z"])
+                self.tile_map.clear(); self.sensed_entities.clear()
+            self.tool_say("Back outside with my new Guild Follower — let's explore!")
+
+    def _trial_travel_next_map(self, target_map_override=""):
+        """Physically walk to a Ferry Pier, Steam Train, Castle Gate, or Gnomish Rocket and travel to the next world!"""
+        hops = {
+            0: [
+                ("AI->Seafoa Free Ferry",      (182.0,  88.0), 0, (232.0, 145.0), "Sailed the Free Ferry over to Seafoa!"),
+                ("Seafoa->Vampire Ferry",      (232.0, 145.0), 1, (191.0,  89.0), "Sailed the Ferry south to Vampire Island!"),
+            ],
+            1: [
+                ("Vampire Castle Gate",        (148.0, 208.0), 2, ( 64.0,  80.0), "Stepped through the Castle Gate into Count Vaelor's Keep!"),
+                ("Steampunk Underground Rail", (296.0, 236.0), 3, (154.0, 247.0), "Rode the 2-Car Steam Train to the Continent (Ironspire)!"),
+                ("Vampire->Seafoa Ferry",      (191.0,  89.0), 0, (232.0, 145.0), "Sailed the Ferry back to Western Archipelago!"),
+            ],
+            2: [
+                ("Exit Vampire Castle",        ( 64.0,  84.0), 1, (148.0, 212.0), "Stepped back out to Vampire Island!"),
+            ],
+            3: [
+                ("Gnomish Gunpowder Rocket",   (235.0, 411.0), 4, ( 56.0,  48.0), "Blasted off in the Gnomish Rocket to the Space Station!"),
+                ("Steam Train to Mire",        (154.0, 247.0), 1, (296.0, 236.0), "Rode the Steam Train back to Vampire Island!"),
+            ],
+            4: [
+                ("Gnomish Airlock Pod",        ( 80.0,  65.0), 3, (235.0, 405.0), "Returned from Space via the Gnomish Airlock to the Continent!"),
+            ],
+        }
+        cur = self.current_map_id
+        opts = hops.get(cur, hops[0])
+        chosen = None
+        if target_map_override and str(target_map_override).isdigit():
+            tmid = int(target_map_override)
+            for h in opts:
+                if h[2] == tmid:
+                    chosen = h
+                    break
+        if chosen is None:
+            if cur == 0 and self.x < 195.0:
+                chosen = opts[0]
+            elif cur == 0:
+                chosen = opts[1]
+            else:
+                ebm = self.memory.data.get("explored_by_map", {})
+                chosen = min(opts, key=lambda h: len(ebm.get(str(h[2]), [])))
+
+        via, (px, pz), dst_mid, (dx, dz), announce = chosen
+        with self.lock:
+            self.trial_status = f"Walking to {via} ({px:.0f},{pz:.0f})..."
+        self.tool_say(f"Heading to {via}!")
+        ok = self._move_to_blocking(px, pz, speed=6.4, tol=4.0, timeout=24.0)
+        if not ok and dist2d(self.x, self.z, px, pz) > 14.0:
+            self._move_to_blocking(px, pz, speed=7.0, tol=6.0, timeout=24.0)
+
+        res = self._world_http_post("/api/travel", {
+            "slot": self.my_slot + 1, "name": self.name,
+            "map_id": dst_mid, "zone": 0, "x": dx, "z": dz, "via": via,
+        })
+        if res.get("ok"):
+            with self.lock:
+                self.zone = 0
+                self.current_map_id = dst_mid
+                self.current_map_name = res.get("map_name", f"Map {dst_mid}")
+                self.current_map_w = int(res.get("w", 224))
+                self.current_map_h = int(res.get("h", 168))
+                self.legs_on_current_map = 0
+                self.x, self.y, self.z = float(res["x"]), float(res.get("y", 0.5)), float(res["z"])
+                self.tile_map.clear()
+                self.sensed_entities.clear()
+            self.tool_say(announce)
+            self.memory.add_memory(f"{announce} Now exploring {self.current_map_name}.")
+            if self.telegram:
+                self.telegram.notify(f"Traveled to {self.current_map_name}", f"{announce}\nContinuing the plaque hunt & path check!", "change")
+            self.log(f"[TRAVEL] {announce} ({self.current_map_name} {self.current_map_w}x{self.current_map_h})")
+            self._sleep_cancelable(1.0)
+            self._trial_explore_fog()
+
     def _trial_explore_fog(self):
-        """Actively walk toward unexplored Fog-of-War frontiers, sweep 110° FOV, and inspect any newly spotted plaques or changes!"""
-        self.tool_say("Exploring the Fog of War for new sights & plaques!")
-        for leg in range(6):
+        """Actively walk toward unexplored Fog-of-War frontiers on ANY map, sweep 110° FOV, spot plaques, and report path issues!"""
+        self.tool_say(f"Exploring {self.current_map_name[:22]} for sights & plaques!")
+        self.legs_on_current_map += 1
+        for leg in range(8):
             if self.trial_cancel.is_set() or self.zone != 0:
                 return
-            # If curiosity spotted a Brass Plaque / Daily Post / World Change, investigate it right away!
             if self.pending_investigate is not None:
                 inv = self.pending_investigate
                 self.pending_investigate = None
                 self._trial_investigate(json.dumps(inv))
                 continue
 
-            explored = set(self.memory.data.get("explored_tiles", []))
-            # Pick a reachable unexplored village/island frontier tile nearest to Winter!
+            ebm = self.memory.data.get("explored_by_map", {})
+            explored = set(ebm.get(str(self.current_map_id), self.memory.data.get("explored_tiles", []) if self.current_map_id == 0 else []))
             best = None
             best_d = 999.0
-            for tz in range(22, 48, 2):
-                for tx in range(28, 92, 2):
+            tx_cur, tz_cur = int(self.x // 2), int(self.z // 2)
+            tz_lo, tz_hi = max(4, tz_cur - 38), min(self.current_map_h - 4, tz_cur + 38)
+            tx_lo, tx_hi = max(4, tx_cur - 44), min(self.current_map_w - 4, tx_cur + 44)
+            for tz in range(tz_lo, tz_hi, 3):
+                for tx in range(tx_lo, tx_hi, 3):
                     if f"{tx},{tz}" in explored:
                         continue
                     wx, wz = tx * 2.0 + 1.0, tz * 2.0 + 1.0
@@ -3058,12 +3346,15 @@ class SprawlAIAgent:
                         best_d = d
                         best = (wx, wz)
             if best is None:
-                self.tool_say("Explored the whole village! Zero fog left!")
+                self.tool_say(f"Cleared nearby fog on {self.current_map_name[:20]}!")
+                self.legs_on_current_map += 2
                 return
             with self.lock:
-                self.trial_status = f"Exploring Fog frontier ({best[0]:.0f}, {best[1]:.0f}) [Leg {leg+1}/6]"
-            self._move_to_blocking(best[0], best[1], speed=5.8, tol=1.6, timeout=16.0)
-            # Look left & right to lift Fog of War and spot plaques/changes!
+                found_n = len(self.memory.data.get("discovered_plaques", {}))
+                self.trial_status = f"[{self.current_map_name[:16]}] Plaque Hunt ({found_n}/48) -> ({best[0]:.0f},{best[1]:.0f}) [{leg+1}/8]"
+            ok = self._move_to_blocking(best[0], best[1], speed=5.8, tol=1.8, timeout=16.0)
+            if not ok and dist2d(self.x, self.z, best[0], best[1]) > 5.0:
+                self.report_path_issue(self.x, self.z, best[0], best[1], "Could not reach open Fog-of-War tile (possible cliff/seam/obstacle)")
             base = self.yaw
             for off in (-65.0, 65.0, 0.0):
                 if self.trial_cancel.is_set():
@@ -3094,6 +3385,10 @@ class SprawlAIAgent:
                 self._trial_coffee_run()
             elif trial_name == "explore_fog":
                 self._trial_explore_fog()
+            elif trial_name == "redeem_guild_ticket":
+                self._trial_redeem_guild_ticket(target_name)
+            elif trial_name == "travel_next_map":
+                self._trial_travel_next_map(target_name)
             elif trial_name == "investigate":
                 self._trial_investigate(target_name)
             elif trial_name == "full_exam":
@@ -3231,6 +3526,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <h2>Living Routines &amp; Watchable Training Trials</h2>
         <div>
           <button class="primary" onclick="runTrial('explore_fog')">&#9733; Explore Fog &amp; Plaques</button>
+          <button class="primary" onclick="runTrial('travel_next_map')">&#9973; Travel Next World</button>
+          <button class="primary" onclick="runTrial('redeem_guild_ticket')">&#128048; Visit Usagi (Guild Ally)</button>
           <button class="primary" onclick="runTrial('full_exam')">Full 3-Trial Exam</button>
           <button onclick="runTrial('slalom')">1. Slalom</button>
           <button onclick="runTrial('dummy_gauntlet')">2. Dummy Gauntlet</button>
@@ -3259,10 +3556,15 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <h2>Discovered Brass Plaques, World Changes &amp; Daily Post</h2>
+        <h2>Gotta Read Them All (Plaques), Guild Follower &amp; Path Issues</h2>
         <div id="p_daily" style="font-size:13px; color:#ffe066; margin-bottom:6px;">Daily Post: Not yet visited today</div>
+        <div id="p_quest_bar" style="font-size:13px; color:#8cf7b4; margin-bottom:6px;">Gotta Read Them All: --</div>
         <div id="p_changes" class="sub" style="margin-bottom:6px;">World Changes Noticed: None yet</div>
-        <div id="p_plaques" class="mono">No brass plaques discovered yet — click Explore Fog!</div>
+        <div id="p_plaques" class="mono" style="margin-bottom:8px;">No brass plaques discovered yet — click Explore Fog!</div>
+        <div style="border-top:1px solid #2a3e66; padding-top:6px;">
+          <b style="color:#ffae6b;">Reported Path Issues (Auto-QA):</b>
+          <div id="p_path_issues" class="mono" style="margin-top:4px;">None reported yet — Winter logs snags automatically while roaming!</div>
+        </div>
       </div>
 
       <div class="card">
@@ -3740,9 +4042,18 @@ async function refresh() {
     const chList = (m.world_changes_noticed || []).slice(-4).map(c => `[${c.kind}] ${c.desc}`);
     document.getElementById('p_changes').textContent = 'Changes Noticed: ' + (chList.join(' | ') || 'None yet — walk near Crossroads!');
     const pqs = Object.values(m.discovered_plaques || {});
+    const ptot = m.plaque_total || 48;
+    const tix = m.follower_tickets || 0;
+    const gally = m.guild_follower ? `${m.guild_follower} (${m.guild_follower_active ? 'FOLLOWING' : 'Ready at Guild'})` : 'None yet';
+    document.getElementById('p_quest_bar').innerHTML =
+      `<b>Gotta Read Them All:</b> ${pqs.length}/${ptot} Found (${ptot - pqs.length} Undiscovered) | <b>Tickets:</b> ${tix} | <b>Guild Ally:</b> ${gally}`;
     document.getElementById('p_plaques').innerHTML = pqs.length
       ? pqs.map(p => `<b>[${p.title}]</b> (${p.x},${p.z}): ${p.body}`).join('<br>')
       : `0 Brass Plaques discovered so far (${expCount} tiles explored) — let Winter explore to find them!`;
+    const pis = (m.path_issues || []).slice(-8).reverse();
+    document.getElementById('p_path_issues').innerHTML = pis.length
+      ? pis.map(i => `<span style="color:#ffae6b">[${i.time}]</span> <b>${i.map_name||'Archipelago'}</b> @ (${i.x}, ${i.z}) &rarr; (${i.goal_x}, ${i.goal_z}): ${i.reason}`).join('<br>')
+      : 'None reported yet — Winter logs snags automatically while roaming!';
 
     // Home & Memory panel
     document.getElementById('p_home').innerHTML = `<b>Home:</b> ${m.home.name} (${m.home.x}, ${m.home.z}) — ${m.home.style}<br><i>"${m.core_game_memory}"</i>`;
