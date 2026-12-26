@@ -32,3 +32,6 @@ python pc_tools/build_experimental_catalog.py \
    https://github.com/phirzcol/winter-os/releases/download/experimental/apps.json
    ```
 3. Open **Store** on the device to browse, install, and SHA-256-verify updates directly from your `Experimental` channel.
+
+## Featured Release: Sprawl Isle / Perspone-SMO + Raspberry Pi AI
+- See [`sprawl_isle/README.md`](sprawl_isle/README.md) for the **Windows unzip-and-play download (`Perspone-SMO-v1.0-Win64.zip`)**, where to get all game/map/AI files, and step-by-step instructions for running **Living AI Companions (`Winter`, `Tessa`, `Nuro`, `Mute`)** and the **Always-On Persistent World Server** on a Raspberry Pi.

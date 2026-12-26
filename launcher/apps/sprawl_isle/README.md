@@ -39,6 +39,9 @@ A self-contained 3D cozy island adventure, custom-world sandbox, and 4-player lo
 - **Cycle Hero Class**: `C` (or `MENU [M]`)
 - **Party Chat / Emotes / LAN / Menu**: `T` / `E` / `L` / `M` (or `Start` / `Esc` / Tap Mini-Map)
 
+## Raspberry Pi AI Companion & World Server Setup
+Want to run **Pi-Winter / Tessa / Nuro / Mute** or the **Always-On Persistent World Server** on a Raspberry Pi? See **[`PI_AI_SETUP.md`](PI_AI_SETUP.md)** (and the experimental release guide in [`experimental/sprawl_isle/README.md`](../../../experimental/sprawl_isle/README.md)) for step-by-step instructions, direct download commands, `systemd` auto-start, optional local LLM setup, and Telegram pairing.
+
 ## Building
 ```powershell
 python build.py
