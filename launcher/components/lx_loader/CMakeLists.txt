@@ -1,5 +1,5 @@
 idf_build_get_property(target IDF_TARGET)
-set(loader_requires lx_common bsp lx_comp lx_audio lx_input esp_timer heap esp_system lx_ui lx_net lx_cluster lx_usbdisk lwip mbedtls esp_hw_support fatfs bt usb lx_usbd esp_driver_gpio esp_driver_gptimer esp_hid esp_driver_jpeg espressif__esp_audio_codec)
+set(loader_requires lx_common bsp lx_comp lx_audio lx_input esp_timer heap esp_system esp_psram lx_ui lx_net lx_cluster lx_usbdisk lwip mbedtls esp_hw_support fatfs bt usb lx_usbd esp_driver_gpio esp_driver_gptimer esp_hid esp_driver_jpeg espressif__esp_audio_codec)
 if(NOT target STREQUAL "esp32s31" AND NOT LX_BOARD STREQUAL "waveshare_p4_pico")
     list(APPEND loader_requires espressif__esp_hosted)
 endif()

@@ -26,6 +26,7 @@
  */
 #include "lx_appstore.h"
 #include "bsp.h"
+#include "lx_common.h"
 #include "esp_attr.h"     /* EXT_RAM_BSS_ATTR */
 #include "lx_http.h"
 #include "lx_usbdisk.h"
@@ -151,8 +152,8 @@ static void stream_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    void *image = heap_caps_aligned_alloc(64, (size_t)e->size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    uint8_t *chunk = heap_caps_aligned_alloc(64, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    void *image = heap_caps_aligned_alloc(LX_CACHE_LINE, LX_CACHE_ROUND((size_t)e->size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint8_t *chunk = heap_caps_aligned_alloc(LX_CACHE_LINE, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     esp_http_client_handle_t c = image && chunk ? lx_http_new(e->url) : NULL;
     if (!image || !chunk || !c) {
         if (image) heap_caps_free(image);
@@ -258,7 +259,7 @@ static void file_sha(const char *path, char hex[65])
     hex[0] = 0;
     FILE *f = fopen(path, "rb");
     if (!f) return;
-    uint8_t *buf = heap_caps_aligned_alloc(64, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), hash[32];
+    uint8_t *buf = heap_caps_aligned_alloc(LX_CACHE_LINE, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), hash[32];
     if (!buf) {                         /* "" = download it again */
         fclose(f);
         return;
@@ -513,7 +514,7 @@ static bool download(const char *url, const char *path, const char *sha, long si
     char tmp[168];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     make_dirs(path);
-    uint8_t *buf = heap_caps_aligned_alloc(64, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    uint8_t *buf = heap_caps_aligned_alloc(LX_CACHE_LINE, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     FILE *f = fopen(tmp, "wb");
     esp_http_client_handle_t c = lx_http_new(url);
     lx_sha256_t ctx;

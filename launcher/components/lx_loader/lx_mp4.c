@@ -5,6 +5,7 @@
  * second (audio) track can interleave with the video in the one mdat without more bookkeeping.
  */
 #include "lx_mp4.h"
+#include "lx_common.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -160,7 +161,7 @@ lx_mp4_t *lx_mp4_open(const char *path, int w, int h, int *err)
     m->h = h;
     m->cur = -1;
     m->t0 = -1;
-    m->pool = heap_caps_aligned_alloc(64, (size_t)NBLOCKS * BLOCK, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    m->pool = heap_caps_aligned_alloc(LX_CACHE_LINE, (size_t)NBLOCKS * BLOCK, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
     m->free_q = xQueueCreate(NBLOCKS, sizeof(int));
     m->full_q = xQueueCreate(NBLOCKS + 1, sizeof(uint32_t));
     m->done = xSemaphoreCreateBinary();
@@ -361,7 +362,7 @@ static void need(buf_t *b, size_t n)
     if (b->n + n <= b->cap) return;
     size_t nc = b->cap ? b->cap * 2 : 64 * 1024;
     while (nc < b->n + n) nc *= 2;
-    uint8_t *p = heap_caps_aligned_alloc(64, nc, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    uint8_t *p = heap_caps_aligned_alloc(LX_CACHE_LINE, nc, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
     if (!p) {
         b->fail = true;
         return;

@@ -27,19 +27,33 @@ typedef struct {
     /* dst (and src) 16-byte aligned, n a multiple of 64 */
     void (*fill64)(void *dst, uint32_t v, size_t n);
     void (*copy64)(void *dst, const void *src, size_t n);
+    /* 1-cycle 2x horizontal RGB565 stretch via esp.vzip.16: src_px (mult of 8) -> 2*src_px dst */
+    void (*stretch2x)(uint16_t *dst, const uint16_t *src, int src_px);
+    /* 8-pixel-wide 128-bit uniform RGB565 darken: c = (c * factor) >> 5 (factor 0..32) */
+    void (*darken_u)(uint16_t *dst, int n_px, int factor);
+    /* 8-pixel-wide 128-bit per-pixel RGB565 darken: c[i] = (c[i] * factors[i]) >> 5 (0..32) */
+    void (*darken_v)(uint16_t *dst, const uint16_t *factors, int n_px);
+    /* 8-pixel-wide 128-bit bit-exact RGB565 fog blend: c[i] = (c[i]*f[i] + fog*(32-f[i])) >> 5 */
+    void (*fog_blend8)(uint16_t *dst, const uint16_t *f8, const uint16_t *fog_c24);
 } e3d_simd_t;
 
-extern const e3d_simd_t *const e3d_simd_pie;    /* chip v1.x; NULL when not built for it */
-extern const e3d_simd_t *const e3d_simd_espv;   /* chip v3.x; NULL when not built for it */
+extern const e3d_simd_t *const e3d_simd_pie;    /* P4 chip v1.x; NULL when not built for it */
+extern const e3d_simd_t *const e3d_simd_espv;   /* P4 chip v3.x & S31 Core 1; NULL when not built for it */
 
-static inline const e3d_simd_t *e3d_simd_pick(void)
+static inline const e3d_simd_t *e3d_simd_pick(bool *core1_only)
 {
+    if (core1_only) *core1_only = false;
 #if defined(E3D_NO_SIMD)
     return NULL;
 #else
-    int rev = e3d_port_chip_rev();          /* major * 100 + minor, -1 = unknown */
-    if (rev < 0)
-        return NULL;
-    return rev >= 300 ? e3d_simd_espv : e3d_simd_pie;
+    int rev = e3d_port_chip_rev();          /* major * 100 + minor, -1 = unknown / S31 / PC */
+    if (rev >= 0)
+        return rev >= 300 ? e3d_simd_espv : e3d_simd_pie;
+    if (e3d_port_is_s31()) {
+        /* ESP32-S31 has 128-bit xespv ONLY on Core 1 (Core 0 must stay scalar C!). */
+        if (core1_only) *core1_only = true;
+        return e3d_simd_espv;
+    }
+    return NULL;
 #endif
 }

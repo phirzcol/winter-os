@@ -182,8 +182,8 @@ esp_err_t bsp_display_show(int index)
 {
     ESP_RETURN_ON_FALSE(s_panel && index >= 0 && index < NUM_FBS,
                         ESP_ERR_INVALID_ARG, TAG, "invalid panel buffer");
-    size_t bytes = BOARD_LCD_H_RES * BOARD_LCD_V_RES * sizeof(uint16_t);
-    esp_cache_msync(s_fbs[index], bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    /* Note: esp_lcd_panel_draw_bitmap() already performs the exact C2M cache sync on s_fbs[index]
+     * right before latching cur_fb_index — skip duplicate 1.23 MB PSRAM flush! */
     esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, 0, 0,
                                               BOARD_LCD_H_RES, BOARD_LCD_V_RES, s_fbs[index]);
     if (err != ESP_OK) { ESP_LOGE(TAG, "panel flip: %s", esp_err_to_name(err)); return err; }

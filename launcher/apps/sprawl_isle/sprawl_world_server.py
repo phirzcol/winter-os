@@ -757,9 +757,9 @@ def load_spmap_into_zone(path):
             if len(rec) != 20:
                 break
             skind, sflags, _sval, ex, _ey, ez, _eyaw = struct.unpack("<BBHffff", rec)
-            if skind <= EN_MERFOLK_BOSS:
-                is_b = ((sflags & 1) != 0) or (skind in (EN_SPIDER_BOSS, EN_DREAD_LANCER, EN_MERFOLK_BOSS))
-                zw.add_enemy(skind, ex, ez, is_boss=is_b, is_wild=True, diff_lvl=0)
+            if skind <= 21:
+                is_b = ((sflags & 1) != 0) or (skind in (EN_SPIDER_BOSS, EN_DREAD_LANCER, EN_MERFOLK_BOSS, 21))
+                zw.add_enemy(skind, ex, ez, is_boss=is_b, is_wild=True, diff_lvl=2 if skind == 21 else 0)
 
         # 72-byte Portal / Ferry records: label[24], target_map[32], x, z, dst_x, dst_z
         for _ in range(nportals):
@@ -816,6 +816,7 @@ MULTI_MAP_CATALOG = [
     (2, "vampire_castle_f1.spmap",   "Vampire Castle (Main Floor)"),
     (3, "continent.spmap",           "Continent (6 Cities & Launchpad)"),
     (4, "gnome_station.spmap",       "Gnomish Space Station"),
+    (5, "sovereign_citadel.spmap",   "Sanctum of Malakor (Big Bad)"),
 ]
 
 GUILD_FOLLOWER_DEFS = {

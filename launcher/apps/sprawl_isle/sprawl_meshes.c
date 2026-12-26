@@ -181,10 +181,13 @@ void sp_meshes_apply_theme(e3d_t *e, uint8_t theme_id) {
             }
         }
     }
-    if (e) {
-        for (int s = TEX_GRASS; s <= TEX_SLOT_LAST; s++) {
-            e3d_set_texture(e, s, s_tex_bufs[s], TEX_SZ);
-        }
+    if (e) sp_meshes_bind_textures(e);
+}
+
+void sp_meshes_bind_textures(e3d_t *e) {
+    if (!e) return;
+    for (int s = TEX_GRASS; s <= TEX_SLOT_LAST; s++) {
+        e3d_set_texture(e, s, s_tex_bufs[s], TEX_SZ);
     }
 }
 
@@ -311,36 +314,42 @@ static void gen_textures(e3d_t *e) {
                 s_tex_bufs[TEX_TERRACOTTA][i] = sp_rgb565(184 + td, 92 + td / 2, 58 + td / 2);
             }
 
-            /* Steampunk Theme 1: Riveted Victorian Soot-Brick w/ Horizontal Iron & Brass Trim Bands */
+            /* Steampunk Theme 1: Clean Victorian Red-Brown Brickwork w/ Subtle Copper-Rivet Top Molding */
             {
-                bool band = (y < 2 || y >= 30 || (y >= 15 && y <= 16));
-                bool riv  = band && ((x & 3) == 1);
-                int brk_s = ((y & 7) == 0 || ((x + (y & 8 ? 8 : 0)) & 15) == 0) ? -28 : 6;
+                bool band = (y < 2);
+                bool riv  = (y == 1) && ((x & 7) == 3);
+                int brk_s = ((y & 7) == 0 || ((x + (y & 8 ? 8 : 0)) & 15) == 0) ? -26 : 6;
                 int bv_s  = (int)(tex_hash((x + (y & 8 ? 8 : 0)) >> 4, y >> 3, 233) & 15) - 8;
                 if (band) {
-                    s_tex_bufs[TEX_SP_BRICK][i] = riv ? sp_rgb565(228, 184, 78) : sp_rgb565(74 + n1 / 2, 68 + n1 / 2, 66 + n1 / 2);
+                    s_tex_bufs[TEX_SP_BRICK][i] = riv ? sp_rgb565(216, 174, 88) : sp_rgb565(124 + n1 / 3, 96 + n1 / 3, 58 + n1 / 3);
                 } else {
-                    s_tex_bufs[TEX_SP_BRICK][i] = sp_rgb565(128 + brk_s + bv_s, 78 + brk_s / 2 + bv_s / 2, 62 + brk_s / 2);
+                    s_tex_bufs[TEX_SP_BRICK][i] = sp_rgb565(146 + brk_s + bv_s, 84 + brk_s / 2 + bv_s / 2, 64 + brk_s / 2);
                 }
             }
 
-            /* Steampunk Theme 2: Oxidized Verdigris Copper Roof Sheets w/ Raised Riveted Ribs */
+            /* Steampunk Theme 2: Oxidized Verdigris Copper Standing-Seam Roof Sheets w/ Soft Patina */
             {
                 bool rib_c = ((x & 7) == 0);
-                bool riv_c = ((x & 7) == 4 && (y & 7) == 2);
-                int sh_c = ((y & 7) == 0) ? -24 : 8;
-                int cv = (int)(tex_hash(x >> 2, y >> 2, 241) & 15) - 8;
-                int add = (rib_c ? -26 : (riv_c ? 36 : 0)) + sh_c / 2 + cv;
-                s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(64 + add / 2, 146 + add, 132 + add);
+                bool hi_c  = ((x & 7) == 1);
+                bool rust  = ((tex_hash(x >> 2, y >> 2, 243) & 7) == 0 && (y > 20));
+                int sh_c = ((y & 15) == 0) ? -18 : 4;
+                int cv = (int)(tex_hash(x >> 2, y >> 2, 241) & 11) - 5;
+                int add = (rib_c ? -30 : (hi_c ? 16 : 0)) + sh_c / 2 + cv;
+                if (rust && !rib_c) {
+                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(132 + cv, 108 + cv, 76 + cv);
+                } else {
+                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(72 + add / 2, 152 + add, 134 + add);
+                }
             }
 
-            /* Steampunk Theme 3: Burnished Golden-Bronze Riveted Brass Paneling */
+            /* Steampunk Theme 3: Smooth Burnished Antique Brass Paneling w/ Fine Rivets */
             {
                 bool seam = (x == 0 || y == 0 || x == 16 || y == 16);
-                bool riv_b = ((x & 7) == 2 && (y & 7) == 2);
-                int bv = (int)(tex_hash(x >> 2, y >> 2, 251) & 15) - 8;
-                int sh = seam ? -40 : (riv_b ? 38 : (y & 4 ? 8 : -4));
-                s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(198 + sh + bv, 148 + sh + bv / 2, 58 + sh / 2);
+                bool riv_b = (((x == 2 || x == 14 || x == 18 || x == 30) && (y == 2 || y == 14 || y == 18 || y == 30)));
+                int bv = (int)(tex_hash(x >> 2, y >> 2, 251) & 11) - 5;
+                int grad = ((y & 15) < 4) ? 10 : (((y & 15) > 12) ? -10 : 0);
+                int sh = seam ? -34 : (riv_b ? 28 : grad);
+                s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(184 + sh + bv, 138 + sh + bv / 2, 66 + sh / 2);
             }
 
             /* Onsen Theme 1: Dark Hinoki Cedar Timber Framing Warm Translucent Shoji Paper Lattice */
@@ -357,13 +366,18 @@ static void gen_textures(e3d_t *e) {
                 }
             }
 
-            /* Onsen Theme 2: Traditional Curved Indigo-Charcoal Japanese Kawara Ceramic Roof Tiles */
+            /* Onsen Theme 2: Snow-Dusted Indigo-Charcoal Japanese Kawara Ceramic Roof Tiles */
             {
-                int krow = ((y & 7) == 0) ? -30 : (((y & 7) == 7) ? -14 : 10);
-                int krib = (((x + ((y & 8) ? 3 : 0)) & 5) == 0) ? 18 : -6;
+                int krow = ((y & 7) == 0) ? -28 : (((y & 7) == 7) ? -12 : 10);
+                int krib = (((x + ((y & 8) ? 3 : 0)) & 5) == 0) ? 16 : -6;
                 int kv = (int)(tex_hash(x >> 2, y >> 3, 271) & 11) - 5;
-                int kd = krow + krib + kv;
-                s_tex_bufs[TEX_ONSEN_ROOF][i] = sp_rgb565(56 + kd / 2, 66 + kd / 2, 82 + kd);
+                int snow_edge = 7 + (int)(tex_hash(x >> 2, 1, 277) & 3);
+                if (y < snow_edge) {
+                    s_tex_bufs[TEX_ONSEN_ROOF][i] = sp_rgb565(228 + kv, 236 + kv, 246 + kv / 2);
+                } else {
+                    int kd = krow + krib + kv;
+                    s_tex_bufs[TEX_ONSEN_ROOF][i] = sp_rgb565(56 + kd / 2, 68 + kd / 2, 86 + kd);
+                }
             }
 
             /* Medieval Theme 1: Half-Timbered Tudor Wattle-and-Daub Plaster w/ Dark Oak Cross-Bracing */
@@ -397,16 +411,19 @@ static void gen_textures(e3d_t *e) {
                 s_tex_bufs[TEX_MED_SLATE][i] = sp_rgb565(72 + sd / 2, 78 + sd / 2, 92 + sd);
             }
 
-            /* Egyptian / Middle East Theme 1: Carved Golden Sandstone Blocks w/ Turquoise Frieze Trim */
+            /* Egyptian / Middle East Theme 1: Carved Golden Sandstone Blocks w/ Refined Turquoise & Gold Lotus Frieze */
             {
-                bool frieze = (y >= 2 && y <= 5);
-                bool gem = frieze && (((x >> 2) & 1) == 0);
-                int brk_d = ((y & 7) == 0 || ((x + (y & 8 ? 8 : 0)) & 15) == 0) ? -22 : 6;
-                int dv = (int)(tex_hash((x + (y & 8 ? 8 : 0)) >> 4, y >> 3, 313) & 15) - 8;
-                if (frieze) {
-                    s_tex_bufs[TEX_DESERT_SANDSTONE][i] = gem ? sp_rgb565(46, 178, 186) : sp_rgb565(228, 186, 82);
+                bool frieze = (y >= 2 && y <= 4);
+                bool f_line = (y == 1 || y == 5);
+                bool lotus = frieze && ((x & 3) == 1 || (x & 3) == 2);
+                int brk_d = ((y & 7) == 0 || ((x + (y & 8 ? 8 : 0)) & 15) == 0) ? -22 : 5;
+                int dv = (int)(tex_hash((x + (y & 8 ? 8 : 0)) >> 4, y >> 3, 313) & 11) - 5;
+                if (f_line) {
+                    s_tex_bufs[TEX_DESERT_SANDSTONE][i] = sp_rgb565(156, 122, 68);
+                } else if (frieze) {
+                    s_tex_bufs[TEX_DESERT_SANDSTONE][i] = lotus ? sp_rgb565(52, 168, 168) : sp_rgb565(214, 174, 82);
                 } else {
-                    s_tex_bufs[TEX_DESERT_SANDSTONE][i] = sp_rgb565(222 + brk_d + dv, 188 + brk_d + dv / 2, 126 + brk_d / 2);
+                    s_tex_bufs[TEX_DESERT_SANDSTONE][i] = sp_rgb565(222 + brk_d + dv, 188 + brk_d + dv / 2, 128 + brk_d / 2);
                 }
             }
 
@@ -429,20 +446,20 @@ static void gen_textures(e3d_t *e) {
                     : sp_rgb565(104 + ridge + bv, 70 + ridge / 2 + bv / 2, 44 + ridge / 2);
             }
 
-            /* Questionable Patchwork Gnomish Space Station Hull (Mismatched Tin, Copper Patches & Rivets!) */
+            /* Cohesive Riveted Steel & Warm Copper Gnomish Space Station Hull (clean industrial plates!) */
             {
-                bool patch = ((x >= 16 && y < 16) || (x < 12 && y >= 18));
-                bool seam = (x == 0 || y == 0 || x == 16 || y == 16 || (x == 12 && y >= 18) || (y == 18 && x < 12));
-                bool riv = ((x & 7) == 2 && (y & 7) == 2);
-                int gv = (int)(tex_hash(x >> 2, y >> 2, 347) & 15) - 8;
+                bool patch = (x >= 16 && y < 16);
+                bool seam = (x == 0 || y == 0 || x == 16 || y == 16);
+                bool riv = ((x == 2 || x == 14 || x == 18 || x == 30) && (y == 2 || y == 14 || y == 18 || y == 30));
+                int gv = (int)(tex_hash(x >> 2, y >> 2, 347) & 9) - 4;
                 if (seam) {
-                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(46, 48, 56);
+                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(56, 54, 58);
                 } else if (riv) {
-                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(234, 198, 92);
+                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(212, 176, 98);
                 } else if (patch) {
-                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(166 + gv, 112 + gv / 2, 74 + gv / 2); /* Copper patch */
+                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(156 + gv, 112 + gv / 2, 82 + gv / 2); /* Warm copper plate */
                 } else {
-                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(118 + gv, 126 + gv, 138 + gv); /* Riveted tin plate */
+                    s_tex_bufs[TEX_GNOME_HULL][i] = sp_rgb565(126 + gv, 128 + gv, 134 + gv); /* Brushed steel plate */
                 }
             }
 
@@ -493,9 +510,130 @@ static void gen_textures(e3d_t *e) {
                 else if (lich) s_tex_bufs[TEX_TOMBSTONE][i] = sp_rgb565(84 + n1, 108 + n1, 78);
                 else           s_tex_bufs[TEX_TOMBSTONE][i] = sp_rgb565(142 + n0 / 2, 146 + n0 / 2, 148 + n0 / 2);
             }
+
+            /* Victorian Brass Clock Face (Clockwork Tower, Steam Arch & Guild Citadel!) */
+            {
+                int cx_f = x - 16, cy_f = y - 16;
+                int d2_f = cx_f * cx_f + cy_f * cy_f;
+                bool rim_o = (d2_f >= 165 && d2_f <= 235);
+                bool rim_i = (d2_f >= 140 && d2_f < 165);
+                bool tick  = (d2_f >= 100 && d2_f <= 135) &&
+                             (abs(cx_f) <= 1 || abs(cy_f) <= 1 || abs(abs(cx_f) - abs(cy_f)) <= 1);
+                bool hand_min = (cx_f >= -1 && cx_f <= 1 && cy_f <= 0 && cy_f >= -10);
+                bool hand_hr  = (cy_f >= -1 && cy_f <= 1 && cx_f >= 0 && cx_f <= 7);
+                bool hub      = (d2_f <= 4);
+                if (d2_f > 235) {
+                    s_tex_bufs[TEX_CLOCK_FACE][i] = sp_rgb565(142 + n1 / 2, 104 + n1 / 2, 52 + n1 / 3); /* Brass mount */
+                } else if (rim_o) {
+                    s_tex_bufs[TEX_CLOCK_FACE][i] = sp_rgb565(214, 168, 72); /* Bright brass bezel */
+                } else if (rim_i) {
+                    s_tex_bufs[TEX_CLOCK_FACE][i] = sp_rgb565(86, 62, 34); /* Inner shadow ring */
+                } else if (hub || hand_min || hand_hr || tick) {
+                    s_tex_bufs[TEX_CLOCK_FACE][i] = sp_rgb565(42, 32, 24); /* Wrought-iron hands & ticks */
+                } else {
+                    s_tex_bufs[TEX_CLOCK_FACE][i] = sp_rgb565(246 + n1 / 4, 238 + n1 / 4, 212 + n1 / 4); /* Warm ivory dial */
+                }
+            }
+
+            /* Clean Riveted Iron & Copper Rocket Hull (Gnome Aether Rocket!) */
+            {
+                bool band_r = (y == 0 || y == 15 || y == 16 || y == 31);
+                bool seam_v = (x == 0 || x == 16);
+                bool riv_r  = ((y == 2 || y == 13 || y == 18 || y == 29) && ((x & 3) == 2));
+                int rv_s = (int)(tex_hash(x >> 2, y >> 2, 401) & 9) - 4;
+                if (band_r)      s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(74, 62, 54);
+                else if (seam_v) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(82, 74, 68);
+                else if (riv_r)  s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(218, 174, 86);
+                else if (y < 16) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(146 + rv_s, 134 + rv_s, 126 + rv_s);
+                else             s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(168 + rv_s, 124 + rv_s, 88 + rv_s);
+            }
+
+            /* Carved Egyptian Obelisk Sandstone w/ Subtle Hieroglyph Rows */
+            {
+                bool border_o = (x < 3 || x >= 29);
+                bool row_sep  = ((y & 7) == 0);
+                bool glyph    = (!border_o && !row_sep && (y & 7) >= 2 && (y & 7) <= 5 &&
+                                 ((tex_hash(x >> 1, y >> 1, 419) & 3) == 0));
+                int ov = (int)(tex_hash(x >> 2, y >> 2, 421) & 11) - 5;
+                if (glyph)         s_tex_bufs[TEX_OBELISK_GLYPH][i] = sp_rgb565(166 + ov, 132 + ov / 2, 82 + ov / 2);
+                else if (row_sep)  s_tex_bufs[TEX_OBELISK_GLYPH][i] = sp_rgb565(184 + ov, 150 + ov / 2, 96 + ov / 2);
+                else if (border_o) s_tex_bufs[TEX_OBELISK_GLYPH][i] = sp_rgb565(204 + ov, 172 + ov / 2, 114 + ov / 2);
+                else               s_tex_bufs[TEX_OBELISK_GLYPH][i] = sp_rgb565(228 + ov, 196 + ov / 2, 136 + ov / 2);
+            }
+
+            /* Framed Timber & Parchment Quest Notice Board (Guild Kiosks!) */
+            {
+                bool frame = (x < 3 || x >= 29 || y < 3 || y >= 29);
+                bool note1 = (x >= 5 && x <= 14 && y >= 5 && y <= 15);
+                bool note2 = (x >= 17 && x <= 26 && y >= 6 && y <= 18);
+                bool note3 = (x >= 7 && x <= 18 && y >= 18 && y <= 26);
+                bool pin   = ((x == 9 && y == 6) || (x == 21 && y == 7) || (x == 12 && y == 19));
+                bool ink   = (note1 || note2 || note3) && ((y & 3) == 1) && ((x & 1) == 0) && x > 6 && x < 25;
+                if (frame)      s_tex_bufs[TEX_NOTICE_BOARD][i] = sp_rgb565(112 + grain / 2, 74 + grain / 2, 42);
+                else if (pin)   s_tex_bufs[TEX_NOTICE_BOARD][i] = sp_rgb565(208, 56, 48);
+                else if (ink)   s_tex_bufs[TEX_NOTICE_BOARD][i] = sp_rgb565(114, 92, 68);
+                else if (note1 || note2 || note3)
+                                s_tex_bufs[TEX_NOTICE_BOARD][i] = sp_rgb565(238 + n1 / 4, 224 + n1 / 4, 186 + n1 / 4);
+                else            s_tex_bufs[TEX_NOTICE_BOARD][i] = sp_rgb565(152 + n1 / 2, 114 + n1 / 2, 72 + n1 / 3);
+            }
         }
     }
+    sp_meshes_update_window_glow(NULL, 0.0f);
     sp_meshes_apply_theme(e, 0);
+}
+
+/* Dynamically warm up arched windows & Onsen shoji paper panes at dusk/night (0 extra tris, runs only on transition!) */
+void sp_meshes_update_window_glow(e3d_t *e, float night_amt) {
+    static int s_last_lvl = -1;
+    if (night_amt < 0.0f) night_amt = 0.0f;
+    if (night_amt > 1.0f) night_amt = 1.0f;
+    int lvl = (int)(night_amt * 7.0f + 0.5f);
+    if (lvl == s_last_lvl && e != NULL) return;
+    s_last_lvl = lvl;
+    float t = (float)lvl / 7.0f;
+
+    /* Day = cool sunlit leaded window glass; Dusk/Night = cozy glowing amber-gold panes! */
+    int gr = (int)(136.0f + (255.0f - 136.0f) * t);
+    int gg = (int)(164.0f + (204.0f - 164.0f) * t);
+    int gb = (int)(182.0f + ( 92.0f - 182.0f) * t);
+    int sr = (int)(238.0f + (255.0f - 238.0f) * t);
+    int sg = (int)(228.0f + (214.0f - 228.0f) * t);
+    int sb = (int)(202.0f + (122.0f - 202.0f) * t);
+
+    for (int y = 0; y < TEX_SZ; y++) {
+        for (int x = 0; x < TEX_SZ; x++) {
+            int i = y * TEX_SZ + x;
+            int dx = x - 16, dy = y - 10;
+            bool in_arch = (y >= 10 && x >= 4 && x <= 27 && y <= 28) || (y < 10 && dx * dx + dy * dy <= 12 * 12);
+            bool rim_arch = (!in_arch) && ((y >= 9 && x >= 2 && x <= 29 && y <= 30) || (y < 10 && dx * dx + dy * dy <= 14 * 14));
+            bool mullion = in_arch && (x == 15 || x == 16 || y == 14 || y == 21);
+            if (mullion) {
+                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(62, 46, 34);
+            } else if (in_arch) {
+                int vig = ((y - 16) * (y - 16)) / 14;
+                int cr = gr - vig, cg = gg - vig, cb = gb - vig / 2;
+                if (cr < 40) cr = 40;
+                if (cg < 36) cg = 36;
+                if (cb < 32) cb = 32;
+                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(cr, cg, cb);
+            } else if (rim_arch) {
+                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(132, 108, 76);
+            } else {
+                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(92, 68, 52);
+            }
+            /* Also warm Onsen Shoji paper panes at dusk/night! */
+            bool beam = (x < 3 || x >= 29 || y < 3 || y >= 29 || x == 15 || x == 16);
+            bool slat = (!beam) && ((x & 7) == 0 || (y & 7) == 0);
+            if (!beam && !slat) {
+                int n1 = (int)(tex_hash(x >> 1, y >> 1, 29) & 11) - 5;
+                s_tex_bufs[TEX_ONSEN_TIMBER][i] = sp_rgb565(sr + n1 / 2, sg + n1 / 2, sb + n1 / 2);
+            }
+        }
+    }
+    if (e) {
+        e3d_set_texture(e, TEX_WINDOW_WARM, s_tex_bufs[TEX_WINDOW_WARM], TEX_SZ);
+        e3d_set_texture(e, TEX_ONSEN_TIMBER, s_tex_bufs[TEX_ONSEN_TIMBER], TEX_SZ);
+    }
 }
 
 /* ── Dynamic Textured & Flat Box/Prism Mesh Builder ─────────────────────── */
@@ -1250,9 +1388,9 @@ static e3d_mesh *build_building(float w, float h, float d, uint8_t wall_tex, uin
     mb_roof_t(&b, -hw - 0.35f, h - 0.05f, -hd - 0.35f, hw + 0.35f, h + 2.0f, hd + 0.35f, rr, rg, rb, roof_tex);
     /* Textured Wooden Front Door facing +z */
     mb_box_t(&b, -0.75f, 0.35f, hd, 0.75f, 2.35f, hd + 0.14f, 92, 58, 34, TEX_WOOD_FLOOR, 64, 64, true);
-    /* Warm lit windows */
-    mb_box(&b, -hw + 0.6f, 1.2f, hd, -hw + 1.8f, 2.2f, hd + 0.12f, 252, 228, 138);
-    mb_box(&b,  hw - 1.8f, 1.2f, hd,  hw - 0.6f, 2.2f, hd + 0.12f, 252, 228, 138);
+    /* Warm mullioned windows (daytime glass -> cozy amber glow at dusk/night!) */
+    mb_box_t(&b, -hw + 0.6f, 1.2f, hd, -hw + 1.8f, 2.2f, hd + 0.12f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+    mb_box_t(&b,  hw - 1.8f, 1.2f, hd,  hw - 0.6f, 2.2f, hd + 0.12f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
     if (awning) {
         mb_box_t(&b, -hw + 0.3f, 2.35f, hd, hw - 0.3f, 2.65f, hd + 1.15f, 210, 74, 54, TEX_ROOF_RED, 128, 32, false);
     }
@@ -1387,12 +1525,12 @@ void sp_meshes_init(e3d_t *e) {
         /* Porch Railings left & right of front steps */
         mb_box(&b, -2.75f, 1.05f, 3.16f, -1.15f, 1.20f, 3.28f, 198, 212, 224);
         mb_box(&b,  1.15f, 1.05f, 3.16f,  2.75f, 1.20f, 3.28f, 198, 212, 224);
-        /* Painted Sea-Blue Front Door + Warm Lit Windows w/ Sky-Blue Shutters & Flowerboxes! */
+        /* Painted Sea-Blue Front Door + Warm Mullioned Windows w/ Sky-Blue Shutters & Flowerboxes! */
         mb_box_t(&b, -0.72f, 0.42f, 2.25f, 0.72f, 2.40f, 2.40f, 52, 112, 168, TEX_WOOD_FLOOR, 64, 64, true);
-        mb_box(&b, -2.25f, 1.32f, 2.25f, -1.25f, 2.28f, 2.38f, 254, 234, 152);
+        mb_box_t(&b, -2.25f, 1.32f, 2.25f, -1.25f, 2.28f, 2.38f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         mb_box(&b, -2.52f, 1.30f, 2.25f, -2.26f, 2.30f, 2.40f, 66, 134, 188); /* Left shutter */
         mb_box(&b, -1.24f, 1.30f, 2.25f, -0.98f, 2.30f, 2.40f, 66, 134, 188);
-        mb_box(&b,  1.25f, 1.32f, 2.25f,  2.25f, 2.28f, 2.38f, 254, 234, 152);
+        mb_box_t(&b,  1.25f, 1.32f, 2.25f,  2.25f, 2.28f, 2.38f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         mb_box(&b,  0.98f, 1.30f, 2.25f,  1.24f, 2.30f, 2.40f, 66, 134, 188);
         mb_box(&b,  2.26f, 1.30f, 2.25f,  2.52f, 2.30f, 2.40f, 66, 134, 188);
         /* Planter flowerboxes under front windows */
@@ -1417,12 +1555,12 @@ void sp_meshes_init(e3d_t *e) {
         /* Projecting Front Gable Dormer Window on Roof! */
         mb_box_t(&b, -0.95f, 3.65f, 1.55f, 0.95f, 4.95f, 2.95f, 152, 104, 62, TEX_TIMBER_WALL, 64, 48, false);
         mb_roof_t(&b, -1.15f, 4.90f, 1.45f, 1.15f, 5.65f, 3.18f, 186, 94, 58, TEX_TERRACOTTA);
-        mb_box(&b, -0.52f, 3.92f, 2.94f, 0.52f, 4.72f, 3.06f, 255, 224, 124);
+        mb_box_t(&b, -0.52f, 3.92f, 2.94f, 0.52f, 4.72f, 3.06f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         /* Heavy Oak Door + Timber Porch Hood + Ground Windows */
         mb_box_t(&b, -0.78f, 0.05f, 2.55f, 0.78f, 2.12f, 2.72f, 92, 56, 32, TEX_WOOD_FLOOR, 64, 64, true);
         mb_box_t(&b, -1.15f, 2.12f, 2.55f, 1.15f, 2.40f, 3.35f, 178, 86, 52, TEX_TERRACOTTA, 64, 32, false);
-        mb_box(&b, -2.35f, 0.95f, 2.55f, -1.35f, 1.85f, 2.68f, 255, 222, 126);
-        mb_box(&b,  1.35f, 0.95f, 2.55f,  2.35f, 1.85f, 2.68f, 255, 222, 126);
+        mb_box_t(&b, -2.35f, 0.95f, 2.55f, -1.35f, 1.85f, 2.68f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.35f, 0.95f, 2.55f,  2.35f, 1.85f, 2.68f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         /* Tall Rustic Stone Side Chimney on Left Wall */
         mb_box_t(&b, -3.55f, 0.0f, -0.85f, -2.75f, 6.65f, 0.55f, 124, 120, 122, TEX_STONE_WALL, 48, 160, true);
         g_mesh.house_chalet = mb_finish(&b, 20.0f);
@@ -1437,10 +1575,10 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -2.85f, 3.25f, -2.45f, 2.85f, 5.65f, 2.45f, 224, 214, 196, TEX_PLASTER_CREAM, 128, 64, true);
         mb_roof_t(&b, -3.25f, 5.60f, -2.85f, 3.25f, 7.65f, 2.85f, 138, 72, 54, TEX_ROOF_RED);
         mb_box_t(&b, -0.7f, 0.35f, 2.5f, 0.7f, 2.25f, 2.64f, 88, 56, 32, TEX_WOOD_FLOOR, 64, 64, true);
-        mb_box(&b, -2.2f, 1.2f, 2.5f, -1.2f, 2.1f, 2.62f, 252, 228, 140);
-        mb_box(&b,  1.2f, 1.2f, 2.5f,  2.2f, 2.1f, 2.62f, 252, 228, 140);
-        mb_box(&b, -2.1f, 3.9f, 2.45f, -0.9f, 4.9f, 2.58f, 252, 228, 140);
-        mb_box(&b,  0.9f, 3.9f, 2.45f,  2.1f, 4.9f, 2.58f, 252, 228, 140);
+        mb_box_t(&b, -2.2f, 1.2f, 2.5f, -1.2f, 2.1f, 2.62f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.2f, 1.2f, 2.5f,  2.2f, 2.1f, 2.62f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b, -2.1f, 3.9f, 2.45f, -0.9f, 4.9f, 2.58f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  0.9f, 3.9f, 2.45f,  2.1f, 4.9f, 2.58f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.townhome = mb_finish(&b, 20.0f);
     }
 
@@ -1476,8 +1614,8 @@ void sp_meshes_init(e3d_t *e) {
         /* Heavy Timber Double Door facing +Z + Awning + Iron Anvil Sign! */
         mb_box_t(&b, -0.95f, 0.45f, 2.80f, 0.95f, 2.55f, 2.96f, 84, 52, 30, TEX_WOOD_FLOOR, 64, 64, true);
         mb_box_t(&b, -3.2f, 2.60f, 2.80f, 3.2f, 2.90f, 3.90f, 96, 62, 38, TEX_TIMBER_WALL, 128, 32, false);
-        mb_box(&b, -2.6f, 1.3f, 2.80f, -1.4f, 2.2f, 2.94f, 255, 194, 88); /* Warm forge glow window */
-        mb_box(&b,  1.4f, 1.3f, 2.80f,  2.6f, 2.2f, 2.94f, 255, 194, 88);
+        mb_box_t(&b, -2.6f, 1.3f, 2.80f, -1.4f, 2.2f, 2.94f, 255, 232, 186, TEX_WINDOW_WARM, 63, 63, true); /* Warm forge glow window */
+        mb_box_t(&b,  1.4f, 1.3f, 2.80f,  2.6f, 2.2f, 2.94f, 255, 232, 186, TEX_WINDOW_WARM, 63, 63, true);
         /* Hanging Iron Anvil Emblem above Forge doorway */
         mb_box(&b, -0.65f, 3.05f, 2.88f, 0.65f, 3.45f, 3.12f, 58, 62, 74);
         mb_box(&b, -0.35f, 2.85f, 2.90f, 0.35f, 3.08f, 3.10f, 58, 62, 74);
@@ -1610,10 +1748,7 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -2.0f, 0.35f,  1.1f, -1.7f, 3.0f,  1.4f, 108, 72, 42, TEX_BARK, 32, 64, true);
         mb_box_t(&b,  1.7f, 0.35f,  1.1f,  2.0f, 3.0f,  1.4f, 108, 72, 42, TEX_BARK, 32, 64, true);
         mb_roof_t(&b, -2.5f, 2.95f, -1.9f, 2.5f, 4.1f, 1.9f, 46, 116, 198, TEX_ROOF_BLUE);
-        mb_box_t(&b, -1.5f, 1.1f, -1.1f, 1.5f, 2.5f, -0.85f, 188, 144, 88, TEX_WOOD_FLOOR, 64, 64, false);
-        mb_box(&b, -1.2f, 1.4f, -0.85f, -0.4f, 2.2f, -0.78f, 244, 236, 208);
-        mb_box(&b, -0.2f, 1.5f, -0.85f,  0.5f, 2.3f, -0.78f, 250, 224, 138);
-        mb_box(&b,  0.6f, 1.3f, -0.85f,  1.3f, 2.1f, -0.78f, 220, 242, 255);
+        mb_box_t(&b, -1.55f, 1.1f, -1.1f, 1.55f, 2.55f, -0.82f, 255, 255, 255, TEX_NOTICE_BOARD, 63, 63, false);
         g_mesh.kiosk = mb_finish(&b, 20.0f);
     }
 
@@ -2853,9 +2988,10 @@ void sp_meshes_init(e3d_t *e) {
             mb_box(&b, bx - 0.04f, 1.26f, 1.14f, bx + 0.04f, 2.55f, 1.22f, 218, 172, 70);
         }
         mb_box(&b, -1.42f, 2.52f, 1.10f, 1.42f, 2.72f, 1.28f, 202, 152, 56);
-        /* Copper-Patina Canopy Roof + Brass Finial + Glowing Warm Ticket Globe Lamp */
+        /* Copper-Patina Canopy Roof + Brass Finial + Station Clockface + Warm Ticket Globe Lamp */
         mb_box(&b, -1.95f, 2.72f, -1.45f, 1.95f, 3.05f, 1.62f,  72, 118, 104);
         mb_box(&b, -1.35f, 3.05f, -0.95f, 1.35f, 3.42f, 1.05f, 198, 148,  56);
+        mb_box_t(&b, -0.58f, 2.86f, 1.56f, 0.58f, 3.92f, 1.72f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
         mb_box(&b, -0.26f, 2.15f,  0.15f, 0.26f, 2.55f, 0.65f, 255, 232, 138); /* Warm interior globe */
         g_mesh.ticket_booth = mb_finish(&b, 20.0f);
     }
@@ -2979,214 +3115,207 @@ void sp_meshes_init(e3d_t *e) {
      * Riveted Victorian Brick, Verdigris Copper Roofs, Brass Gears, Amber Portholes & Steam Vents!
      * ══════════════════════════════════════════════════════════════════════════ */
     /* Helper lambda-style block builder via local static helper? Inline clean blocks! */
-    /* 1. Steampunk Cottage (Brick & Brass Townhome w/ Copper Roof, Side Cogwheel & Roof Pipe!) */
+        /* 1. Steampunk Cottage (Warm Victorian Brick & Brass Townhome w/ Verdigris Copper Roof & Mullioned Windows!) */
     {
         mb_t b; mb_init(&b, 220, 320);
-        mb_box_t(&b, -2.55f, 0.0f, -2.25f, 2.55f, 3.15f, 2.25f, 148, 96, 76, TEX_SP_BRICK, 96, 64, true);
-        mb_roof_t(&b, -2.85f, 3.10f, -2.55f, 2.85f, 5.25f, 2.55f, 76, 152, 138, TEX_SP_COPPER);
-        /* Brass archway door (+Z) + 2 glowing amber porthole windows */
-        mb_box_t(&b, -0.78f, 0.0f, 2.22f, 0.78f, 2.15f, 2.38f, 198, 148, 58, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -2.55f, 0.0f, -2.25f, 2.55f, 3.15f, 2.25f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_roof_t(&b, -2.85f, 3.10f, -2.55f, 2.85f, 5.25f, 2.55f, 216, 238, 232, TEX_SP_COPPER);
+        /* Brass archway door (+Z) + 2 mullioned arched windows */
+        mb_box_t(&b, -0.78f, 0.0f, 2.22f, 0.78f, 2.15f, 2.38f, 228, 204, 152, TEX_SP_BRASS, 32, 48, true);
         mb_box(&b, -0.58f, 0.0f, 2.36f, 0.58f, 1.96f, 2.42f, 64, 42, 28);
-        mb_box(&b, -2.05f, 1.35f, 2.24f, -1.25f, 2.15f, 2.36f, 255, 196, 86);
-        mb_box(&b,  1.25f, 1.35f, 2.24f,  2.05f, 2.15f, 2.36f, 255, 196, 86);
-        /* Roof Brass Steam Vent Chimney & Wall Cogwheel */
-        mb_box_t(&b, 1.45f, 3.80f, -1.15f, 2.05f, 6.15f, -0.55f, 206, 154, 62, TEX_SP_BRASS, 32, 64, true);
+        mb_box_t(&b, -2.05f, 1.25f, 2.24f, -1.20f, 2.20f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.20f, 1.25f, 2.24f,  2.05f, 2.20f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        /* Roof Brass Steam Vent Chimney */
+        mb_box_t(&b, 1.45f, 3.80f, -1.15f, 2.05f, 6.15f, -0.55f, 228, 206, 156, TEX_SP_BRASS, 32, 64, true);
         mb_box(&b, 1.32f, 5.95f, -1.28f, 2.18f, 6.28f, -0.42f, 232, 182, 74);
-        mb_box(&b, -2.72f, 1.50f, -0.65f, -2.52f, 2.75f, 0.65f, 212, 162, 64); /* Brass side cog */
         g_mesh.sp_cottage = mb_finish(&b, 20.0f);
     }
 
     /* 2. Steampunk Coastal Manor (Copper-Domed Brass & Brick Residence w/ Covered Brass Porch!) */
     {
         mb_t b; mb_init(&b, 240, 340);
-        mb_box_t(&b, -2.95f, 0.0f, -2.45f, 2.95f, 0.42f, 3.35f, 96, 94, 102, TEX_STONE_WALL, 64, 16, true);
-        mb_box_t(&b, -2.85f, 0.42f, -2.35f, 2.85f, 3.65f, 2.25f, 146, 96, 78, TEX_SP_BRICK, 96, 64, true);
-        mb_box_t(&b, -3.15f, 3.55f, -2.65f, 3.15f, 4.10f, 3.45f, 76, 152, 138, TEX_SP_COPPER, 96, 32, false);
+        mb_box_t(&b, -2.95f, 0.0f, -2.45f, 2.95f, 0.42f, 3.35f, 126, 124, 132, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -2.85f, 0.42f, -2.35f, 2.85f, 3.65f, 2.25f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -3.15f, 3.55f, -2.65f, 3.15f, 4.10f, 3.45f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
         /* Steampunk Copper Barrel Dome Crown */
-        mb_box_t(&b, -2.25f, 4.10f, -1.75f, 2.25f, 5.35f, 1.75f, 76, 152, 138, TEX_SP_COPPER, 64, 48, true);
-        mb_box_t(&b, -1.15f, 5.35f, -0.85f, 1.15f, 6.05f, 0.85f, 212, 162, 62, TEX_SP_BRASS, 32, 32, true);
-        /* Brass porch columns + brass door + glowing amber portholes */
+        mb_box_t(&b, -2.25f, 4.10f, -1.75f, 2.25f, 5.35f, 1.75f, 216, 238, 232, TEX_SP_COPPER, 64, 48, true);
+        mb_box_t(&b, -1.15f, 5.35f, -0.85f, 1.15f, 6.05f, 0.85f, 228, 204, 154, TEX_SP_BRASS, 32, 32, true);
+        /* Brass porch columns + brass door + mullioned windows */
         mb_box(&b, -2.80f, 0.42f, 3.00f, -2.52f, 3.55f, 3.28f, 206, 156, 58);
         mb_box(&b,  2.52f, 0.42f, 3.00f,  2.80f, 3.55f, 3.28f, 206, 156, 58);
-        mb_box_t(&b, -0.78f, 0.42f, 2.22f, 0.78f, 2.45f, 2.38f, 204, 154, 58, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b, -2.20f, 1.65f, 2.24f, -1.30f, 2.55f, 2.36f, 255, 202, 92);
-        mb_box(&b,  1.30f, 1.65f, 2.24f,  2.20f, 2.55f, 2.36f, 255, 202, 92);
+        mb_box_t(&b, -0.78f, 0.42f, 2.22f, 0.78f, 2.45f, 2.38f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -2.20f, 1.55f, 2.24f, -1.25f, 2.55f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.25f, 1.55f, 2.24f,  2.20f, 2.55f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_house_coastal = mb_finish(&b, 20.0f);
     }
 
-    /* 3. Steampunk Clockwork Chalet (Tall Brick & Riveted Brass Workshop-House w/ Giant Wall Gear!) */
+    /* 3. Steampunk Clockwork Chalet (Tall Brick & Burnished Brass Workshop-House w/ Gable Clockface!) */
     {
         mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -2.85f, 0.00f, -2.55f, 2.85f, 2.25f, 2.55f, 146, 94, 74, TEX_SP_BRICK, 96, 48, true);
-        mb_box_t(&b, -3.02f, 2.25f, -2.68f, 3.02f, 3.95f, 2.68f, 204, 154, 62, TEX_SP_BRASS, 96, 48, true);
-        mb_roof_t(&b, -3.35f, 3.90f, -2.98f, 3.35f, 6.45f, 2.98f, 76, 152, 138, TEX_SP_COPPER);
-        /* Tall Brass Industrial Smokestack + Front Gear + Door + Glowing Amber Windows */
-        mb_box_t(&b, -3.55f, 0.00f, -0.85f, -2.75f, 7.15f, 0.55f, 72, 74, 82, TEX_CASTLE_WALL, 32, 96, true);
+        mb_box_t(&b, -2.85f, 0.00f, -2.55f, 2.85f, 2.25f, 2.55f, 238, 224, 214, TEX_SP_BRICK, 96, 48, true);
+        mb_box_t(&b, -3.02f, 2.25f, -2.68f, 3.02f, 3.95f, 2.68f, 228, 206, 158, TEX_SP_BRASS, 96, 48, true);
+        mb_roof_t(&b, -3.35f, 3.90f, -2.98f, 3.35f, 6.45f, 2.98f, 216, 238, 232, TEX_SP_COPPER);
+        /* Tall Industrial Smokestack + Gable Clockface + Door + Mullioned Windows */
+        mb_box_t(&b, -3.55f, 0.00f, -0.85f, -2.75f, 7.15f, 0.55f, 88, 90, 98, TEX_CASTLE_WALL, 32, 96, true);
         mb_box(&b, -3.68f, 6.85f, -0.98f, -2.62f, 7.30f, 0.68f, 224, 172, 68);
-        mb_box_t(&b, -0.78f, 0.00f, 2.52f, 0.78f, 2.12f, 2.68f, 206, 156, 62, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b, -2.25f, 2.65f, 2.66f, -1.25f, 3.45f, 2.78f, 255, 198, 86);
-        mb_box(&b,  1.25f, 2.65f, 2.66f,  2.25f, 3.45f, 2.78f, 255, 198, 86);
-        mb_box(&b, -0.58f, 4.35f, 2.68f,  0.58f, 5.45f, 2.86f, 224, 174, 68); /* Gable clock/gear crest */
+        mb_box_t(&b, -0.78f, 0.00f, 2.52f, 0.78f, 2.12f, 2.68f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -2.25f, 2.60f, 2.66f, -1.25f, 3.55f, 2.78f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.25f, 2.60f, 2.66f,  2.25f, 3.55f, 2.78f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b, -0.58f, 4.35f, 2.68f,  0.58f, 5.45f, 2.82f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
         g_mesh.sp_house_chalet = mb_finish(&b, 20.0f);
     }
 
     /* 4. Steampunk Coffee Shop ("The Brass Kettle" — Rooftop Brass Espresso Boiler + Copper Awning!) */
     {
         mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -3.40f, 0.0f, -2.60f, 3.40f, 3.65f, 2.60f, 148, 94, 72, TEX_SP_BRICK, 96, 64, true);
-        mb_box_t(&b, -3.65f, 3.60f, -2.85f, 3.65f, 4.35f, 2.85f, 76, 152, 138, TEX_SP_COPPER, 96, 32, false);
+        mb_box_t(&b, -3.40f, 0.0f, -2.60f, 3.40f, 3.65f, 2.60f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -3.65f, 3.60f, -2.85f, 3.65f, 4.35f, 2.85f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
         /* Giant Rooftop Burnished Brass Steam-Kettle Tank & Chimney! */
-        mb_box_t(&b, -1.65f, 4.35f, -1.25f, 1.65f, 6.25f, 1.25f, 214, 164, 64, TEX_SP_BRASS, 64, 48, true);
+        mb_box_t(&b, -1.65f, 4.35f, -1.25f, 1.65f, 6.25f, 1.25f, 232, 210, 160, TEX_SP_BRASS, 64, 48, true);
         mb_box(&b, -0.42f, 6.25f, -0.42f, 0.42f, 7.25f, 0.42f, 74, 148, 134);
-        /* Copper Awning + Warm Glowing Cafe Windows + Door */
-        mb_box_t(&b, -3.55f, 2.45f, 2.60f, 3.55f, 2.88f, 3.75f, 76, 152, 138, TEX_SP_COPPER, 96, 32, false);
-        mb_box_t(&b, -0.82f, 0.0f, 2.58f, 0.82f, 2.25f, 2.74f, 206, 156, 62, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b, -2.85f, 1.15f, 2.60f, -1.35f, 2.20f, 2.72f, 255, 208, 96);
-        mb_box(&b,  1.35f, 1.15f, 2.60f,  2.85f, 2.20f, 2.72f, 255, 208, 96);
+        /* Copper Awning + Warm Mullioned Cafe Windows + Door */
+        mb_box_t(&b, -3.55f, 2.45f, 2.60f, 3.55f, 2.88f, 3.75f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
+        mb_box_t(&b, -0.82f, 0.0f, 2.58f, 0.82f, 2.25f, 2.74f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -2.85f, 1.15f, 2.60f, -1.35f, 2.25f, 2.72f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.35f, 1.15f, 2.60f,  2.85f, 2.25f, 2.72f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_coffee_shop = mb_finish(&b, 20.0f);
     }
 
-    /* 5. Steampunk General Shop ("Cogsworth & Co. Emporium" — Wide Brick/Brass + Rooftop Gear Sign!) */
+    /* 5. Steampunk General Shop ("Cogsworth & Co. Emporium" — Clean Brick/Brass + Sleek Clock Medallion!) */
     {
         mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -3.55f, 0.0f, -2.65f, 3.55f, 3.85f, 2.65f, 142, 92, 74, TEX_SP_BRICK, 96, 64, true);
-        mb_roof_t(&b, -3.85f, 3.80f, -2.95f, 3.85f, 5.85f, 2.95f, 76, 152, 138, TEX_SP_COPPER);
-        /* Rooftop Giant Brass Gear Emblem Signboard */
-        mb_box_t(&b, -1.25f, 4.45f, 2.55f, 1.25f, 6.45f, 2.92f, 218, 168, 66, TEX_SP_BRASS, 48, 48, false);
-        mb_box(&b, -1.55f, 5.20f, 2.60f, 1.55f, 5.70f, 2.88f, 202, 152, 56);
-        mb_box(&b, -0.35f, 5.10f, 2.86f, 0.35f, 5.80f, 3.00f, 54, 52, 58);
-        mb_box_t(&b, -0.85f, 0.0f, 2.62f, 0.85f, 2.35f, 2.78f, 206, 156, 62, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b, -3.05f, 1.10f, 2.64f, -1.45f, 2.45f, 2.76f, 255, 204, 92);
-        mb_box(&b,  1.45f, 1.10f, 2.64f,  3.05f, 2.45f, 2.76f, 255, 204, 92);
+        mb_box_t(&b, -3.55f, 0.0f, -2.65f, 3.55f, 3.85f, 2.65f, 236, 222, 212, TEX_SP_BRICK, 96, 64, true);
+        mb_roof_t(&b, -3.85f, 3.80f, -2.95f, 3.85f, 5.85f, 2.95f, 216, 238, 232, TEX_SP_COPPER);
+        /* Clean Brass Gable Medallion Signboard (de-cluttered!) */
+        mb_box_t(&b, -0.95f, 4.15f, 2.62f, 0.95f, 5.75f, 2.84f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -0.85f, 0.0f, 2.62f, 0.85f, 2.35f, 2.78f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -3.05f, 1.10f, 2.64f, -1.45f, 2.45f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.45f, 1.10f, 2.64f,  3.05f, 2.45f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_gen_shop = mb_finish(&b, 20.0f);
     }
 
-    /* 6. Steampunk 2-Story Inn ("The Copper Boiler Inn" — Twin Chimneys + Brass Balcony!) */
+    /* 6. Steampunk 2-Story Inn ("The Copper Boiler Inn" — Twin Chimneys + Warm Mullioned Windows!) */
     {
         mb_t b; mb_init(&b, 280, 380);
-        mb_box_t(&b, -4.15f, 0.0f, -3.15f, 4.15f, 3.15f, 3.15f, 146, 94, 74, TEX_SP_BRICK, 128, 64, true);
-        mb_box_t(&b, -4.32f, 3.15f, -3.32f, 4.32f, 5.65f, 3.32f, 198, 148, 60, TEX_SP_BRASS, 128, 48, true);
-        mb_roof_t(&b, -4.60f, 5.60f, -3.60f, 4.60f, 7.85f, 3.60f, 76, 152, 138, TEX_SP_COPPER);
+        mb_box_t(&b, -4.15f, 0.0f, -3.15f, 4.15f, 3.15f, 3.15f, 238, 224, 214, TEX_SP_BRICK, 128, 64, true);
+        mb_box_t(&b, -4.32f, 3.15f, -3.32f, 4.32f, 5.65f, 3.32f, 228, 206, 158, TEX_SP_BRASS, 128, 48, true);
+        mb_roof_t(&b, -4.60f, 5.60f, -3.60f, 4.60f, 7.85f, 3.60f, 216, 238, 232, TEX_SP_COPPER);
         /* Twin Brass Boiler Smokestacks */
-        mb_box_t(&b, -3.45f, 6.20f, -1.25f, -2.75f, 8.65f, -0.55f, 212, 162, 62, TEX_SP_BRASS, 32, 64, true);
-        mb_box_t(&b,  2.75f, 6.20f, -1.25f,  3.45f, 8.65f, -0.55f, 212, 162, 62, TEX_SP_BRASS, 32, 64, true);
-        /* Glowing Amber Inn Windows & Archway Door */
-        mb_box_t(&b, -0.95f, 0.0f, 3.12f, 0.95f, 2.45f, 3.30f, 208, 158, 62, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -3.45f, 6.20f, -1.25f, -2.75f, 8.65f, -0.55f, 228, 206, 158, TEX_SP_BRASS, 32, 64, true);
+        mb_box_t(&b,  2.75f, 6.20f, -1.25f,  3.45f, 8.65f, -0.55f, 228, 206, 158, TEX_SP_BRASS, 32, 64, true);
+        /* Mullioned Inn Windows & Archway Door */
+        mb_box_t(&b, -0.95f, 0.0f, 3.12f, 0.95f, 2.45f, 3.30f, 228, 206, 158, TEX_SP_BRASS, 32, 48, true);
         for (int wx = -1; wx <= 1; wx += 2) {
-            mb_box(&b, (float)wx * 2.65f - 0.65f, 1.25f, 3.14f, (float)wx * 2.65f + 0.65f, 2.35f, 3.26f, 255, 206, 92);
-            mb_box(&b, (float)wx * 2.65f - 0.65f, 3.85f, 3.30f, (float)wx * 2.65f + 0.65f, 4.95f, 3.42f, 255, 206, 92);
+            mb_box_t(&b, (float)wx * 2.65f - 0.65f, 1.25f, 3.14f, (float)wx * 2.65f + 0.65f, 2.35f, 3.26f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b, (float)wx * 2.65f - 0.65f, 3.85f, 3.30f, (float)wx * 2.65f + 0.65f, 4.95f, 3.42f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         }
-        mb_box(&b, -0.65f, 3.85f, 3.30f, 0.65f, 4.95f, 3.42f, 255, 224, 112);
+        mb_box_t(&b, -0.65f, 3.85f, 3.30f, 0.65f, 4.95f, 3.42f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_inn_ext = mb_finish(&b, 20.0f);
     }
 
     /* 7. Steampunk Forge & Steam Foundry (Heavy Iron-Clad Furnace + Colossal Brass Stack!) */
     {
         mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -3.55f, 0.0f, -2.85f, 3.55f, 3.95f, 2.85f, 94, 88, 92, TEX_CASTLE_WALL, 96, 64, true);
-        mb_roof_t(&b, -3.85f, 3.90f, -3.15f, 3.85f, 5.95f, 3.15f, 198, 148, 58, TEX_SP_BRASS);
+        mb_box_t(&b, -3.55f, 0.0f, -2.85f, 3.55f, 3.95f, 2.85f, 108, 102, 108, TEX_CASTLE_WALL, 96, 64, true);
+        mb_roof_t(&b, -3.85f, 3.90f, -3.15f, 3.85f, 5.95f, 3.15f, 228, 204, 154, TEX_SP_BRASS);
         /* Colossal Steampunk Furnace Boiler Tower on Left */
-        mb_box_t(&b, -4.55f, 0.0f, -1.65f, -3.25f, 7.65f, 1.45f, 128, 78, 62, TEX_SP_BRICK, 48, 96, true);
+        mb_box_t(&b, -4.55f, 0.0f, -1.65f, -3.25f, 7.65f, 1.45f, 224, 208, 198, TEX_SP_BRICK, 48, 96, true);
         mb_box(&b, -4.70f, 7.35f, -1.78f, -3.10f, 7.85f, 1.58f, 224, 174, 68);
         mb_box(&b, -4.62f, 0.75f, -0.75f, -4.46f, 2.05f, 0.75f, 255, 134, 42); /* Roaring firebox glow! */
-        mb_box_t(&b, -0.95f, 0.0f, 2.82f, 0.95f, 2.55f, 3.00f, 212, 162, 62, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b,  1.45f, 1.45f, 2.84f, 2.75f, 2.55f, 2.98f, 255, 164, 58);
+        mb_box_t(&b, -0.95f, 0.0f, 2.82f, 0.95f, 2.55f, 3.00f, 228, 206, 158, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b,  1.45f, 1.45f, 2.84f, 2.75f, 2.55f, 2.98f, 255, 228, 178, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_forge = mb_finish(&b, 20.0f);
     }
 
-    /* 8. Steampunk Grand Merchants' & Inventors' Guild Hall (Copper Dome + Brass Clockface + Pillars!) */
+    /* 8. Steampunk Grand Merchants' & Inventors' Guild Hall (Copper Dome + Victorian Clockface + Pillars!) */
     {
         mb_t b; mb_init(&b, 300, 420);
-        mb_box_t(&b, -5.10f, 0.0f, -3.50f, 5.10f, 4.45f, 3.50f, 144, 92, 74, TEX_SP_BRICK, 128, 64, true);
-        mb_box_t(&b, -5.35f, 4.40f, -3.75f, 5.35f, 4.95f, 3.75f, 206, 156, 62, TEX_SP_BRASS, 128, 16, false);
+        mb_box_t(&b, -5.10f, 0.0f, -3.50f, 5.10f, 4.45f, 3.50f, 236, 222, 212, TEX_SP_BRICK, 128, 64, true);
+        mb_box_t(&b, -5.35f, 4.40f, -3.75f, 5.35f, 4.95f, 3.75f, 228, 206, 158, TEX_SP_BRASS, 128, 16, false);
         /* Grand Steampunk Verdigris Copper Dome & Brass Spire */
-        mb_box_t(&b, -3.35f, 4.95f, -2.45f, 3.35f, 6.65f, 2.45f, 76, 152, 138, TEX_SP_COPPER, 96, 48, true);
-        mb_box_t(&b, -2.05f, 6.65f, -1.55f, 2.05f, 7.65f, 1.55f, 76, 152, 138, TEX_SP_COPPER, 64, 32, true);
+        mb_box_t(&b, -3.35f, 4.95f, -2.45f, 3.35f, 6.65f, 2.45f, 216, 238, 232, TEX_SP_COPPER, 96, 48, true);
+        mb_box_t(&b, -2.05f, 6.65f, -1.55f, 2.05f, 7.65f, 1.55f, 216, 238, 232, TEX_SP_COPPER, 64, 32, true);
         mb_box(&b, -0.18f, 7.65f, -0.18f, 0.18f, 9.25f, 0.18f, 232, 182, 72);
-        /* 4 Front Brass Columns + Glowing Guild Clockface Crest */
+        /* 4 Front Brass Columns + Crisp Victorian Clockface Crest */
         for (int k = 0; k < 4; k++) {
             float cx_p = -4.20f + (float)k * 2.80f;
-            mb_box_t(&b, cx_p - 0.34f, 0.0f, 3.45f, cx_p + 0.34f, 4.45f, 4.10f, 208, 158, 62, TEX_SP_BRASS, 32, 64, true);
+            mb_box_t(&b, cx_p - 0.34f, 0.0f, 3.45f, cx_p + 0.34f, 4.45f, 4.10f, 228, 206, 158, TEX_SP_BRASS, 32, 64, true);
         }
-        mb_box(&b, -1.15f, 5.15f, 2.42f, 1.15f, 6.95f, 2.65f, 255, 224, 118); /* Glowing clockface! */
-        mb_box(&b, -0.08f, 6.00f, 2.62f, 0.08f, 6.75f, 2.70f,  42,  34,  28);
-        mb_box(&b, -0.05f, 5.96f, 2.62f, 0.65f, 6.12f, 2.70f,  42,  34,  28);
-        mb_box_t(&b, -1.10f, 0.0f, 3.48f, 1.10f, 2.85f, 3.66f, 204, 154, 58, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -1.10f, 5.05f, 2.42f, 1.10f, 6.95f, 2.65f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -1.10f, 0.0f, 3.48f, 1.10f, 2.85f, 3.66f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
         g_mesh.sp_guild_hall = mb_finish(&b, 20.0f);
     }
 
-    /* 9. Steampunk Mission & Dispatch Kiosk (Copper-Domed Brass Pneumatic Booth!) */
+    /* 9. Steampunk Mission & Dispatch Kiosk (Copper-Domed Brass Pneumatic Booth w/ Notice Board!) */
     {
         mb_t b; mb_init(&b, 180, 260);
-        mb_box_t(&b, -2.05f, 0.0f, -1.55f, 2.05f, 1.25f, 1.55f, 146, 94, 74, TEX_SP_BRICK, 64, 32, true);
-        mb_box_t(&b, -1.95f, 1.25f, -1.45f, -1.65f, 3.15f, -1.15f, 212, 162, 62, TEX_SP_BRASS, 16, 48, true);
-        mb_box_t(&b,  1.65f, 1.25f, -1.45f,  1.95f, 3.15f, -1.15f, 212, 162, 62, TEX_SP_BRASS, 16, 48, true);
-        mb_box_t(&b, -1.95f, 1.25f,  1.15f, -1.65f, 3.15f,  1.45f, 212, 162, 62, TEX_SP_BRASS, 16, 48, true);
-        mb_box_t(&b,  1.65f, 1.25f,  1.15f,  1.95f, 3.15f,  1.45f, 212, 162, 62, TEX_SP_BRASS, 16, 48, true);
-        mb_box_t(&b, -2.35f, 3.10f, -1.85f, 2.35f, 3.75f, 1.85f, 76, 152, 138, TEX_SP_COPPER, 64, 32, false);
+        mb_box_t(&b, -2.05f, 0.0f, -1.55f, 2.05f, 1.25f, 1.55f, 238, 224, 214, TEX_SP_BRICK, 64, 32, true);
+        mb_box_t(&b, -1.95f, 1.25f, -1.45f, -1.65f, 3.15f, -1.15f, 228, 206, 158, TEX_SP_BRASS, 16, 48, true);
+        mb_box_t(&b,  1.65f, 1.25f, -1.45f,  1.95f, 3.15f, -1.15f, 228, 206, 158, TEX_SP_BRASS, 16, 48, true);
+        mb_box_t(&b, -1.95f, 1.25f,  1.15f, -1.65f, 3.15f,  1.45f, 228, 206, 158, TEX_SP_BRASS, 16, 48, true);
+        mb_box_t(&b,  1.65f, 1.25f,  1.15f,  1.95f, 3.15f,  1.45f, 228, 206, 158, TEX_SP_BRASS, 16, 48, true);
+        mb_box_t(&b, -2.35f, 3.10f, -1.85f, 2.35f, 3.75f, 1.85f, 216, 238, 232, TEX_SP_COPPER, 64, 32, false);
         mb_box(&b, -1.15f, 3.75f, -0.85f, 1.15f, 4.45f, 0.85f, 214, 164, 64);
-        mb_box(&b, -0.95f, 1.45f, -0.25f, 0.95f, 2.75f, 0.25f, 255, 224, 118); /* Glowing dispatch board */
+        mb_box_t(&b, -1.05f, 1.40f, -0.22f, 1.05f, 2.80f, 0.22f, 255, 255, 255, TEX_NOTICE_BOARD, 63, 63, false);
         g_mesh.sp_kiosk = mb_finish(&b, 20.0f);
     }
 
     /* 10. Steampunk Barn/Stables, Shed & 2-Story Townhome */
     {
         mb_t b; mb_init(&b, 200, 280);
-        mb_box_t(&b, -3.45f, 0.0f, -2.85f, 3.45f, 3.65f, 2.85f, 138, 84, 68, TEX_SP_BRICK, 96, 64, true);
-        mb_roof_t(&b, -3.75f, 3.60f, -3.15f, 3.75f, 6.05f, 3.15f, 76, 152, 138, TEX_SP_COPPER);
-        mb_box_t(&b, -1.35f, 0.0f, 2.82f, 1.35f, 2.65f, 3.00f, 204, 154, 58, TEX_SP_BRASS, 48, 48, true);
-        mb_box(&b, -0.65f, 3.95f, 2.84f, 0.65f, 4.95f, 3.00f, 255, 206, 92);
+        mb_box_t(&b, -3.45f, 0.0f, -2.85f, 3.45f, 3.65f, 2.85f, 236, 220, 210, TEX_SP_BRICK, 96, 64, true);
+        mb_roof_t(&b, -3.75f, 3.60f, -3.15f, 3.75f, 6.05f, 3.15f, 216, 238, 232, TEX_SP_COPPER);
+        mb_box_t(&b, -1.35f, 0.0f, 2.82f, 1.35f, 2.65f, 3.00f, 228, 204, 154, TEX_SP_BRASS, 48, 48, true);
+        mb_box_t(&b, -0.65f, 3.95f, 2.84f, 0.65f, 4.95f, 3.00f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_barn = mb_finish(&b, 20.0f);
     }
     {
         mb_t b; mb_init(&b, 160, 220);
-        mb_box_t(&b, -1.95f, 0.0f, -1.75f, 1.95f, 2.75f, 1.75f, 146, 94, 74, TEX_SP_BRICK, 64, 48, true);
-        mb_roof_t(&b, -2.20f, 2.70f, -2.00f, 2.20f, 4.15f, 2.00f, 76, 152, 138, TEX_SP_COPPER);
-        mb_box_t(&b, -0.65f, 0.0f, 1.72f, 0.65f, 1.95f, 1.88f, 206, 156, 62, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -1.95f, 0.0f, -1.75f, 1.95f, 2.75f, 1.75f, 238, 224, 214, TEX_SP_BRICK, 64, 48, true);
+        mb_roof_t(&b, -2.20f, 2.70f, -2.00f, 2.20f, 4.15f, 2.00f, 216, 238, 232, TEX_SP_COPPER);
+        mb_box_t(&b, -0.65f, 0.0f, 1.72f, 0.65f, 1.95f, 1.88f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
         mb_box(&b, 1.15f, 3.15f, -0.65f, 1.65f, 4.85f, -0.15f, 212, 162, 62);
         g_mesh.sp_shed = mb_finish(&b, 20.0f);
     }
     {
         mb_t b; mb_init(&b, 240, 340);
-        mb_box_t(&b, -2.95f, 0.0f, -2.65f, 2.95f, 3.10f, 2.65f, 146, 94, 74, TEX_SP_BRICK, 96, 64, true);
-        mb_box_t(&b, -3.12f, 3.10f, -2.78f, 3.12f, 5.75f, 2.78f, 204, 154, 62, TEX_SP_BRASS, 96, 48, true);
-        mb_roof_t(&b, -3.40f, 5.70f, -3.05f, 3.40f, 7.65f, 3.05f, 76, 152, 138, TEX_SP_COPPER);
-        mb_box_t(&b, -0.78f, 0.0f, 2.62f, 0.78f, 2.15f, 2.78f, 206, 156, 62, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b, -2.15f, 3.85f, 2.76f, -1.15f, 4.95f, 2.88f, 255, 206, 92);
-        mb_box(&b,  1.15f, 3.85f, 2.76f,  2.15f, 4.95f, 2.88f, 255, 206, 92);
+        mb_box_t(&b, -2.95f, 0.0f, -2.65f, 2.95f, 3.10f, 2.65f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -3.12f, 3.10f, -2.78f, 3.12f, 5.75f, 2.78f, 228, 206, 158, TEX_SP_BRASS, 96, 48, true);
+        mb_roof_t(&b, -3.40f, 5.70f, -3.05f, 3.40f, 7.65f, 3.05f, 216, 238, 232, TEX_SP_COPPER);
+        mb_box_t(&b, -0.78f, 0.0f, 2.62f, 0.78f, 2.15f, 2.78f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -2.15f, 3.85f, 2.76f, -1.15f, 4.95f, 2.88f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.15f, 3.85f, 2.76f,  2.15f, 4.95f, 2.88f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_townhome = mb_finish(&b, 20.0f);
     }
 
     /* 11. Steampunk Grand Clockwork Citadel (variant==1 of PROP_CASTLE_KEEP!) */
     {
         mb_t b; mb_init(&b, 320, 440);
-        mb_box_t(&b, -6.20f, -0.50f, -5.20f, 6.20f, 6.40f, 5.20f, 138, 86, 68, TEX_SP_BRICK, 128, 64, true);
-        mb_box_t(&b, -6.48f, 6.25f, -5.48f, 6.48f, 6.75f, 5.48f, 208, 158, 62, TEX_SP_BRASS, 128, 16, true);
-        mb_box_t(&b, -4.15f, 6.40f, -3.25f, 4.15f, 10.40f, 3.25f, 198, 148, 60, TEX_SP_BRASS, 96, 64, true);
+        mb_box_t(&b, -6.20f, -0.50f, -5.20f, 6.20f, 6.40f, 5.20f, 236, 220, 210, TEX_SP_BRICK, 128, 64, true);
+        mb_box_t(&b, -6.48f, 6.25f, -5.48f, 6.48f, 6.75f, 5.48f, 228, 206, 158, TEX_SP_BRASS, 128, 16, true);
+        mb_box_t(&b, -4.15f, 6.40f, -3.25f, 4.15f, 10.40f, 3.25f, 228, 206, 158, TEX_SP_BRASS, 96, 64, true);
         /* Verdigris Copper Grand Dome over Citadel */
-        mb_box_t(&b, -4.45f, 10.35f, -3.55f, 4.45f, 11.55f, 3.55f, 76, 152, 138, TEX_SP_COPPER, 96, 32, true);
-        mb_box_t(&b, -3.15f, 11.55f, -2.45f, 3.15f, 12.65f, 2.45f, 76, 152, 138, TEX_SP_COPPER, 64, 32, true);
+        mb_box_t(&b, -4.45f, 10.35f, -3.55f, 4.45f, 11.55f, 3.55f, 216, 238, 232, TEX_SP_COPPER, 96, 32, true);
+        mb_box_t(&b, -3.15f, 11.55f, -2.45f, 3.15f, 12.65f, 2.45f, 216, 238, 232, TEX_SP_COPPER, 64, 32, true);
         /* Twin Flanking Brass Steam Spires */
         for (int s = -1; s <= 1; s += 2) {
             float sx = (float)s * 4.65f;
-            mb_box_t(&b, sx - 1.35f, 6.40f, -1.35f, sx + 1.35f, 11.60f, 1.35f, 146, 94, 74, TEX_SP_BRICK, 48, 64, true);
-            mb_box_t(&b, sx - 1.55f, 11.60f, -1.55f, sx + 1.55f, 12.80f, 1.55f, 76, 152, 138, TEX_SP_COPPER, 48, 32, true);
+            mb_box_t(&b, sx - 1.35f, 6.40f, -1.35f, sx + 1.35f, 11.60f, 1.35f, 236, 222, 212, TEX_SP_BRICK, 48, 64, true);
+            mb_box_t(&b, sx - 1.55f, 11.60f, -1.55f, sx + 1.55f, 12.80f, 1.55f, 216, 238, 232, TEX_SP_COPPER, 48, 32, true);
             mb_box(&b, sx - 0.42f, 12.80f, -0.42f, sx + 0.42f, 15.10f, 0.42f, 224, 174, 68);
         }
-        /* Giant Glowing Citadel Clockface & Grand Brass Double Doors (+Z) */
-        mb_box(&b, -1.75f, 7.20f, 3.22f, 1.75f, 9.85f, 3.42f, 255, 226, 118);
-        mb_box(&b, -0.12f, 8.50f, 3.40f, 0.12f, 9.60f, 3.48f,  42,  34,  28);
-        mb_box(&b, -0.08f, 8.42f, 3.40f, 0.95f, 8.64f, 3.48f,  42,  34,  28);
-        mb_box_t(&b, -1.85f, 0.0f, 5.16f, 1.85f, 3.85f, 5.42f, 212, 162, 62, TEX_SP_BRASS, 48, 48, true);
-        mb_box(&b, -4.45f, 2.25f, 5.18f, -3.35f, 4.15f, 5.30f, 255, 198, 86);
-        mb_box(&b,  3.35f, 2.25f, 5.18f,  4.45f, 4.15f, 5.30f, 255, 198, 86);
+        /* Giant Victorian Citadel Clockface & Grand Brass Double Doors (+Z) */
+        mb_box_t(&b, -1.65f, 7.15f, 3.22f, 1.65f, 9.95f, 3.42f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -1.85f, 0.0f, 5.16f, 1.85f, 3.85f, 5.42f, 228, 206, 158, TEX_SP_BRASS, 48, 48, true);
+        mb_box_t(&b, -4.45f, 2.25f, 5.18f, -3.35f, 4.15f, 5.30f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  3.35f, 2.25f, 5.18f,  4.45f, 4.15f, 5.30f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_castle_keep = mb_finish(&b, 20.0f);
     }
 
     /* 12. Steampunk Brass Gas-Lamp Post (variant == 1 of PROP_LANTERN!) */
     {
         mb_t b; mb_init(&b, 140, 200);
-        mb_prism_t(&b, 0.0f, 0.0f, 0.0f, 0.34f, 0.24f, 0.65f, 6, 178, 132, 52, TEX_SP_BRASS, 32, 32, true, false);
+        mb_prism_t(&b, 0.0f, 0.0f, 0.0f, 0.34f, 0.24f, 0.65f, 6, 218, 196, 148, TEX_SP_BRASS, 32, 32, true, false);
         mb_prism_t(&b, 0.0f, 0.65f, 0.0f, 0.14f, 0.11f, 3.25f, 6, 64, 62, 68, 0, 16, 64, true, true);
         mb_box(&b, -0.10f, 3.15f, -0.10f, 0.72f, 3.32f, 0.10f, 206, 156, 58); /* Brass goose-neck arm */
         mb_box(&b,  0.34f, 2.68f, -0.26f, 0.86f, 3.18f, 0.26f, 255, 224, 118); /* Glowing amber gas globe */
@@ -3200,19 +3329,17 @@ void sp_meshes_init(e3d_t *e) {
     /* 13. Central Steampunk Brass & Copper Clock Tower */
     {
         mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -2.25f, 0.0f, -2.25f, 2.25f, 2.40f, 2.25f, 102, 96, 102, TEX_STONE_WALL, 64, 48, true);
-        mb_box_t(&b, -1.85f, 2.40f, -1.85f, 1.85f, 7.80f, 1.85f, 146, 94, 74, TEX_SP_BRICK, 64, 96, true);
-        mb_box_t(&b, -2.08f, 7.60f, -2.08f, 2.08f, 10.60f, 2.08f, 206, 156, 62, TEX_SP_BRASS, 64, 64, true);
-        /* 4-Sided Glowing Amber Clock Faces + Dark Hands */
-        mb_box(&b, -1.25f, 8.05f,  2.06f, 1.25f, 10.15f,  2.18f, 255, 232, 138);
-        mb_box(&b, -1.25f, 8.05f, -2.18f, 1.25f, 10.15f, -2.06f, 255, 232, 138);
-        mb_box(&b,  2.06f, 8.05f, -1.25f, 2.18f, 10.15f,  1.25f, 255, 232, 138);
-        mb_box(&b, -2.18f, 8.05f, -1.25f,-2.06f, 10.15f,  1.25f, 255, 232, 138);
-        mb_box(&b, -0.09f, 9.05f,  2.16f, 0.09f, 9.95f,   2.24f,  38,  32,  26);
-        mb_box(&b, -0.06f, 8.98f,  2.16f, 0.78f, 9.16f,   2.24f,  38,  32,  26);
+        mb_box_t(&b, -2.25f, 0.0f, -2.25f, 2.25f, 2.40f, 2.25f, 132, 128, 134, TEX_STONE_WALL, 64, 48, true);
+        mb_box_t(&b, -1.85f, 2.40f, -1.85f, 1.85f, 7.80f, 1.85f, 238, 224, 214, TEX_SP_BRICK, 64, 96, true);
+        mb_box_t(&b, -2.08f, 7.60f, -2.08f, 2.08f, 10.60f, 2.08f, 228, 206, 158, TEX_SP_BRASS, 64, 64, true);
+        /* 4-Sided Crisp Victorian Clock Faces! */
+        mb_box_t(&b, -1.25f, 8.05f,  2.06f, 1.25f, 10.15f,  2.18f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -1.25f, 8.05f, -2.18f, 1.25f, 10.15f, -2.06f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b,  2.06f, 8.05f, -1.25f, 2.18f, 10.15f,  1.25f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -2.18f, 8.05f, -1.25f,-2.06f, 10.15f,  1.25f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
         /* Verdigris Copper Spire Dome & Brass Lightning Rod */
-        mb_box_t(&b, -2.25f, 10.60f, -2.25f, 2.25f, 11.45f, 2.25f, 76, 152, 138, TEX_SP_COPPER, 64, 32, true);
-        mb_box_t(&b, -1.45f, 11.45f, -1.45f, 1.45f, 12.55f, 1.45f, 76, 152, 138, TEX_SP_COPPER, 48, 32, true);
+        mb_box_t(&b, -2.25f, 10.60f, -2.25f, 2.25f, 11.45f, 2.25f, 216, 238, 232, TEX_SP_COPPER, 64, 32, true);
+        mb_box_t(&b, -1.45f, 11.45f, -1.45f, 1.45f, 12.55f, 1.45f, 216, 238, 232, TEX_SP_COPPER, 48, 32, true);
         mb_box(&b, -0.14f, 12.55f, -0.14f, 0.14f, 14.40f, 0.14f, 234, 186, 74);
         g_mesh.sp_clock_tower = mb_finish(&b, 20.0f);
     }
@@ -3220,28 +3347,30 @@ void sp_meshes_init(e3d_t *e) {
     /* 14. Interlocking Giant Brass Cogwheel Plaza Monument */
     {
         mb_t b; mb_init(&b, 200, 280);
-        mb_box_t(&b, -2.15f, 0.0f, -2.15f, 2.15f, 0.85f, 2.15f, 102, 98, 106, TEX_STONE_WALL, 64, 24, true);
-        mb_box_t(&b, -1.45f, 0.85f, -1.45f, 1.45f, 1.45f, 1.45f, 204, 154, 58, TEX_SP_BRASS, 48, 24, true);
+        mb_box_t(&b, -2.15f, 0.0f, -2.15f, 2.15f, 0.85f, 2.15f, 132, 128, 136, TEX_STONE_WALL, 64, 24, true);
+        mb_box_t(&b, -1.45f, 0.85f, -1.45f, 1.45f, 1.45f, 1.45f, 228, 204, 154, TEX_SP_BRASS, 48, 24, true);
         /* Main Vertical Giant Brass Cogwheel */
-        mb_box_t(&b, -1.65f, 1.55f, -0.26f, 1.65f, 4.85f, 0.26f, 218, 168, 66, TEX_SP_BRASS, 48, 48, false);
+        mb_box_t(&b, -1.65f, 1.55f, -0.26f, 1.65f, 4.85f, 0.26f, 232, 208, 158, TEX_SP_BRASS, 48, 48, false);
         mb_box(&b, -2.05f, 2.85f, -0.28f, 2.05f, 3.55f, 0.28f, 198, 148, 52);
         mb_box(&b, -0.35f, 1.15f, -0.28f, 0.35f, 5.25f, 0.28f, 198, 148, 52);
         mb_box(&b, -0.52f, 2.68f, -0.44f, 0.52f, 3.72f, 0.44f, 76, 152, 138); /* Copper hub */
         /* Secondary Perpendicular Meshing Copper Cogwheel */
-        mb_box_t(&b, 0.65f, 1.35f, -1.25f, 1.15f, 3.55f, 1.25f, 76, 152, 138, TEX_SP_COPPER, 32, 32, false);
+        mb_box_t(&b, 0.65f, 1.35f, -1.25f, 1.15f, 3.55f, 1.25f, 216, 238, 232, TEX_SP_COPPER, 32, 32, false);
         g_mesh.sp_gear_monument = mb_finish(&b, 20.0f);
     }
 
     /* 15. Overhead Riveted Brass Street Steam-Pipe Arch (Spans 8m Street Openly!) */
     {
-        mb_t b; mb_init(&b, 180, 260);
-        /* Left & Right Iron/Brass Support Pylons (open 6.8m road gap underneath!) */
-        mb_box_t(&b, -4.35f, 0.0f, -0.58f, -3.45f, 4.95f, 0.58f, 138, 86, 68, TEX_SP_BRICK, 32, 64, true);
-        mb_box_t(&b,  3.45f, 0.0f, -0.58f,  4.35f, 4.95f, 0.58f, 138, 86, 68, TEX_SP_BRICK, 32, 64, true);
-        /* Overhead Twin Riveted Brass Steam Pipes + Center Pressure Gauge + Glowing Lanterns */
-        mb_box_t(&b, -4.45f, 4.55f, -0.42f, 4.45f, 5.25f, 0.42f, 212, 162, 62, TEX_SP_BRASS, 96, 32, false);
-        mb_box_t(&b, -3.85f, 5.25f, -0.26f, 3.85f, 5.72f, 0.26f,  76, 152, 138, TEX_SP_COPPER, 96, 16, false);
-        mb_box(&b, -0.58f, 4.35f, -0.52f, 0.58f, 5.55f, 0.52f, 255, 224, 118); /* Glowing pressure dial */
+        mb_t b; mb_init(&b, 200, 290);
+        /* Left & Right Brick & Brass Support Pylons (open 6.8m road gap underneath!) */
+        mb_box_t(&b, -4.35f, 0.0f, -0.58f, -3.45f, 4.95f, 0.58f, 236, 220, 210, TEX_SP_BRICK, 32, 64, true);
+        mb_box_t(&b,  3.45f, 0.0f, -0.58f,  4.35f, 4.95f, 0.58f, 236, 220, 210, TEX_SP_BRICK, 32, 64, true);
+        mb_box(&b, -4.52f, 4.95f, -0.72f, -3.28f, 5.38f, 0.72f, 212, 166, 72); /* Brass pylon cap L */
+        mb_box(&b,  3.28f, 4.95f, -0.72f,  4.52f, 5.38f, 0.72f, 212, 166, 72); /* Brass pylon cap R */
+        /* Overhead Twin Riveted Brass Steam Pipes + Center Clock Dial + Warm Hanging Lanterns */
+        mb_box_t(&b, -4.45f, 4.55f, -0.42f, 4.45f, 5.25f, 0.42f, 228, 206, 158, TEX_SP_BRASS, 96, 32, false);
+        mb_box_t(&b, -3.85f, 5.25f, -0.26f, 3.85f, 5.72f, 0.26f, 216, 238, 232, TEX_SP_COPPER, 96, 16, false);
+        mb_box_t(&b, -0.62f, 4.30f, -0.52f, 0.62f, 5.56f, 0.52f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, false);
         mb_box(&b, -3.55f, 3.65f, -0.26f, -3.15f, 4.15f, 0.26f, 255, 206, 86);
         mb_box(&b,  3.15f, 3.65f, -0.26f,  3.55f, 4.15f, 0.26f, 255, 206, 86);
         g_mesh.sp_steam_pipe = mb_finish(&b, 20.0f);
@@ -3256,10 +3385,10 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -1.25f, 0.0f,  0.92f, -0.92f, 2.25f,  1.25f, 54, 56, 64);
         mb_box(&b,  0.92f, 0.0f,  0.92f,  1.25f, 2.25f,  1.25f, 54, 56, 64);
         /* Riveted Cylindrical/Hex Brass Boiler Tank + Verdigris Copper Dome + Exhaust Pipe */
-        mb_prism_t(&b, 0.0f, 2.15f, 0.0f, 1.55f, 1.55f, 5.15f, 8, 212, 162, 62, TEX_SP_BRASS, 64, 48, false, false);
-        mb_cone_t(&b,  0.0f, 5.15f, 0.0f, 1.68f, 6.45f, 8, 76, 152, 138, TEX_SP_COPPER);
+        mb_prism_t(&b, 0.0f, 2.15f, 0.0f, 1.55f, 1.55f, 5.15f, 8, 228, 206, 158, TEX_SP_BRASS, 64, 48, false, false);
+        mb_cone_t(&b,  0.0f, 5.15f, 0.0f, 1.68f, 6.45f, 8, 216, 238, 232, TEX_SP_COPPER);
         mb_box(&b, 1.35f, 2.40f, -0.22f, 1.75f, 6.25f, 0.22f, 186, 136, 52); /* Side steam stack */
-        mb_box(&b, -0.45f, 3.25f, 1.48f, 0.45f, 4.15f, 1.68f, 255, 224, 118); /* Glowing pressure gauge */
+        mb_box_t(&b, -0.48f, 3.25f, 1.48f, 0.48f, 4.20f, 1.68f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true); /* Pressure dial */
         g_mesh.sp_boiler_tank = mb_finish(&b, 20.0f);
     }
 
@@ -3572,8 +3701,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_roof_t(&b, -3.55f, 3.05f, -3.05f, 3.55f, 5.55f, 3.05f, 194, 156, 84, TEX_MED_THATCH);
         mb_box_t(&b,  1.65f, 3.20f, -1.65f, 2.45f, 5.95f, -0.85f, 112, 108, 114, TEX_STONE_WALL, 32, 48, true); /* Stone chimney */
         mb_box(&b, -0.78f, 0.0f, 2.40f, 0.78f, 2.15f, 2.58f, 78, 52, 34);  /* Oak arched door */
-        mb_box(&b, -2.25f, 1.35f, 2.40f, -1.25f, 2.25f, 2.52f, 255, 212, 116); /* Warm leaded window */
-        mb_box(&b,  1.25f, 1.35f, 2.40f,  2.25f, 2.25f, 2.52f, 255, 212, 116);
+        mb_box_t(&b, -2.25f, 1.35f, 2.40f, -1.25f, 2.25f, 2.52f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true); /* Warm leaded window */
+        mb_box_t(&b,  1.25f, 1.35f, 2.40f,  2.25f, 2.25f, 2.52f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_cottage = mb_finish(&b, 20.0f);
     }
 
@@ -3585,8 +3714,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -3.28f, 2.55f, -2.78f, 3.28f, 4.95f, 2.78f, 232, 220, 194, TEX_MED_TIMBER, 96, 48, true);
         mb_roof_t(&b, -3.65f, 4.90f, -3.15f, 3.65f, 7.05f, 3.15f, 82, 88, 106, TEX_MED_SLATE);
         mb_box(&b, -0.82f, 0.0f, 2.42f, 0.82f, 2.18f, 2.58f, 72, 48, 30);
-        mb_box(&b, -2.25f, 3.25f, 2.74f, -1.15f, 4.25f, 2.88f, 255, 212, 116);
-        mb_box(&b,  1.15f, 3.25f, 2.74f,  2.25f, 4.25f, 2.88f, 255, 212, 116);
+        mb_box_t(&b, -2.25f, 3.25f, 2.74f, -1.15f, 4.25f, 2.88f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.15f, 3.25f, 2.74f,  2.25f, 4.25f, 2.88f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_house_chalet = mb_finish(&b, 20.0f);
     }
 
@@ -3599,8 +3728,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -0.86f, 0.0f, 2.32f, 0.86f, 2.25f, 2.48f, 76, 50, 32);
         mb_box(&b, -0.45f, 2.55f, 2.34f, 0.45f, 3.25f, 2.50f, 178, 34, 44);  /* Crimson heraldic shield crest */
         mb_box(&b, -0.14f, 2.65f, 2.48f, 0.14f, 3.15f, 2.56f, 242, 198, 64);
-        mb_box(&b, -2.55f, 1.35f, 2.32f, -1.45f, 2.25f, 2.46f, 255, 212, 116);
-        mb_box(&b,  1.45f, 1.35f, 2.32f,  2.55f, 2.25f, 2.46f, 255, 212, 116);
+        mb_box_t(&b, -2.55f, 1.35f, 2.32f, -1.45f, 2.25f, 2.46f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.45f, 1.35f, 2.32f,  2.55f, 2.25f, 2.46f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_house_coastal = mb_finish(&b, 20.0f);
     }
 
@@ -3611,8 +3740,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -3.28f, 3.05f, -2.95f, 3.28f, 5.85f, 2.95f, 232, 220, 194, TEX_MED_TIMBER, 96, 64, true);
         mb_roof_t(&b, -3.65f, 5.80f, -3.25f, 3.65f, 7.95f, 3.25f, 82, 88, 106, TEX_MED_SLATE);
         mb_box(&b, -0.82f, 0.0f, 2.62f, 0.82f, 2.20f, 2.78f, 74, 48, 30);
-        mb_box(&b, -2.25f, 3.85f, 2.92f, -1.15f, 4.95f, 3.06f, 255, 212, 116);
-        mb_box(&b,  1.15f, 3.85f, 2.92f,  2.25f, 4.95f, 3.06f, 255, 212, 116);
+        mb_box_t(&b, -2.25f, 3.85f, 2.92f, -1.15f, 4.95f, 3.06f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.15f, 3.85f, 2.92f,  2.25f, 4.95f, 3.06f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_townhome = mb_finish(&b, 20.0f);
     }
 
@@ -3626,8 +3755,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -1.25f, 0.0f, 3.22f, 1.25f, 2.48f, 3.40f, 76, 50, 32);
         mb_box(&b,  1.85f, 2.65f, 3.25f, 2.85f, 2.82f, 4.25f, 46, 46, 54);    /* Iron tavern sign bracket */
         mb_box(&b,  2.05f, 1.78f, 3.92f, 2.65f, 2.65f, 4.12f, 178, 36, 46);   /* Hanging tavern shield sign */
-        mb_box(&b, -3.15f, 3.85f, 3.52f, -1.65f, 5.05f, 3.66f, 255, 212, 116);
-        mb_box(&b,  1.65f, 3.85f, 3.52f,  3.15f, 5.05f, 3.66f, 255, 212, 116);
+        mb_box_t(&b, -3.15f, 3.85f, 3.52f, -1.65f, 5.05f, 3.66f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.65f, 3.85f, 3.52f,  3.15f, 5.05f, 3.66f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_inn_ext = mb_finish(&b, 20.0f);
     }
 
@@ -3643,7 +3772,7 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b,  2.45f, 1.25f, 3.65f,  3.45f, 4.85f, 3.82f, 182, 32, 42);  /* Right Fighter Banner */
         mb_box(&b, -3.15f, 2.35f, 3.80f, -2.75f, 4.15f, 3.88f, 244, 198, 64); /* Gold sword emblem */
         mb_box(&b,  2.75f, 2.35f, 3.80f,  3.15f, 4.15f, 3.88f, 244, 198, 64);
-        mb_box(&b, -1.25f, 4.15f, 3.44f,  1.25f, 5.55f, 3.60f, 255, 216, 118);
+        mb_box_t(&b, -1.25f, 4.15f, 3.44f,  1.25f, 5.55f, 3.60f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_guild_hall = mb_finish(&b, 20.0f);
     }
 
@@ -3673,8 +3802,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -3.35f, 0.0f, -2.65f, 3.35f, 3.25f, 2.65f, 230, 218, 192, TEX_MED_TIMBER, 96, 64, true);
         mb_roof_t(&b, -3.85f, 3.20f, -3.15f, 3.85f, 5.45f, 3.15f, 194, 156, 84, TEX_MED_THATCH);
         mb_box(&b, -1.05f, 0.0f, 2.62f, 1.05f, 2.35f, 2.78f, 76, 50, 32);
-        mb_box(&b, -2.65f, 1.25f, 2.62f, -1.45f, 2.25f, 2.76f, 255, 214, 116);
-        mb_box(&b,  1.45f, 1.25f, 2.62f,  2.65f, 2.25f, 2.76f, 255, 214, 116);
+        mb_box_t(&b, -2.65f, 1.25f, 2.62f, -1.45f, 2.25f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.45f, 1.25f, 2.62f,  2.65f, 2.25f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.med_coffee_shop = mb_finish(&b, 20.0f);
     }
     {
@@ -3685,7 +3814,7 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -1.78f, 1.05f,  0.92f, -1.52f, 3.05f,  1.18f, 82, 54, 34);
         mb_box(&b,  1.52f, 1.05f,  0.92f,  1.78f, 3.05f,  1.18f, 82, 54, 34);
         mb_roof_t(&b, -2.35f, 3.00f, -1.75f, 2.35f, 4.35f, 1.75f, 194, 156, 84, TEX_MED_THATCH);
-        mb_box(&b, -1.15f, 1.35f, -0.18f, 1.15f, 2.75f, 0.18f, 232, 214, 168); /* Pinned parchment bounties */
+        mb_box_t(&b, -1.15f, 1.35f, -0.18f, 1.15f, 2.75f, 0.18f, 255, 255, 255, TEX_NOTICE_BOARD, 63, 63, false); /* Pinned parchment bounties */
         g_mesh.med_kiosk = mb_finish(&b, 20.0f);
     }
 
@@ -3898,7 +4027,7 @@ void sp_meshes_init(e3d_t *e) {
      * (Flared Roots, 16m Carved Bark Trunk, 4 Stories of Glowing Windows, Balconies & Giant Canopy!)
      * ══════════════════════════════════════════════════════════════════════════ */
     {
-        mb_t b; mb_init(&b, 420, 600);
+        mb_t b; mb_init(&b, 620, 920);
         /* Sprawling Flared Tree Root Buttresses (11m footprint!) */
         mb_box_t(&b, -5.8f, -0.4f, -1.6f,  5.8f, 2.2f,  1.6f, 112, 78, 48, TEX_TREE_TRUNK, 96, 32, true);
         mb_box_t(&b, -1.6f, -0.4f, -5.8f,  1.6f, 2.2f,  5.8f, 112, 78, 48, TEX_TREE_TRUNK, 96, 32, true);
@@ -3910,24 +4039,45 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -1.65f, 2.85f, 4.35f,  1.65f, 3.45f, 4.95f, 168, 124,  62); /* Carved vine lintel */
         mb_box(&b, -2.05f, 2.05f, 4.45f, -1.60f, 2.65f, 4.88f, 255, 224, 118); /* Entry lantern L */
         mb_box(&b,  1.60f, 2.05f, 4.45f,  2.05f, 2.65f, 4.88f, 255, 224, 118); /* Entry lantern R */
-        /* 4 Stacked Apartment Stories of Warm Glowing Woodland Windows + Wrap-Around Timber Balconies! */
+        /* 4 Stacked Apartment Stories of Warm Arched Windows + Timber Balconies w/ Corner Railing Posts! */
         for (int fl = 0; fl < 4; fl++) {
             float fy = 3.8f + (float)fl * 3.1f;
             float r_w = 4.45f - (float)fl * 0.16f;
+            float br = r_w + 0.55f;
             /* Wooden Balcony Ledge wrapping the trunk at each floor */
-            mb_box(&b, -(r_w + 0.55f), fy - 0.25f, -(r_w + 0.55f), (r_w + 0.55f), fy + 0.12f, (r_w + 0.55f), 132, 92, 54);
-            /* Glowing Apartment Windows on all 4 Cardinal Faces (+Z, -Z, +X, -X) */
-            mb_box(&b, -1.65f, fy + 0.35f,  r_w - 0.15f, -0.55f, fy + 1.85f,  r_w + 0.25f, 255, 226, 134);
-            mb_box(&b,  0.55f, fy + 0.35f,  r_w - 0.15f,  1.65f, fy + 1.85f,  r_w + 0.25f, 255, 226, 134);
-            mb_box(&b, -1.45f, fy + 0.35f, -r_w - 0.25f,  1.45f, fy + 1.85f, -r_w + 0.15f, 255, 226, 134);
-            mb_box(&b,  r_w - 0.15f, fy + 0.35f, -1.45f,  r_w + 0.25f, fy + 1.85f,  1.45f, 255, 226, 134);
-            mb_box(&b, -r_w - 0.25f, fy + 0.35f, -1.45f, -r_w + 0.15f, fy + 1.85f,  1.45f, 255, 226, 134);
+            mb_box_t(&b, -br, fy - 0.25f, -br, br, fy + 0.12f, br, 164, 124, 82, TEX_WOOD_FLOOR, 96, 32, false);
+            /* Corner balcony railing posts on floors 0..2 for crisp treetop silhouette! */
+            if (fl < 3) {
+                float pr = br - 0.16f;
+                mb_box(&b, -pr - 0.12f, fy + 0.10f,  pr - 0.12f, -pr + 0.12f, fy + 1.05f,  pr + 0.12f, 118, 82, 46);
+                mb_box(&b,  pr - 0.12f, fy + 0.10f,  pr - 0.12f,  pr + 0.12f, fy + 1.05f,  pr + 0.12f, 118, 82, 46);
+                mb_box(&b, -pr - 0.12f, fy + 0.10f, -pr - 0.12f, -pr + 0.12f, fy + 1.05f, -pr + 0.12f, 118, 82, 46);
+                mb_box(&b,  pr - 0.12f, fy + 0.10f, -pr - 0.12f,  pr + 0.12f, fy + 1.05f, -pr + 0.12f, 118, 82, 46);
+                mb_box(&b, -pr, fy + 0.88f,  pr - 0.08f,  pr, fy + 1.02f,  pr + 0.08f, 146, 106, 62);
+                mb_box(&b, -pr, fy + 0.88f, -pr - 0.08f,  pr, fy + 1.02f, -pr + 0.08f, 146, 106, 62);
+            }
+            /* Warm Arched Mullioned Apartment Windows on all 4 Cardinal Faces (+Z, -Z, +X, -X) */
+            mb_box_t(&b, -1.65f, fy + 0.35f,  r_w - 0.15f, -0.55f, fy + 1.85f,  r_w + 0.25f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b,  0.55f, fy + 0.35f,  r_w - 0.15f,  1.65f, fy + 1.85f,  r_w + 0.25f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b, -1.25f, fy + 0.35f, -r_w - 0.25f,  1.25f, fy + 1.85f, -r_w + 0.15f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b,  r_w - 0.15f, fy + 0.35f, -1.25f,  r_w + 0.25f, fy + 1.85f,  1.25f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b, -r_w - 0.25f, fy + 0.35f, -1.25f, -r_w + 0.15f, fy + 1.85f,  1.25f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         }
         /* Sprawling Layered Fantasy Emerald & Sun-Dappled Woodland Canopy Crown (15m..24m!) */
         mb_cone_t(&b,  0.0f, 14.8f,  0.0f, 10.6f, 21.5f, 8,  48, 146,  64, TEX_LEAVES);
         mb_cone_t(&b,  0.0f, 17.8f,  0.0f,  8.2f, 24.2f, 8,  68, 174,  78, TEX_LEAVES);
         mb_box_t(&b, -7.8f, 15.2f, -7.8f, 7.8f, 17.8f, 7.8f, 56, 158, 72, TEX_LEAVES, 96, 64, false);
         g_mesh.tree_apt = mb_finish(&b, 22.0f);
+    }
+    /* Elevated Timber & Rope Suspension Bridge (1-unit X span, scaled between nearby Giant Tree Apartments!) */
+    {
+        mb_t b; mb_init(&b, 64, 96);
+        mb_box_t(&b, -0.50f, -0.14f, -0.78f, 0.50f, 0.08f, 0.78f, 168, 126, 82, TEX_WOOD_FLOOR, 128, 32, false);
+        mb_box(&b, -0.50f, 0.90f, -0.82f, 0.50f, 1.02f, -0.72f, 186, 152, 98); /* Top rope rail L */
+        mb_box(&b, -0.50f, 0.90f,  0.72f, 0.50f, 1.02f,  0.82f, 186, 152, 98); /* Top rope rail R */
+        mb_box(&b, -0.50f, 0.44f, -0.80f, 0.50f, 0.52f, -0.74f, 162, 128, 80); /* Mid rope cable L */
+        mb_box(&b, -0.50f, 0.44f,  0.74f, 0.50f, 0.52f,  0.80f, 162, 128, 80); /* Mid rope cable R */
+        g_mesh.tree_bridge = mb_finish(&b, 20.0f);
     }
 
     /* ══════════════════════════════════════════════════════════════════════════
@@ -3948,8 +4098,8 @@ void sp_meshes_init(e3d_t *e) {
             mb_cone_t(&b, sx, 7.45f, 2.80f, 0.85f, 8.85f, 6, 46, 178, 186, 0);
         }
         mb_box(&b, -1.35f, 0.0f, 3.42f, 1.35f, 2.85f, 3.62f,  68,  46,  28);
-        mb_box(&b, -3.25f, 1.65f, 3.42f, -2.05f, 2.85f, 3.58f, 255, 214, 108);
-        mb_box(&b,  2.05f, 1.65f, 3.42f,  3.25f, 2.85f, 3.58f, 255, 214, 108);
+        mb_box_t(&b, -3.25f, 1.65f, 3.42f, -2.05f, 2.85f, 3.58f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  2.05f, 1.65f, 3.42f,  3.25f, 2.85f, 3.58f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.des_inn_ext = mb_finish(&b, 20.0f);
     }
 
@@ -3970,8 +4120,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_prism_t(&b, 0.0f, 3.35f, 0.0f, 2.05f, 1.55f, 4.85f, 8, 242, 226, 188, TEX_DESERT_DOME, 64, 32, false, false);
         mb_cone_t(&b,  0.0f, 4.85f, 0.0f, 1.55f, 5.95f, 8,  46, 178, 186, 0);
         mb_box(&b, -1.05f, 0.0f, 2.62f, 1.05f, 2.35f, 2.80f,  72,  48,  30);
-        mb_box(&b, -2.55f, 1.25f, 2.62f, -1.45f, 2.25f, 2.76f, 255, 214, 108);
-        mb_box(&b,  1.45f, 1.25f, 2.62f,  2.55f, 2.25f, 2.76f, 255, 214, 108);
+        mb_box_t(&b, -2.55f, 1.25f, 2.62f, -1.45f, 2.25f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.45f, 1.25f, 2.62f,  2.55f, 2.25f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.des_coffee_shop = mb_finish(&b, 20.0f);
     }
 
@@ -3991,8 +4141,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -1.95f, 3.35f, -1.85f, 1.95f, 5.15f, 1.85f, 236, 202, 142, TEX_DESERT_SANDSTONE, 64, 32, true); /* Rooftop windcatcher */
         mb_box(&b, -2.15f, 5.05f, -2.05f, 2.15f, 5.45f, 2.05f,  46, 178, 186);
         mb_box(&b, -0.82f, 0.0f, 2.42f, 0.82f, 2.22f, 2.58f,  72,  48,  30);
-        mb_box(&b, -2.25f, 1.35f, 2.42f, -1.25f, 2.25f, 2.55f, 255, 214, 108);
-        mb_box(&b,  1.25f, 1.35f, 2.42f,  2.25f, 2.25f, 2.55f, 255, 214, 108);
+        mb_box_t(&b, -2.25f, 1.35f, 2.42f, -1.25f, 2.25f, 2.55f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.25f, 1.35f, 2.42f,  2.25f, 2.25f, 2.55f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.des_house_chalet = mb_finish(&b, 20.0f);
     }
     {
@@ -4012,11 +4162,11 @@ void sp_meshes_init(e3d_t *e) {
         g_mesh.des_lantern = mb_finish(&b, 22.0f);
     }
 
-    /* 4. Carved Egyptian Sandstone Obelisk & Stepped Mini-Pyramid Shrine */
+    /* 4. Carved Egyptian Sandstone Obelisk (w/ Vertical Hieroglyphs!) & Stepped Mini-Pyramid Shrine */
     {
         mb_t b; mb_init(&b, 120, 170);
-        mb_box_t(&b, -1.35f, 0.0f, -1.35f, 1.35f, 1.15f, 1.35f, 224, 188, 128, TEX_DESERT_SANDSTONE, 48, 24, true);
-        mb_prism_t(&b, 0.0f, 1.15f, 0.0f, 0.92f, 0.56f, 9.45f, 4, 232, 196, 136, TEX_DESERT_SANDSTONE, 32, 128, true, true);
+        mb_box_t(&b, -1.35f, 0.0f, -1.35f, 1.35f, 1.15f, 1.35f, 232, 206, 156, TEX_DESERT_SANDSTONE, 48, 24, true);
+        mb_prism_t(&b, 0.0f, 1.15f, 0.0f, 0.92f, 0.56f, 9.45f, 4, 244, 232, 204, TEX_OBELISK_GLYPH, 63, 192, true, true);
         mb_cone_t(&b,  0.0f, 9.45f, 0.0f, 0.58f, 10.95f, 4, 248, 208, 68, 0); /* Gleaming gold pyramidion! */
         g_mesh.obelisk = mb_finish(&b, 18.0f);
     }
@@ -4060,9 +4210,9 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -2.65f, 0.35f, -0.18f, -1.15f, 3.45f, 0.18f, 188, 104, 58); /* Fin L */
         mb_box(&b,  1.15f, 0.35f, -0.18f,  2.65f, 3.25f, 0.18f, 188, 104, 58); /* Fin R (slightly shorter!) */
         mb_box(&b, -0.18f, 0.35f, -2.65f,  0.18f, 3.35f,-1.15f,  76, 152, 138);/* Fin Back (mismatched copper!) */
-        /* Patchwork Riveted Tin-Can Hull + Crooked Copper Band + Glowing Brass Porthole */
-        mb_prism_t(&b, 0.0f, 1.55f, 0.0f, 1.65f, 1.45f, 7.65f, 8, 148, 154, 164, TEX_GNOME_HULL, 96, 96, false, false);
-        mb_prism_t(&b, 0.0f, 4.10f, 0.0f, 1.72f, 1.68f, 4.85f, 8, 214, 164, 64, TEX_SP_BRASS, 64, 16, false, false); /* Duct-brass band */
+        /* Cohesive Riveted Steel & Copper Hull + Brass Band + Glowing Porthole */
+        mb_prism_t(&b, 0.0f, 1.55f, 0.0f, 1.65f, 1.45f, 7.65f, 8, 232, 236, 242, TEX_ROCKET_HULL, 96, 96, false, false);
+        mb_prism_t(&b, 0.0f, 4.10f, 0.0f, 1.72f, 1.68f, 4.85f, 8, 228, 204, 152, TEX_SP_BRASS, 64, 16, false, false); /* Duct-brass band */
         mb_box(&b, -0.58f, 5.25f, 1.40f, 0.58f, 6.45f, 1.78f, 214, 164, 62);   /* Brass porthole frame */
         mb_box(&b, -0.40f, 5.42f, 1.52f, 0.40f, 6.28f, 1.84f, 128, 238, 255);  /* Glowing cyan porthole! */
         /* Pointy Red-and-Gold Sketchy Nosecone + Lightning Rod Tip */
@@ -4074,7 +4224,7 @@ void sp_meshes_init(e3d_t *e) {
         /* Partially Reassembled Rocket (base bell + half hull + propped fin while Gnomes bolt it back!) */
         mb_t b; mb_init(&b, 160, 220);
         mb_prism_t(&b, 0.0f, 0.35f, 0.0f, 1.55f, 0.95f, 1.65f, 8, 56, 56, 64, 0, 32, 32, false, false);
-        mb_prism_t(&b, 0.0f, 1.55f, 0.0f, 1.65f, 1.58f, 4.05f, 8, 148, 154, 164, TEX_GNOME_HULL, 96, 48, false, false);
+        mb_prism_t(&b, 0.0f, 1.55f, 0.0f, 1.65f, 1.58f, 4.05f, 8, 232, 236, 242, TEX_ROCKET_HULL, 96, 48, false, false);
         mb_box(&b, -2.55f, 0.35f, -0.18f, -1.15f, 2.85f, 0.18f, 188, 104, 58);
         mb_box(&b,  1.85f, 0.35f,  1.45f,  3.25f, 1.15f, 1.95f, 206, 52, 42);  /* Loose nosecone sitting on pad! */
         g_mesh.rocket_parts = mb_finish(&b, 22.0f);
@@ -4279,8 +4429,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_tex(&b, -2.15f, 3.50f, -1.75f, 2.15f, 4.35f, 1.75f, 68, 86, 62, TEX_SWAMP_ROOF, 64);
         mb_box_tex(&b, -1.15f, 4.30f, -1.10f, 1.15f, 4.90f, 1.10f, 60, 78, 56, TEX_SWAMP_ROOF, 64);
         mb_box(&b, -0.58f, 0.45f, 1.98f, 0.58f, 2.35f, 2.10f, 62, 48, 36); /* Warped bog-wood door */
-        mb_box(&b, -1.85f, 1.45f, 1.98f, -1.05f, 2.25f, 2.08f, 178, 222, 132); /* Dim eerie swamp-lantern window */
-        mb_box(&b,  1.05f, 1.45f, 1.98f,  1.85f, 2.25f, 2.08f, 178, 222, 132);
+        mb_box_t(&b, -1.85f, 1.45f, 1.98f, -1.05f, 2.25f, 2.08f, 208, 242, 168, TEX_WINDOW_WARM, 63, 63, true); /* Dim eerie swamp-lantern window */
+        mb_box_t(&b,  1.05f, 1.45f, 1.98f,  1.85f, 2.25f, 2.08f, 208, 242, 168, TEX_WINDOW_WARM, 63, 63, true);
         mb_box(&b,  1.45f, 3.20f, -1.45f,  2.15f, 5.40f, -0.85f, 84, 88, 80); /* Mossy crooked chimney */
         mb_box(&b, -2.80f, 2.20f,  2.15f, -2.20f, 3.00f,  2.35f, 58, 104, 48); /* Hanging swamp moss */
         mb_box(&b,  1.95f, 2.35f,  2.15f,  2.65f, 3.00f,  2.35f, 58, 104, 48);
@@ -4296,8 +4446,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -2.55f, 0.62f, 2.45f, -2.35f, 3.28f, 2.65f, 66, 56, 44); /* Porch post L */
         mb_box(&b,  2.35f, 0.62f, 2.45f,  2.55f, 3.28f, 2.65f, 66, 56, 44); /* Porch post R */
         mb_box(&b, -0.58f, 0.62f, 1.82f,  0.58f, 2.50f, 1.94f, 56, 44, 34);
-        mb_box(&b, -1.95f, 1.65f, 1.82f, -1.15f, 2.45f, 1.94f, 188, 226, 138);
-        mb_box(&b,  1.15f, 1.65f, 1.82f,  1.95f, 2.45f, 1.94f, 188, 226, 138);
+        mb_box_t(&b, -1.95f, 1.65f, 1.82f, -1.15f, 2.45f, 1.94f, 212, 244, 172, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.15f, 1.65f, 1.82f,  1.95f, 2.45f, 1.94f, 212, 244, 172, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sw_house_coastal = mb_finish(&b, 20.0f);
     }
     {
@@ -4308,8 +4458,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_tex(&b, -3.00f, 3.30f, -2.35f, 3.00f, 4.05f, 2.35f, 68, 86, 62, TEX_SWAMP_ROOF, 64);
         mb_box_tex(&b, -2.00f, 4.00f, -1.75f, 2.00f, 5.10f, 1.75f, 58, 76, 54, TEX_SWAMP_ROOF, 64);
         mb_box(&b, -0.58f, 0.15f, 2.18f, 0.58f, 2.25f, 2.28f, 58, 46, 36);
-        mb_box(&b, -1.75f, 1.75f, 1.98f, -1.05f, 2.55f, 2.08f, 194, 218, 126);
-        mb_box(&b,  1.05f, 1.75f, 1.98f,  1.75f, 2.55f, 2.08f, 194, 218, 126);
+        mb_box_t(&b, -1.75f, 1.75f, 1.98f, -1.05f, 2.55f, 2.08f, 218, 242, 168, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.05f, 1.75f, 1.98f,  1.75f, 2.55f, 2.08f, 218, 242, 168, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sw_house_chalet = mb_finish(&b, 20.0f);
     }
     {
@@ -4320,10 +4470,10 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_tex(&b, -4.05f, 5.05f, -3.25f, 4.05f, 5.85f, 3.25f, 68, 86, 60, TEX_SWAMP_ROOF, 64);
         mb_box_tex(&b, -2.90f, 5.80f, -2.35f, 2.90f, 6.85f, 2.35f, 58, 76, 52, TEX_SWAMP_ROOF, 64);
         mb_box(&b, -0.75f, 0.52f, 2.78f, 0.75f, 2.65f, 2.92f, 60, 46, 34);
-        mb_box(&b, -2.65f, 1.50f, 2.78f, -1.45f, 2.45f, 2.88f, 224, 214, 118);
-        mb_box(&b,  1.45f, 1.50f, 2.78f,  2.65f, 2.45f, 2.88f, 224, 214, 118);
-        mb_box(&b, -2.45f, 3.45f, 2.78f, -1.35f, 4.35f, 2.88f, 198, 222, 134);
-        mb_box(&b,  1.35f, 3.45f, 2.78f,  2.45f, 4.35f, 2.88f, 198, 222, 134);
+        mb_box_t(&b, -2.65f, 1.50f, 2.78f, -1.45f, 2.45f, 2.88f, 244, 236, 178, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.45f, 1.50f, 2.78f,  2.65f, 2.45f, 2.88f, 244, 236, 178, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b, -2.45f, 3.45f, 2.78f, -1.35f, 4.35f, 2.88f, 224, 244, 176, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.35f, 3.45f, 2.78f,  2.45f, 4.35f, 2.88f, 224, 244, 176, TEX_WINDOW_WARM, 63, 63, true);
         mb_box(&b, -1.55f, 2.75f, 2.90f,  1.55f, 3.25f, 3.05f, 76, 98, 62); /* Hanging inn sign */
         g_mesh.sw_inn_ext = mb_finish(&b, 20.0f);
     }
@@ -4334,8 +4484,8 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_tex(&b, -3.5f, 3.30f, -2.9f, 3.5f, 4.25f, 2.9f, 68, 86, 62, TEX_SWAMP_ROOF, 64);
         mb_box(&b, -2.6f, 2.15f, 2.48f, 2.6f, 2.70f, 3.35f, 62, 92, 54); /* Mossy tattered awning */
         mb_box(&b, -0.65f, 0.0f, 2.48f, 0.65f, 2.15f, 2.60f, 56, 44, 34);
-        mb_box(&b, -2.25f, 1.15f, 2.48f, -1.15f, 1.95f, 2.58f, 214, 224, 134);
-        mb_box(&b,  1.15f, 1.15f, 2.48f,  2.25f, 1.95f, 2.58f, 214, 224, 134);
+        mb_box_t(&b, -2.25f, 1.15f, 2.48f, -1.15f, 1.95f, 2.58f, 234, 244, 176, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.15f, 1.15f, 2.48f,  2.25f, 1.95f, 2.58f, 234, 244, 176, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sw_gen_shop = mb_finish(&b, 20.0f);
     }
     {

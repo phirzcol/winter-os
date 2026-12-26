@@ -25,9 +25,10 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "lx_services.h"
+#include "lx_common.h"
 #define BIG_ALLOC(n)  heap_caps_malloc((n), MALLOC_CAP_SPIRAM)
 #define BIG_CALLOC(n) heap_caps_calloc(1, (n), MALLOC_CAP_SPIRAM)
-#define DMA_ALLOC(n)  heap_caps_aligned_alloc(64, (n), MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA)
+#define DMA_ALLOC(n)  heap_caps_aligned_alloc(LX_CACHE_LINE, (n), MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA)
 #define BIG_FREE(p)   heap_caps_free(p)
 #define FAST_IO(f)    lx_file_fast_io(f)
 #define LOGW(...)     ESP_LOGW("lx_demux", __VA_ARGS__)

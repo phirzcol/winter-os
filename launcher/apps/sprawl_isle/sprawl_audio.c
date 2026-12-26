@@ -10,7 +10,8 @@
 
 #define SP_AUD_RATE      22050
 #define SP_AUD_CHUNK     512
-#define SP_AUD_TARGET_Q  7680  /* ~348 ms lookahead buffer -> zero stutter/underruns even at 7-10 FPS! */
+#define SP_AUD_TARGET_Q  7680  /* ~348 ms lookahead buffer -> zero stutter/underruns even at 6-8 FPS! */
+#define SP_AUD_LATENCY_MS 420  /* Must exceed SP_AUD_TARGET_Q (~348 ms) so neither PC nor ESP ring underruns! */
 
 typedef struct {
     bool     active;
@@ -69,6 +70,7 @@ void sp_audio_init(sp_game_t *g) {
         .rate = SP_AUD_RATE,
         .channels = 1,
         .format = PAPP_AUDIO_S16,
+        .latency_ms = SP_AUD_LATENCY_MS,
     };
     s_aud = papp_audio_open(&cfg);
     if (s_aud) sp_audio_apply_settings(g);
@@ -146,7 +148,7 @@ void sp_audio_tick(const sp_game_t *g) {
     const uint16_t *mel_tbl = (g->zone == ZONE_MISSION) ? s_miss_mel : (night ? s_night_mel : s_day_mel);
     int note_len = (g->zone == ZONE_MISSION) ? 4600 : (night ? 7600 : 6200);
 
-    int max_chunks = 10;
+    int max_chunks = 16;
     while (st.queued_frames < SP_AUD_TARGET_Q && max_chunks-- > 0) {
         bool any_sfx = s_sfx[0].active || s_sfx[1].active || s_sfx[2].active;
         if (!bgm_on && !any_sfx) {

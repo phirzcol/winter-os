@@ -774,7 +774,7 @@ namespace PappPcRunner
         private void MemFreeSize(Rv32Cpu c)  { c.X[10] = Mem.HeapFreeSize(); }
         private void MemCodeAlloc(Rv32Cpu c) { c.X[10] = Mem.HeapAlloc(c.X[10], 64); }
         private void MemCodeFree(Rv32Cpu c)  { Mem.HeapFree(c.X[10]); }
-        private void MemCodeSync(Rv32Cpu c)  { c.X[10] = 0; }
+        private void MemCodeSync(Rv32Cpu c)  { Mem.InvalidateCodeCache(); c.X[10] = 0; }
 
         // ══════════════════════════════════════════════════════════════════════
         // 3. FS INTERFACE (Virtual /sd -> Windows filesystem)

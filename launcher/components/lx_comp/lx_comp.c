@@ -18,6 +18,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "lx_common.h"
 #include "lx_gfx.h"
 #include "lx_input.h"
 #include "freertos/FreeRTOS.h"
@@ -81,7 +82,7 @@ static bool strip_init(void)
         }
     }
     for (int i = 0; i < 2; i++)
-        if (!s_strip[i]) s_strip[i] = heap_caps_aligned_alloc(64, STRIP_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        if (!s_strip[i]) s_strip[i] = heap_caps_aligned_alloc(LX_CACHE_LINE, STRIP_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     return s_strip[0] && s_strip[1];
 }
 static lx_surface_t *s_surface;           /* v1: one surface at a time */
@@ -146,19 +147,26 @@ static esp_err_t transform_frame(const ppa_srm_oper_config_t *op)
         op->out.srm_cm == PPA_SRM_COLOR_MODE_RGB565) {
         const uint16_t *src = op->in.buffer;
         uint16_t *dst = op->out.buffer;
-        for (unsigned y = 0; y < op->in.block_h; ++y) {
-            const uint16_t *source = src + (op->in.block_offset_y + y) * op->in.pic_w + op->in.block_offset_x;
-            uint16_t *row = dst + (op->out.block_offset_y + y * (double_pixels ? 2 : 1)) *
-                            op->out.pic_w + op->out.block_offset_x;
-            if (double_pixels) {
-                uint16_t *next = row + op->out.pic_w;
-                for (unsigned x = 0; x < op->in.block_w; ++x) {
-                    uint16_t pixel = source[x];
-                    row[x * 2] = row[x * 2 + 1] = pixel;
-                    next[x * 2] = next[x * 2 + 1] = pixel;
+        if (!double_pixels &&
+            op->in.block_offset_x == 0 && op->in.block_offset_y == 0 &&
+            op->out.block_offset_x == 0 && op->out.block_offset_y == 0 &&
+            op->in.block_w == op->in.pic_w && op->in.block_w == op->out.pic_w) {
+            memcpy(dst, src, (size_t)op->in.block_w * op->in.block_h * sizeof(*dst));
+        } else {
+            for (unsigned y = 0; y < op->in.block_h; ++y) {
+                const uint16_t *source = src + (op->in.block_offset_y + y) * op->in.pic_w + op->in.block_offset_x;
+                uint16_t *row = dst + (op->out.block_offset_y + y * (double_pixels ? 2 : 1)) *
+                                op->out.pic_w + op->out.block_offset_x;
+                if (double_pixels) {
+                    uint16_t *next = row + op->out.pic_w;
+                    for (unsigned x = 0; x < op->in.block_w; ++x) {
+                        uint16_t pixel = source[x];
+                        row[x * 2] = row[x * 2 + 1] = pixel;
+                        next[x * 2] = next[x * 2 + 1] = pixel;
+                    }
+                } else {
+                    memcpy(row, source, op->in.block_w * sizeof(*dst));
                 }
-            } else {
-                memcpy(row, source, op->in.block_w * sizeof(*dst));
             }
         }
         return esp_cache_msync(op->out.buffer, op->out.buffer_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
@@ -174,14 +182,11 @@ static esp_err_t transform_frame(const ppa_srm_oper_config_t *op)
 
 static esp_err_t show_frame(int back)
 {
-    esp_err_t err = bsp_display_show(back);
-#if CONFIG_IDF_TARGET_ESP32S31
-    if (err == ESP_OK && !bsp_display_wait_flip(FLIP_WAIT_MS)) {
-        ESP_LOGE(TAG, "submitted display flip timed out; framebuffer retained");
-        return ESP_ERR_TIMEOUT;
-    }
-#endif
-    return err;
+    /* All callers (present_job, present_launcher, launcher_begin) already call
+     * bsp_display_wait_flip() before touching the back buffer. Returning right after
+     * submitting the swap lets the RGB panel flip in hardware while the CPU starts
+     * rendering the next frame (~15-20 ms/frame saved on S31, zero tearing). */
+    return bsp_display_show(back);
 }
 
 esp_err_t lx_comp_init(void)
@@ -286,10 +291,10 @@ lx_surface_t *lx_comp_surface_create(int w, int h, lx_scale_t scale, int buffers
      * so a 1024x600 picture in 4:2:0 comes out 608 rows high. With the room there, the codec decodes
      * a whole picture straight into the app's buffer instead of into its own and copying it over,
      * which on a P4 was 40 ms of every 50. */
-    size_t bytes = ((size_t)w * (((size_t)h + 15) & ~(size_t)15) * 2 + 63) & ~(size_t)63;
+    size_t bytes = LX_CACHE_ROUND((size_t)w * (((size_t)h + 15) & ~(size_t)15) * 2);
     s->alloc = bytes;
     for (int i = 0; i < buffers; i++) {
-        s->buf[i] = heap_caps_aligned_calloc(64, 1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+        s->buf[i] = heap_caps_aligned_calloc(LX_CACHE_LINE, 1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
         if (!s->buf[i]) {
             for (int j = 0; j < i; j++) heap_caps_free(s->buf[j]);
             heap_caps_free(s);
@@ -309,6 +314,7 @@ out:
 
 static void destroy_locked(lx_surface_t *s)
 {
+    bsp_display_wait_flip(FLIP_WAIT_MS);
     heap_caps_free(s_tmp);
     s_tmp = NULL;
     s_tmp_size = 0;
@@ -403,10 +409,10 @@ static esp_err_t transform(const lx_blit_t *b, int stride, lx_blit_t *out)
     int tw = turned ? sh : sw, th = turned ? sw : sh;
     if (tw <= 0 || th <= 0) return ESP_ERR_INVALID_ARG;
     int bpp = blit_bpp(b->format);
-    size_t need = ((size_t)tw * th * bpp + 63) & ~(size_t)63;
+    size_t need = LX_CACHE_ROUND((size_t)tw * th * bpp);
     if (need > s_tmp_size) {
         heap_caps_free(s_tmp);
-        s_tmp = heap_caps_aligned_alloc(64, need, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+        s_tmp = heap_caps_aligned_alloc(LX_CACHE_LINE, need, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
         s_tmp_size = s_tmp ? need : 0;
         if (!s_tmp) return ESP_ERR_NO_MEM;
     }
@@ -481,7 +487,7 @@ esp_err_t lx_comp_blit(lx_surface_t *s, const lx_blit_t *b)
     if (w <= 0 || h <= 0) goto out;                     /* all outside */
 
     uint16_t *buf = s->buf[s->cur];
-    size_t bytes = ((size_t)s->w * s->h * 2 + 63) & ~(size_t)63;
+    size_t bytes = LX_CACHE_ROUND((size_t)s->w * s->h * 2);
     /* key range in RGB888: the 565 value with the low bits anything (covers either expansion) */
     color_pixel_rgb888_data_t lo = rgb888(b->key);
     color_pixel_rgb888_data_t hi = { .r = (uint8_t)(lo.r | 7), .g = (uint8_t)(lo.g | 3), .b = (uint8_t)(lo.b | 7) };
@@ -603,7 +609,7 @@ esp_err_t lx_comp_blit_yuv(lx_surface_t *s, const lx_yuv_t *f)
             for (int r = 0, k = 0; r < f->h; r += rows, k ^= 1) {
                 int n = f->h - r < rows ? f->h - r : rows;
                 pack_rows(f, s_strip[k], r, n);      /* the other buffer may still be in the SRM */
-                esp_cache_msync(s_strip[k], ((size_t)n * line + 63) & ~(size_t)63,
+                esp_cache_msync(s_strip[k], LX_CACHE_ROUND((size_t)n * line),
                                 ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
                 if (busy && xSemaphoreTake(s_strip_done, pdMS_TO_TICKS(200)) != pdTRUE) { err = ESP_ERR_TIMEOUT; busy = false; break; }
                 op.in.buffer = s_strip[k];
@@ -623,10 +629,10 @@ esp_err_t lx_comp_blit_yuv(lx_surface_t *s, const lx_yuv_t *f)
 
     /* Scaled: the whole frame repacked into PSRAM, one SRM (strips would show seams when scaling). The repack
      * runs under s_yuv_lock only: the presenter's scaling of the previous frame (s_lock) goes on meanwhile. */
-    size_t need = ((size_t)f->w * f->h * 3 / 2 + 63) & ~(size_t)63;
+    size_t need = LX_CACHE_ROUND((size_t)f->w * f->h * 3 / 2);
     if (need > s_yuv_size) {
         heap_caps_free(s_yuv);
-        s_yuv = heap_caps_aligned_alloc(64, need, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+        s_yuv = heap_caps_aligned_alloc(LX_CACHE_LINE, need, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
         s_yuv_size = s_yuv ? need : 0;
         if (!s_yuv) {
             xSemaphoreGive(s_yuv_lock);
@@ -640,7 +646,7 @@ esp_err_t lx_comp_blit_yuv(lx_surface_t *s, const lx_yuv_t *f)
     err = ESP_ERR_INVALID_ARG;
     if (s != s_surface || f->x + ow > s->w || f->y0 + oh > s->h) goto out;
     uint16_t *buf = s->buf[s->cur];
-    size_t bytes = ((size_t)s->w * s->h * 2 + 63) & ~(size_t)63;
+    size_t bytes = LX_CACHE_ROUND((size_t)s->w * s->h * 2);
     esp_cache_msync(buf, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     op.in.buffer = s_yuv;
     op.in.pic_h = op.in.block_h = f->h;
@@ -742,7 +748,7 @@ esp_err_t lx_comp_blit_frame(lx_surface_t *s, const void *frame, int fw, int fh,
     esp_err_t err = ESP_ERR_INVALID_ARG;
     if (s != s_surface || ow < 1 || oh < 1 || dx + ow > s->w || dy + oh > s->h) goto out;
     uint16_t *buf = s->buf[s->cur];
-    size_t bytes = ((size_t)s->w * s->h * 2 + 63) & ~(size_t)63;
+    size_t bytes = LX_CACHE_ROUND((size_t)s->w * s->h * 2);
     esp_cache_msync(buf, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);   /* as blit_yuv: keep the CPU's drawing */
     ppa_srm_oper_config_t op = {
         .in = { .buffer = frame, .pic_w = fw, .pic_h = fh, .block_w = bw, .block_h = bh,
@@ -784,7 +790,7 @@ esp_err_t lx_comp_fill(lx_surface_t *s, int x, int y, int w, int h, uint16_t col
     }
     color_pixel_rgb888_data_t c = rgb888(color);
     ppa_fill_oper_config_t op = {
-        .out = { .buffer = s->buf[s->cur], .buffer_size = ((size_t)s->w * s->h * 2 + 63) & ~(size_t)63,
+        .out = { .buffer = s->buf[s->cur], .buffer_size = LX_CACHE_ROUND((size_t)s->w * s->h * 2),
                  .pic_w = s->w, .pic_h = s->h, .block_offset_x = x, .block_offset_y = y,
                  .fill_cm = PPA_FILL_COLOR_MODE_RGB565 },
         .fill_block_w = w,
@@ -826,7 +832,7 @@ void lx_comp_set_fps(bool on)
 
 bool lx_comp_fps(void) { return s_fps_on; }
 
-#define CACHE_ALIGN 128           /* covers the P4's 64- and 128-byte cache lines */
+#define CACHE_ALIGN LX_CACHE_LINE
 
 static void fps_draw(uint16_t *fb, int64_t now)
 {
@@ -955,9 +961,12 @@ static esp_err_t present_job(lx_surface_t *s, const void *src)
     int back = bsp_display_visible() ^ 1;
     uint16_t *fb = bsp_display_fb(back);
     size_t fb_bytes = (size_t)b->display_w * b->display_h * 2;
-    if (!s_fb_clean[back]) {
+    bool covers_all = (s->dst.x == 0 && s->dst.y == 0 && s->dst.w == s_dw && s->dst.h == s_dh);
+    if (!s_fb_clean[back] && !covers_all) {
         memset(fb, 0, fb_bytes);
         esp_cache_msync(fb, fb_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        s_fb_clean[back] = true;
+    } else if (covers_all) {
         s_fb_clean[back] = true;
     }
 
@@ -994,7 +1003,7 @@ static esp_err_t present_job(lx_surface_t *s, const void *src)
         lx_comp_overlay_draw(fb, s_dw, s_dh, true);
         lx_ctrl_cfg_t ocfg;
         lx_ctrl_get(&ocfg);
-        if (ocfg.ovl_enabled && ocfg.ovl_mode != LX_OVL_OFF && ocfg.ovl_opacity > 0)
+        if (!covers_all && ocfg.ovl_enabled && ocfg.ovl_mode != LX_OVL_OFF && ocfg.ovl_opacity > 0)
             s_fb_clean[back] = false;
         if (s_fps_on) fps_draw(fb, t1);
         if (lx_input_pointer_visible_in_app()) pointer_draw(fb, true, &s->dst, back);

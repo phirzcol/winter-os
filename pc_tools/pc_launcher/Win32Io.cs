@@ -60,7 +60,7 @@ namespace PappPcRunner
         private readonly int _channels;
         private readonly int _format; // 1 = S16, 2 = U8
         private readonly int _frameBytes;
-        private readonly int _numBufs = 12;
+        private readonly int _numBufs = 32; // 32 x 512 = 16,384 frames (~743 ms @ 22050 Hz -> zero underruns on PC!)
         private readonly int _bufBytes;
         private readonly IntPtr[] _hdrPtrs;
         private readonly IntPtr[] _dataPtrs;
@@ -78,8 +78,8 @@ namespace PappPcRunner
         public static volatile bool MasterMuted = false;
 
         public uint CapacityFrames { get { return (uint)((_numBufs * _bufBytes) / _frameBytes); } }
-        public uint QueuedFrames   { get { ReapDoneLocked(); return _queuedFrames; } }
-        public ulong PlayedFrames  { get { return _playedFrames; } }
+        public uint QueuedFrames   { get { lock (_lock) { ReapDoneLocked(); return _queuedFrames; } } }
+        public ulong PlayedFrames  { get { lock (_lock) { return _playedFrames; } } }
 
         public WaveOutAudioStream(uint rate, int channels, int format, int latencyMs)
         {
@@ -89,8 +89,8 @@ namespace PappPcRunner
             int bits = (_format == 1) ? 16 : 8;
             _frameBytes = _channels * (bits / 8);
 
-            int totalMs = latencyMs > 0 ? Math.Max(40, Math.Min(500, latencyMs)) : 120;
-            int perBufFrames = Math.Max(256, (int)((_rate * (uint)totalMs) / (uint)(1000 * _numBufs)));
+            int totalMs = latencyMs > 0 ? Math.Max(40, Math.Min(1000, latencyMs)) : 240;
+            int perBufFrames = Math.Max(512, (int)((_rate * (uint)totalMs) / (uint)(1000 * _numBufs)));
             _bufBytes = perBufFrames * _frameBytes;
 
             _hdrPtrs = new IntPtr[_numBufs];

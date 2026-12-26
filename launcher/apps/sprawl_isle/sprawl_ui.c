@@ -124,6 +124,52 @@ static void draw_panel(uint16_t *fb, int w, int h, int x, int y, int rw, int rh,
     draw_rect_border(fb, w, h, x, y, rw, rh, border, 2);
 }
 
+/* Styled Fantasy Wood / Brass RPG Panel with 2px bevel, drop shadow & corner rivets (< 0.4ms total HUD!) */
+static void draw_rpg_panel(uint16_t *fb, int w, int h, int x, int y, int rw, int rh,
+                           uint16_t bg, uint16_t rim, uint16_t hi, bool alpha50, bool rivets) {
+    if (rw < 6 || rh < 6) return;
+    /* Soft drop shadow (bottom + right 2px) */
+    fill_rect_50(fb, w, h, x + 2, y + rh, rw, 2, sp_rgb565(10, 6, 4));
+    fill_rect_50(fb, w, h, x + rw, y + 2, 2, rh, sp_rgb565(10, 6, 4));
+    /* Main wood / leather fill */
+    if (alpha50) fill_rect_50(fb, w, h, x + 2, y + 2, rw - 4, rh - 4, bg);
+    else         fill_rect(fb, w, h, x + 2, y + 2, rw - 4, rh - 4, bg);
+    /* Outer dark iron/wood trim */
+    draw_rect_border(fb, w, h, x, y, rw, rh, sp_rgb565(34, 22, 14), 1);
+    /* Burnished brass / bronze frame */
+    draw_rect_border(fb, w, h, x + 1, y + 1, rw - 2, rh - 2, rim, 2);
+    /* Inner top & left warm specular bevel */
+    fill_rect(fb, w, h, x + 3, y + 3, rw - 6, 1, hi);
+    fill_rect(fb, w, h, x + 3, y + 3, 1, rh - 6, hi);
+    /* Inner bottom shadow groove */
+    fill_rect(fb, w, h, x + 3, y + rh - 4, rw - 6, 1, sp_rgb565(28, 18, 12));
+    if (rivets && rw >= 24 && rh >= 18) {
+        uint16_t rv = sp_rgb565(234, 198, 118), rd = sp_rgb565(52, 34, 20);
+        int rx[2] = { x + 3, x + rw - 6 };
+        int ry[2] = { y + 3, y + rh - 6 };
+        for (int i = 0; i < 2; i++) {
+            for (int j = 0; j < 2; j++) {
+                fill_rect(fb, w, h, rx[i], ry[j], 3, 3, rd);
+                fill_rect(fb, w, h, rx[i], ry[j], 2, 2, rv);
+            }
+        }
+    }
+}
+
+/* Glossy 3D-shaded RPG Meter Bar (recessed wood trough + lit top sheen + shaded base) */
+static void draw_rpg_bar(uint16_t *fb, int w, int h, int x, int y, int bw, int bh,
+                         int fill_w, uint16_t bg, uint16_t col, uint16_t sheen) {
+    if (fill_w < 0) fill_w = 0;
+    if (fill_w > bw) fill_w = bw;
+    fill_rect(fb, w, h, x, y, bw, bh, bg);
+    if (fill_w > 0) {
+        fill_rect(fb, w, h, x, y, fill_w, bh, col);
+        if (bh >= 6) fill_rect(fb, w, h, x, y + 1, fill_w, 2, sheen);
+        if (bh >= 8) fill_rect_50(fb, w, h, x, y + bh - 2, fill_w, 2, sp_rgb565(12, 10, 8));
+    }
+    draw_rect_border(fb, w, h, x, y, bw, bh, sp_rgb565(42, 28, 18), 1);
+}
+
 static void draw_disc(uint16_t *fb, int w, int h, int cx, int cy, int r, uint16_t col) {
     int r2 = r * r;
     for (int dy = -r; dy <= r; dy++) {
@@ -375,8 +421,11 @@ void sp_ui_draw_balloon_50(uint16_t *fb, int w, int h, int cx, int bottom_y,
     if (bx + bw > w - 6) bx = w - 6 - bw;
     if (by < 6) by = 6;
 
-    /* Real 50%-transparent dark navy rounded-feel balloon! */
-    uint16_t fill_c = sp_rgb565(12, 22, 42);
+    /* Real 50%-transparent warm dark-wood rounded RPG speech balloon! */
+    uint16_t fill_c = sp_rgb565(34, 22, 14);
+    if (border_col == sp_rgb565(255, 224, 96) || border_col == sp_rgb565(255, 220, 96)) {
+        border_col = sp_rgb565(186, 142, 74); /* Soft burnished brass rim */
+    }
     fill_rect_50(fb, w, h, bx + 2, by, bw - 4, bh, fill_c);
     fill_rect_50(fb, w, h, bx, by + 2, 2, bh - 4, fill_c);
     fill_rect_50(fb, w, h, bx + bw - 2, by + 2, 2, bh - 4, fill_c);
@@ -723,34 +772,35 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
         }
     }
 
-    /* ── 6. Compact High-Contrast Top-Left Status Bar (HP, Shared XP, Stamina, Gold, Coffee) ── */
-    draw_panel(fb, W, H, 10, 10, 214, 78, sp_rgb565(16, 24, 38), sp_rgb565(228, 194, 88), true);
+    /* ── 6. Fantasy Wood & Brass RPG Top-Left Status Card (HP, Shared XP, Stamina, Gold, Coffee) ── */
+    uint16_t hud_wood = sp_rgb565(56, 36, 22);
+    uint16_t hud_rim  = sp_rgb565(182, 138, 72);
+    uint16_t hud_hi   = sp_rgb565(228, 188, 114);
+    uint16_t hud_parch = sp_rgb565(84, 58, 36);
+    draw_rpg_panel(fb, W, H, 10, 10, 216, 78, hud_wood, hud_rim, hud_hi, true, true);
     /* HP bar */
-    fill_rect(fb, W, H, 20, 17, 194, 13, sp_rgb565(42, 22, 26));
     int hpw = (g->hp * 194) / (g->max_hp > 0 ? g->max_hp : 1);
-    fill_rect(fb, W, H, 20, 17, hpw, 13, sp_rgb565(64, 208, 118));
-    draw_rect_border(fb, W, H, 20, 17, 194, 13, sp_rgb565(240, 244, 252), 1);
+    draw_rpg_bar(fb, W, H, 21, 17, 194, 13, hpw,
+                 sp_rgb565(38, 18, 18), sp_rgb565(56, 184, 96), sp_rgb565(124, 232, 148));
     char buf[64];
     snprintf(buf, sizeof(buf), "HP %d/%d  Lv.%d", g->hp, g->max_hp, g->level > 0 ? g->level : 1);
-    sp_ui_draw_text(fb, W, H, 25, 20, buf, sp_rgb565(255, 255, 255), 1);
+    sp_ui_draw_text(fb, W, H, 26, 20, buf, sp_rgb565(255, 250, 236), 1);
     /* Shared Party XP Bar */
     int xpn = g->xp_next > 0 ? g->xp_next : 100;
     int xpw = (g->xp * 194) / xpn;
-    if (xpw < 0) xpw = 0; else if (xpw > 194) xpw = 194;
-    fill_rect(fb, W, H, 20, 33, 194, 10, sp_rgb565(18, 30, 52));
-    fill_rect(fb, W, H, 20, 33, xpw, 10, sp_rgb565(74, 188, 255));
-    draw_rect_border(fb, W, H, 20, 33, 194, 10, sp_rgb565(190, 224, 255), 1);
+    draw_rpg_bar(fb, W, H, 21, 33, 194, 10, xpw,
+                 sp_rgb565(20, 30, 48), sp_rgb565(54, 146, 216), sp_rgb565(122, 206, 255));
     snprintf(buf, sizeof(buf), "XP %d/%d (Shared)", g->xp, xpn);
-    sp_ui_draw_text(fb, W, H, 25, 35, buf, sp_rgb565(255, 255, 255), 1);
+    sp_ui_draw_text(fb, W, H, 26, 35, buf, sp_rgb565(242, 246, 255), 1);
     /* Stamina Bar (Refilled by Outdoor Camp Tent + Well Rested Buff!) */
     int stmax = (g->max_stamina > 1.0f) ? (int)g->max_stamina : 100;
     int stw = ((int)g->stamina * 194) / stmax;
-    if (stw < 0) stw = 0; else if (stw > 194) stw = 194;
-    fill_rect(fb, W, H, 20, 46, 194, 9, sp_rgb565(34, 32, 18));
-    fill_rect(fb, W, H, 20, 46, stw, 9, g->well_rested_t > 0.0f ? sp_rgb565(112, 248, 202) : sp_rgb565(238, 198, 72));
-    draw_rect_border(fb, W, H, 20, 46, 194, 9, sp_rgb565(242, 232, 186), 1);
+    draw_rpg_bar(fb, W, H, 21, 46, 194, 11, stw,
+                 sp_rgb565(36, 28, 16),
+                 g->well_rested_t > 0.0f ? sp_rgb565(74, 218, 176) : sp_rgb565(214, 162, 42),
+                 g->well_rested_t > 0.0f ? sp_rgb565(154, 252, 224) : sp_rgb565(252, 218, 108));
     snprintf(buf, sizeof(buf), "ST %d/%d%s", (int)g->stamina, stmax, g->well_rested_t > 0.0f ? " [RESTED]" : "");
-    sp_ui_draw_text(fb, W, H, 25, 47, buf, sp_rgb565(255, 255, 255), 1);
+    sp_ui_draw_text(fb, W, H, 26, 48, buf, sp_rgb565(255, 252, 240), 1);
 
     int eq_pcs = g->equip_weap_pieces + g->equip_armor_pieces;
     if (eq_pcs > 0) {
@@ -758,125 +808,69 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
     } else {
         snprintf(buf, sizeof(buf), "%s  %dG  COF:%d", class_name_str(g->hero_class), g->gold, g->coffee);
     }
-    sp_ui_draw_text(fb, W, H, 20, 62, buf, sp_rgb565(255, 228, 112), 1);
+    sp_ui_draw_text(fb, W, H, 21, 64, buf, sp_rgb565(255, 228, 148), 1);
 
-    /* High-Contrast Poison Status, Death Pack & Handheld Torch Badges (accessible shape + clear text!) */
-    int badge_y = 10;
-    if (g->death_pack.active) {
-        draw_panel(fb, W, H, 230, badge_y, 224, 22, sp_rgb565(16, 44, 68), sp_rgb565(120, 248, 255), true);
-        sp_ui_draw_text(fb, W, H, 238, badge_y + 6, "DEATH PACK DROPPED! Retrieve!", sp_rgb565(220, 252, 255), 1);
-        badge_y += 26;
-    }
-    if (g->poison_t > 0.0f) {
-        draw_panel(fb, W, H, 230, badge_y, 214, 34, sp_rgb565(76, 18, 92), sp_rgb565(178, 255, 92), true);
-        snprintf(buf, sizeof(buf), "POISONED! %ds  [H]:Antidote", (int)g->poison_t + 1);
-        sp_ui_draw_text(fb, W, H, 240, badge_y + 11, buf, sp_rgb565(255, 255, 255), 1);
-        badge_y += 38;
-    } else if (g->has_antidote_skill) {
-        fill_rect_50(fb, W, H, 230, badge_y, 148, 20, sp_rgb565(16, 48, 42));
-        sp_ui_draw_text(fb, W, H, 236, badge_y + 5, "SKILL: Antidote [H]", sp_rgb565(132, 248, 255), 1);
-        badge_y += 24;
-    }
-    if (g->torch_lit) {
-        draw_panel(fb, W, H, 230, badge_y, 208, 24, sp_rgb565(78, 42, 14), sp_rgb565(255, 214, 92), true);
-        snprintf(buf, sizeof(buf), "TORCH LIT %ds (x%d) [F]", (int)g->torch_fuel_t + 1, g->torches);
-        sp_ui_draw_text(fb, W, H, 238, badge_y + 7, buf, sp_rgb565(255, 246, 178), 1);
-        badge_y += 28;
-    } else if ((g->e3d && e3d_params_get(g->e3d)->dark_halo) || g->is_underground) {
-        fill_rect_50(fb, W, H, 230, badge_y, 148, 20, sp_rgb565(34, 24, 14));
-        snprintf(buf, sizeof(buf), "TORCH: x%d  [F] Light", g->torches);
-        sp_ui_draw_text(fb, W, H, 236, badge_y + 5, buf, sp_rgb565(255, 218, 120), 1);
-        badge_y += 24;
-    }
-    /* High-Contrast Accessible Stealth / Shadow Badge & Unarmed Indicator! */
-    if (g->sneaking) {
-        uint16_t sbg = (g->stealth_state == 0) ? sp_rgb565(14, 52, 58) :
-                       (g->stealth_state == 1) ? sp_rgb565(76, 56, 14) : sp_rgb565(104, 22, 28);
-        uint16_t sbd = (g->stealth_state == 0) ? sp_rgb565(120, 248, 212) :
-                       (g->stealth_state == 1) ? sp_rgb565(255, 224, 96) : sp_rgb565(255, 255, 255);
-        const char *stxt = (g->stealth_state == 0) ? "HIDDEN 2.5x" :
-                           (g->stealth_state == 1) ? "CAUTION" : "DETECTED!";
-        draw_panel(fb, W, H, 230, badge_y, 214, 24, sbg, sbd, true);
-        snprintf(buf, sizeof(buf), "SNEAK:%s  Lgt:%d%% [Z]", stxt, g->stealth_vis);
-        sp_ui_draw_text(fb, W, H, 238, badge_y + 7, buf, sp_rgb565(255, 255, 255), 1);
-        badge_y += 28;
-    }
-    if (!g->weapon_armed) {
-        fill_rect_50(fb, W, H, 230, badge_y, 168, 20, sp_rgb565(28, 34, 48));
-        draw_rect_border(fb, W, H, 230, badge_y, 168, 20, sp_rgb565(186, 214, 244), 1);
-        sp_ui_draw_text(fb, W, H, 236, badge_y + 6, "UNARMED  [U/X] Draw", sp_rgb565(224, 240, 255), 1);
-        badge_y += 24;
-    }
-    if (g->sprinting) {
-        fill_rect_50(fb, W, H, 230, badge_y, 118, 20, sp_rgb565(22, 68, 42));
-        draw_rect_border(fb, W, H, 230, badge_y, 118, 20, sp_rgb565(132, 252, 178), 1);
-        sp_ui_draw_text(fb, W, H, 238, badge_y + 6, "SPRINTING >>", sp_rgb565(255, 255, 255), 1);
-        badge_y += 24;
-    }
-    if (g->well_rested_t > 0.0f) {
-        draw_panel(fb, W, H, 230, badge_y, 192, 22, sp_rgb565(18, 56, 48), sp_rgb565(132, 255, 198), true);
-        snprintf(buf, sizeof(buf), "WELL RESTED (%dm%02ds)", (int)g->well_rested_t / 60, (int)g->well_rested_t % 60);
-        sp_ui_draw_text(fb, W, H, 238, badge_y + 6, buf, sp_rgb565(234, 255, 242), 1);
-        badge_y += 26;
-    }
-    if (g->audio_mode == 3) {
-        fill_rect_50(fb, W, H, 230, badge_y, 146, 18, sp_rgb565(68, 24, 28));
-        sp_ui_draw_text(fb, W, H, 236, badge_y + 5, "AUDIO MUTED [D-UP]", sp_rgb565(255, 198, 198), 1);
-    }
-
-    /* Optional FPS + Live Perf Telemetry readout (toggleable inside MENU [M]!) */
+    /* Optional FPS + Live Perf Telemetry ribbon (styled warm wood/brass!) */
     if (g->show_fps) {
         const e3d_stats *st = g->e3d ? e3d_get_stats(g->e3d) : NULL;
         if (st) {
-            snprintf(buf, sizeof(buf), "%.0f FPS %d%% G:%dms R:%dms T:%d",
-                     g->fps, g->render_scale, st->t_geom_us / 1000, st->t_raster_us / 1000, st->tris_drawn);
+            if (g->target_fps > 0)
+                snprintf(buf, sizeof(buf), "%.0f/%d FPS %d%% G:%dms R:%dms T:%d",
+                         g->fps, (int)g->target_fps, g->active_rscale, st->t_geom_us / 1000, st->t_raster_us / 1000, st->tris_drawn);
+            else
+                snprintf(buf, sizeof(buf), "%.0f FPS %d%% G:%dms R:%dms T:%d",
+                         g->fps, g->active_rscale, st->t_geom_us / 1000, st->t_raster_us / 1000, st->tris_drawn);
         } else {
-            snprintf(buf, sizeof(buf), "%.0f FPS  %d%% %s", g->fps, g->render_scale, g->aa_mode ? "AA" : "");
+            snprintf(buf, sizeof(buf), "%.0f FPS  %d%% %s", g->fps, g->active_rscale, g->aa_mode ? "AA" : "");
         }
-        fill_rect_50(fb, W, H, 10, 92, 268, 18, sp_rgb565(12, 20, 34));
-        sp_ui_draw_text(fb, W, H, 16, 97, buf, sp_rgb565(186, 232, 255), 1);
+        draw_rpg_panel(fb, W, H, 10, 92, 236, 18, hud_parch, hud_rim, hud_hi, true, false);
+        sp_ui_draw_text(fb, W, H, 16, 97, buf, sp_rgb565(252, 236, 196), 1);
     }
 
-    /* Unified Party Roster Strip (Shows Remote LAN Teammates + Local AI Followers!) */
+    /* Unified Party Roster Strip (Beveled Leather/Bronze Plates w/ Class Emblem!) */
     {
-        int py = g->show_fps ? 114 : 94;
+        int py = g->show_fps ? 115 : 94;
         static const char *st_tag[3] = { "FLW", "ATK", "HLD" };
         for (int i = 0; i < SP_MAX_PARTY; i++) {
             if (i == g->my_slot || !g->peers[i].active) continue;
-            uint16_t bd = g->peers[i].is_bot ? sp_rgb565(112, 238, 160) : sp_rgb565(96, 214, 255);
-            draw_panel(fb, W, H, 10, py, 206, 24, sp_rgb565(16, 32, 54), bd, true);
+            uint16_t bar_c = g->peers[i].is_bot ? sp_rgb565(92, 214, 138) : sp_rgb565(82, 196, 242);
+            uint16_t bar_hi = g->peers[i].is_bot ? sp_rgb565(156, 248, 188) : sp_rgb565(162, 232, 255);
+            draw_rpg_panel(fb, W, H, 10, py, 216, 25, hud_wood, hud_rim, hud_hi, true, false);
             int mhp = g->peers[i].max_hp > 0 ? g->peers[i].max_hp : 100;
-            int fw = ((int)g->peers[i].hp * 198) / mhp;
-            if (fw < 0) fw = 0; else if (fw > 198) fw = 198;
-            fill_rect(fb, W, H, 14, py + 18, 198, 3, sp_rgb565(42, 22, 26));
-            fill_rect(fb, W, H, 14, py + 18, fw, 3, bd);
+            int fw = ((int)g->peers[i].hp * 194) / mhp;
+            draw_rpg_bar(fb, W, H, 15, py + 17, 194, 5, fw, sp_rgb565(34, 18, 16), bar_c, bar_hi);
+            /* Small brass shield emblem on right */
+            fill_rect(fb, W, H, 212, py + 5, 9, 10, sp_rgb565(168, 126, 62));
+            fill_rect(fb, W, H, 214, py + 7, 5, 6, bar_c);
             char ptag[8];
             if (g->peers[i].is_bot) snprintf(ptag, sizeof(ptag), "[AI]");
             else snprintf(ptag, sizeof(ptag), "[P%d]", i + 1);
-            snprintf(buf, sizeof(buf), "%s %s (%s)",
+            snprintf(buf, sizeof(buf), "%s %.12s (%.7s)",
                      ptag, g->peers[i].name, class_name_str((sp_class_t)g->peers[i].hero_class));
-            sp_ui_draw_text(fb, W, H, 15, py + 5, buf, sp_rgb565(234, 248, 255), 1);
-            py += 27;
+            sp_ui_draw_text(fb, W, H, 16, py + 6, buf, sp_rgb565(252, 242, 222), 1);
+            py += 28;
         }
         for (int i = 0; i < SP_MAX_FOLLOWERS; i++) {
             sp_follower_t *f = &g->followers[i];
             if (!f->active) continue;
-            draw_panel(fb, W, H, 10, py, 206, 24, sp_rgb565(16, 40, 32), sp_rgb565(120, 245, 160), true);
+            draw_rpg_panel(fb, W, H, 10, py, 216, 25, sp_rgb565(42, 48, 28), hud_rim, hud_hi, true, false);
             int mhp = f->max_hp > 0 ? f->max_hp : 100;
-            int fw = (f->hp * 198) / mhp;
-            if (fw < 0) fw = 0; else if (fw > 198) fw = 198;
-            fill_rect(fb, W, H, 14, py + 18, 198, 3, sp_rgb565(42, 22, 26));
-            fill_rect(fb, W, H, 14, py + 18, fw, 3, sp_rgb565(96, 236, 152));
+            int fw = (f->hp * 194) / mhp;
+            draw_rpg_bar(fb, W, H, 15, py + 17, 194, 5, fw, sp_rgb565(28, 22, 16),
+                         sp_rgb565(84, 218, 134), sp_rgb565(156, 252, 186));
+            fill_rect(fb, W, H, 212, py + 5, 9, 10, sp_rgb565(168, 126, 62));
+            fill_rect(fb, W, H, 214, py + 7, 5, 6, sp_rgb565(96, 232, 148));
             snprintf(buf, sizeof(buf), "[AI] %s %.5s %s", f->name, class_name_str(f->hero_class),
                      st_tag[g->follower_stance < 3 ? g->follower_stance : 0]);
-            sp_ui_draw_text(fb, W, H, 15, py + 5, buf, sp_rgb565(228, 255, 236), 1);
-            py += 27;
+            sp_ui_draw_text(fb, W, H, 16, py + 6, buf, sp_rgb565(242, 255, 232), 1);
+            py += 28;
         }
     }
 
-    /* ── 7. Top-Center Location Title (Auto-hides after 30 seconds!) ────── */
+    /* ── 7. Unified Top-Center Stack (ZERO OVERLAP: Compass -> Goal -> Status Ribbon -> Zone/Rail!) ── */
     int cx = W / 2;
-    /* ── 7a. TOP-CENTER SKYRIM-STYLE COMPASS BAR WITH GOAL POINTER! ─────── */
+    int top_stack_y = 6;
+    /* ── 7a. TOP-CENTER WOOD & BRASS COMPASS BAR WITH GOAL POINTER! ─────── */
     if (g->zone == ZONE_ISLAND && !g->sailing && g->train_ride_cam == 0 && g->rocket_cam_mode == 0) {
         static const char *st_maps[8] = {
             "western_archipelago.spmap", "southern_island.spmap", "continent.spmap",
@@ -975,35 +969,34 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
             }
         }
 
-        int cw = (W >= 800) ? 336 : 240;
-        int cx0 = cx - cw / 2, cy0 = 6;
-        draw_panel(fb, W, H, cx0, cy0, cw, 22, sp_rgb565(12, 18, 30), sp_rgb565(228, 202, 118), true);
-        fill_rect(fb, W, H, cx, cy0 + 2, 1, 5, sp_rgb565(255, 255, 255));
+        int cw = (W >= 800) ? 344 : 236;
+        int cx0 = cx - cw / 2, cy0 = top_stack_y;
+        draw_rpg_panel(fb, W, H, cx0, cy0, cw, 22, hud_wood, hud_rim, hud_hi, true, true);
+        fill_rect(fb, W, H, cx, cy0 + 3, 1, 5, sp_rgb565(255, 242, 186));
 
         static const char *c_lbls[8] = { "E", "SE", "S", "SW", "W", "NW", "N", "NE" };
         static const float c_degs[8] = { 0.0f, 45.0f, 90.0f, 135.0f, 180.0f, 225.0f, 270.0f, 315.0f };
-        float px_per_deg = (float)(cw - 24) / 140.0f;
+        float px_per_deg = (float)(cw - 28) / 140.0f;
         for (int ci = 0; ci < 8; ci++) {
             float rel = c_degs[ci] - g->cam_yaw;
             while (rel >  180.0f) rel -= 360.0f;
             while (rel < -180.0f) rel += 360.0f;
-            if (rel >= -68.0f && rel <= 68.0f) {
+            if (rel >= -66.0f && rel <= 66.0f) {
                 int tx = cx + (int)(rel * px_per_deg);
                 int tw = (int)strlen(c_lbls[ci]) * 6;
-                uint16_t cc = (ci == 6) ? sp_rgb565(255, 232, 96) : sp_rgb565(186, 208, 236);
+                uint16_t cc = (ci == 6) ? sp_rgb565(255, 228, 102) : sp_rgb565(234, 214, 178);
                 sp_ui_draw_text(fb, W, H, tx - tw / 2, cy0 + 7, c_lbls[ci], cc, 1);
             }
         }
 
         if (g->active_goal == 7) {
-            /* Side Quest: "Gotta Read Them All" — ONLY show Found / Total, NEVER reveal directions or locations! */
             char gsub[84];
-            snprintf(gsub, sizeof(gsub), "GOTTA READ THEM ALL: %d/%d Found  |  Tickets: %d  [G]",
+            snprintf(gsub, sizeof(gsub), "GOTTA READ THEM ALL: %d/%d Found  |  Tickets: %d [G]",
                      sp_plaques_found_count(g), SP_PLAQUE_COUNT, (int)g->follower_tickets);
-            int gsw = (int)strlen(gsub) * 6 + 14;
-            if (gsw > W - 260) gsw = W - 260;
-            fill_rect_50(fb, W, H, cx - gsw / 2, cy0 + 23, gsw, 13, sp_rgb565(18, 16, 34));
-            sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 7, cy0 + 26, gsub, sp_rgb565(255, 224, 102), 1);
+            int gsw = (int)strlen(gsub) * 6 + 18;
+            if (gsw > W - 360) gsw = W - 360;
+            draw_rpg_panel(fb, W, H, cx - gsw / 2, cy0 + 24, gsw, 18, hud_parch, hud_rim, hud_hi, true, false);
+            sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 9, cy0 + 29, gsub, sp_rgb565(255, 232, 138), 1);
         } else {
             float gdx = gx - g->px, gdz = gz - g->pz;
             float gdist = sqrtf(gdx * gdx + gdz * gdz);
@@ -1012,47 +1005,110 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
             while (grel >  180.0f) grel -= 360.0f;
             while (grel < -180.0f) grel += 360.0f;
             int gpx = cx + (int)(grel * px_per_deg);
-            if (grel < -66.0f) {
-                sp_ui_draw_text(fb, W, H, cx0 + 4, cy0 + 7, "<<", sp_rgb565(255, 236, 92), 1);
-            } else if (grel > 66.0f) {
-                sp_ui_draw_text(fb, W, H, cx0 + cw - 18, cy0 + 7, ">>", sp_rgb565(255, 236, 92), 1);
+            if (grel < -64.0f) {
+                sp_ui_draw_text(fb, W, H, cx0 + 7, cy0 + 7, "<<", sp_rgb565(255, 236, 108), 1);
+            } else if (grel > 64.0f) {
+                sp_ui_draw_text(fb, W, H, cx0 + cw - 20, cy0 + 7, ">>", sp_rgb565(255, 236, 108), 1);
             } else {
-                fill_rect(fb, W, H, gpx - 5, cy0 + 5, 11, 11, sp_rgb565(10, 12, 18));
-                fill_rect(fb, W, H, gpx - 3, cy0 + 7,  7,  7, sp_rgb565(255, 224, 64));
-                fill_rect(fb, W, H, gpx - 1, cy0 + 9,  3,  3, sp_rgb565(255, 255, 255));
+                fill_rect(fb, W, H, gpx - 5, cy0 + 5, 11, 11, sp_rgb565(34, 22, 12));
+                fill_rect(fb, W, H, gpx - 3, cy0 + 7,  7,  7, sp_rgb565(255, 214, 68));
+                fill_rect(fb, W, H, gpx - 1, cy0 + 9,  3,  3, sp_rgb565(255, 252, 230));
             }
 
             char gsub[84];
             snprintf(gsub, sizeof(gsub), "%s (%dm) [G]", glbl, (int)gdist);
-            int gsw = (int)strlen(gsub) * 6 + 14;
-            if (gsw > W - 260) gsw = W - 260;
-            fill_rect_50(fb, W, H, cx - gsw / 2, cy0 + 23, gsw, 13, sp_rgb565(10, 16, 28));
-            sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 7, cy0 + 26, gsub, sp_rgb565(255, 236, 138), 1);
+            int gsw = (int)strlen(gsub) * 6 + 18;
+            if (gsw > W - 360) gsw = W - 360;
+            draw_rpg_panel(fb, W, H, cx - gsw / 2, cy0 + 24, gsw, 18, hud_parch, hud_rim, hud_hi, true, false);
+            sp_ui_draw_text(fb, W, H, cx - gsw / 2 + 9, cy0 + 29, gsub, sp_rgb565(255, 238, 176), 1);
+        }
+        top_stack_y = cy0 + 45;
+    }
+
+    /* ── 7b. Unified Non-Overlapping Status Ribbon (Torch, Weapon, Sneak, Poison, Death Pack) ── */
+    {
+        char sline[128];
+        sline[0] = '\0';
+        int slen = 0;
+        bool alert_col = false;
+        if (g->death_pack.active) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "DEATH PACK DROPPED!  |  ");
+            alert_col = true;
+        }
+        if (g->poison_t > 0.0f) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "POISON %ds [H]  |  ", (int)g->poison_t + 1);
+            alert_col = true;
+        }
+        if (g->torch_lit) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "TORCH %ds (x%d) [F]  |  ", (int)g->torch_fuel_t + 1, g->torches);
+        } else if ((g->e3d && e3d_params_get(g->e3d)->dark_halo) || g->is_underground) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "TORCH x%d [F]  |  ", g->torches);
+        }
+        if (g->sneaking) {
+            const char *stxt = (g->stealth_state == 0) ? "HIDDEN 2.5x" :
+                               (g->stealth_state == 1) ? "CAUTION" : "DETECTED!";
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "SNEAK:%s %d%%  |  ", stxt, g->stealth_vis);
+        }
+        if (!g->weapon_armed) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "UNARMED [U/X]  |  ");
+        }
+        if (g->sprinting) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "SPRINT >>  |  ");
+        }
+        if (g->well_rested_t > 0.0f) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "RESTED %dm%02ds  |  ",
+                             (int)g->well_rested_t / 60, (int)g->well_rested_t % 60);
+        }
+        if (g->audio_mode == 3) {
+            slen += snprintf(sline + slen, sizeof(sline) - (size_t)slen, "MUTED  |  ");
+        }
+        /* Trim trailing "  |  " */
+        if (slen >= 5 && strcmp(sline + slen - 5, "  |  ") == 0) {
+            sline[slen - 5] = '\0';
+            slen -= 5;
+        }
+        if (slen > 0) {
+            int sw = slen * 6 + 18;
+            if (sw > W - 360) sw = W - 360;
+            uint16_t sbg = alert_col ? sp_rgb565(82, 24, 34) : hud_wood;
+            uint16_t srim = alert_col ? sp_rgb565(242, 168, 72) : hud_rim;
+            draw_rpg_panel(fb, W, H, cx - sw / 2, top_stack_y, sw, 18, sbg, srim, hud_hi, true, false);
+            sp_ui_draw_text(fb, W, H, cx - sw / 2 + 9, top_stack_y + 5, sline,
+                            alert_col ? sp_rgb565(255, 244, 172) : sp_rgb565(246, 232, 198), 1);
+            top_stack_y += 21;
         }
     }
 
     if (g->zone_banner_t > 0.0f) {
-        draw_panel(fb, W, H, cx - 135, 44, 270, 44, sp_rgb565(16, 24, 38), sp_rgb565(120, 174, 232), true);
+        const char *ttl = "SPRAWL ISLE";
         if (g->zone == ZONE_ISLAND) {
-            const char *ttl = (g->is_custom_map && g->custom_map_name[0]) ? g->custom_map_name : "SPRAWL ISLE";
-            sp_ui_draw_text(fb, W, H, cx - 122, 50, ttl, sp_rgb565(255, 224, 96), 2);
+            ttl = (g->is_custom_map && g->custom_map_name[0]) ? g->custom_map_name : "SPRAWL ISLE";
         } else if (g->zone == ZONE_INN) {
-            const char *ittl = g->interior_title[0] ? g->interior_title : "FOUR BUNKS INN";
-            int isc = ((int)strlen(ittl) > 20) ? 1 : 2;
-            sp_ui_draw_text(fb, W, H, cx - 122, isc == 2 ? 50 : 54, ittl, sp_rgb565(255, 214, 128), isc);
+            ttl = g->interior_title[0] ? g->interior_title : "FOUR BUNKS INN";
         } else {
             snprintf(buf, sizeof(buf), "%s (%s)", sp_style_name(g->mission_style), sp_diff_name(g->mission_diff));
-            sp_ui_draw_text(fb, W, H, cx - 122, 50, buf, sp_rgb565(255, 184, 92), 2);
+            ttl = buf;
         }
+        int isc = ((int)strlen(ttl) > 22) ? 1 : 2;
+        int tw_px = (int)strlen(ttl) * (isc == 2 ? 12 : 6);
+        int bw = tw_px + 30;
+        if (bw < 240) bw = 240;
+        if (bw > W - 340) bw = W - 340;
+        int bh = (isc == 2) ? 44 : 36;
+        draw_rpg_panel(fb, W, H, cx - bw / 2, top_stack_y, bw, bh, hud_wood, hud_rim, hud_hi, true, true);
+        sp_ui_draw_text(fb, W, H, cx - tw_px / 2, top_stack_y + 6, ttl, sp_rgb565(255, 228, 128), isc);
         int hh = (int)g->time_of_day;
         int mm = (int)((g->time_of_day - (float)hh) * 60.0f);
-        snprintf(buf, sizeof(buf), "Day %d  %02d:%02d  %s", g->day_count, hh, mm, sp_weather_name(g->weather));
-        sp_ui_draw_text(fb, W, H, cx - 122, 71, buf, sp_rgb565(214, 232, 252), 1);
+        char dline[64];
+        snprintf(dline, sizeof(dline), "Day %d  %02d:%02d  %s", g->day_count, hh, mm, sp_weather_name(g->weather));
+        int dw = (int)strlen(dline) * 6;
+        sp_ui_draw_text(fb, W, H, cx - dw / 2, top_stack_y + bh - 14, dline, sp_rgb565(234, 218, 186), 1);
+        top_stack_y += bh + 4;
     }
 
-    /* Steampunk Underground Rail Live Timetable Strip! */
+    /* Steampunk Underground Rail Live Timetable Strip (always cleanly below stack — zero collision!) */
     if (g->has_train && g->train_ride_cam == 0) {
-        int ty = (g->zone_banner_t > 0.0f) ? 60 : 12;
+        int ty = top_stack_y;
         char tmsg[80];
         if (g->train_state == 0) {
             int rem = (int)g->train_timer + 1;
@@ -1067,21 +1123,33 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
             snprintf(tmsg, sizeof(tmsg), "Steam Train pulling away! Returns in ~2:00");
         }
         int tw = (int)strlen(tmsg) * 6 + 24;
-        if (tw > W - 260) tw = W - 260;
-        draw_panel(fb, W, H, cx - tw / 2, ty, tw, 24, sp_rgb565(32, 22, 14), sp_rgb565(238, 186, 68), true);
-        sp_ui_draw_text(fb, W, H, cx - tw / 2 + 12, ty + 8, tmsg, sp_rgb565(255, 236, 152), 1);
+        if (tw > W - 340) tw = W - 340;
+        draw_rpg_panel(fb, W, H, cx - tw / 2, ty, tw, 22, sp_rgb565(58, 36, 18), sp_rgb565(222, 168, 66), hud_hi, true, false);
+        sp_ui_draw_text(fb, W, H, cx - tw / 2 + 12, ty + 7, tmsg, sp_rgb565(255, 236, 158), 1);
     }
 
-    /* ── 8. Top-Right Mini-Map (Tap = Pause/Menu) + LAN Party Pill + <CAM/CAM> ─ */
+    /* ── 8. Top-Right Circular Compass-Rose Mini-Map Bezel (Tap = Start Menu) + <CAM/CAM> ─ */
     rect_t b_hit, b_act, b_chat, b_emote, b_lan, b_map, b_caml, b_camr;
     int pad_cx, pad_cy, pad_r;
     get_hud_rects(g, &b_hit, &b_act, &b_chat, &b_emote, &b_lan, &b_map, &b_caml, &b_camr, &pad_cx, &pad_cy, &pad_r);
 
-    draw_panel(fb, W, H, b_map.x, b_map.y, b_map.w, b_map.h, sp_rgb565(12, 22, 38), sp_rgb565(228, 194, 88), false);
-    /* Cached Mini-Map Bitmap (rebuilt ONLY on zone/map change -> fast row memcpy instead of 10,800 divides/frame!) */
+    /* Cached Mini-Map Bitmap (rebuilt ONLY on zone/map change) */
     int mw = b_map.w - 8, mh = b_map.h - 24;
     if (mw > 160) mw = 160;
     if (mh > 120) mh = 120;
+    int mm_cx = b_map.x + b_map.w / 2;
+    int mm_cy = b_map.y + 4 + mh / 2;
+    int mm_r  = (mw < mh ? mw : mh) / 2;
+    /* Circular brass compass-rose outer bezel + cardinal brass prongs */
+    draw_disc(fb, W, H, mm_cx, mm_cy, mm_r + 6, sp_rgb565(34, 22, 14));
+    draw_disc(fb, W, H, mm_cx, mm_cy, mm_r + 5, sp_rgb565(172, 128, 64));
+    draw_disc(fb, W, H, mm_cx, mm_cy, mm_r + 2, sp_rgb565(88, 60, 32));
+    draw_disc(fb, W, H, mm_cx, mm_cy, mm_r,     sp_rgb565(18, 42, 74));
+    /* 4 Cardinal compass prongs (N/S/E/W) */
+    fill_rect(fb, W, H, mm_cx - 3, mm_cy - mm_r - 8, 7, 5, sp_rgb565(228, 188, 102));
+    fill_rect(fb, W, H, mm_cx - 3, mm_cy + mm_r + 3, 7, 5, sp_rgb565(182, 138, 72));
+    fill_rect(fb, W, H, mm_cx - mm_r - 8, mm_cy - 3, 5, 7, sp_rgb565(182, 138, 72));
+    fill_rect(fb, W, H, mm_cx + mm_r + 3, mm_cy - 3, 5, 7, sp_rgb565(182, 138, 72));
     {
         static uint16_t s_mm_buf[160 * 120];
         static int      s_mm_zone = -1, s_mm_w = 0, s_mm_h = 0, s_mm_mw = 0, s_mm_mh = 0;
@@ -1119,64 +1187,79 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
                 }
             }
         }
+        /* Circular-masked fast row span blit into compass bezel */
+        int r2 = mm_r * mm_r;
+        int mx0 = b_map.x + 4, my0 = b_map.y + 4;
         for (int py = 0; py < mh; py++) {
-            int dy = b_map.y + 4 + py;
+            int dy = my0 + py;
             if (dy < 0 || dy >= H) continue;
-            memcpy(&fb[dy * W + (b_map.x + 4)], &s_mm_buf[py * mw], (size_t)mw * sizeof(uint16_t));
+            int cy_d = dy - mm_cy;
+            int rem = r2 - cy_d * cy_d;
+            if (rem <= 0) continue;
+            int half = (int)sqrtf((float)rem);
+            int lx = mm_cx - half, rx = mm_cx + half;
+            if (lx < mx0) lx = mx0;
+            if (rx > mx0 + mw - 1) rx = mx0 + mw - 1;
+            if (rx >= lx) {
+                memcpy(&fb[dy * W + lx], &s_mm_buf[py * mw + (lx - mx0)], (size_t)(rx - lx + 1) * sizeof(uint16_t));
+            }
         }
     }
-    /* Player dot + Ferry Dock Beacons + Party dots + Death Pack marker on Mini-Map */
+    /* Player dot + Ferry Dock Beacons + Party dots + Death Pack marker clipped inside circular bezel */
+    int mm_r2 = (mm_r - 2) * (mm_r - 2);
     for (int i = 0; i < g->nportals; i++) {
         if (!sp_ferry_is_portal(&g->portals[i])) continue;
         int ftx = b_map.x + 4 + (int)((g->portals[i].x / (g->map_w * SP_TILE_SIZE)) * mw);
         int ftz = b_map.y + 4 + (int)((g->portals[i].z / (g->map_h * SP_TILE_SIZE)) * mh);
-        fill_rect(fb, W, H, ftx - 3, ftz - 3, 7, 7, sp_rgb565(255, 220, 72));
-        fill_rect(fb, W, H, ftx - 1, ftz - 1, 3, 3, sp_rgb565(32, 148, 232));
+        if ((ftx - mm_cx) * (ftx - mm_cx) + (ftz - mm_cy) * (ftz - mm_cy) <= mm_r2) {
+            fill_rect(fb, W, H, ftx - 3, ftz - 3, 7, 7, sp_rgb565(255, 220, 72));
+            fill_rect(fb, W, H, ftx - 1, ftz - 1, 3, 3, sp_rgb565(32, 148, 232));
+        }
     }
     if (same_drop_area_ui(g, &g->death_pack)) {
         int dtx = b_map.x + 4 + (int)((g->death_pack.x / (g->map_w * SP_TILE_SIZE)) * mw);
         int dtz = b_map.y + 4 + (int)((g->death_pack.z / (g->map_h * SP_TILE_SIZE)) * mh);
-        fill_rect(fb, W, H, dtx - 2, dtz - 2, 5, 5, sp_rgb565(96, 248, 255));
+        if ((dtx - mm_cx) * (dtx - mm_cx) + (dtz - mm_cy) * (dtz - mm_cy) <= mm_r2)
+            fill_rect(fb, W, H, dtx - 2, dtz - 2, 5, 5, sp_rgb565(96, 248, 255));
     }
     int ptx = b_map.x + 4 + (int)((g->px / (g->map_w * SP_TILE_SIZE)) * mw);
     int ptz = b_map.y + 4 + (int)((g->pz / (g->map_h * SP_TILE_SIZE)) * mh);
-    fill_rect(fb, W, H, ptx - 2, ptz - 2, 5, 5, sp_rgb565(255, 255, 255));
+    if ((ptx - mm_cx) * (ptx - mm_cx) + (ptz - mm_cy) * (ptz - mm_cy) <= mm_r2) {
+        fill_rect(fb, W, H, ptx - 3, ptz - 3, 7, 7, sp_rgb565(32, 20, 12));
+        fill_rect(fb, W, H, ptx - 2, ptz - 2, 5, 5, sp_rgb565(255, 252, 236));
+    }
     for (int i = 0; i < SP_MAX_PARTY; i++) {
         if (i == g->my_slot || !g->peers[i].active || g->peers[i].zone != (uint8_t)g->zone) continue;
         int rx = b_map.x + 4 + (int)((g->peers[i].x / (g->map_w * SP_TILE_SIZE)) * mw);
         int rz = b_map.y + 4 + (int)((g->peers[i].z / (g->map_h * SP_TILE_SIZE)) * mh);
-        fill_rect(fb, W, H, rx - 2, rz - 2, 4, 4, sp_rgb565(96, 228, 255));
+        if ((rx - mm_cx) * (rx - mm_cx) + (rz - mm_cy) * (rz - mm_cy) <= mm_r2)
+            fill_rect(fb, W, H, rx - 2, rz - 2, 4, 4, sp_rgb565(96, 228, 255));
     }
-    sp_ui_draw_text(fb, W, H, b_map.x + 18, b_map.y + b_map.h - 15, "START MENU", sp_rgb565(255, 224, 96), 1);
+    /* Crisp beveled START MENU plaque tucked at bottom of compass bezel */
+    draw_rpg_panel(fb, W, H, b_map.x + 4, b_map.y + b_map.h - 21, b_map.w - 8, 20, hud_wood, hud_rim, hud_hi, false, false);
+    sp_ui_draw_text(fb, W, H, b_map.x + 25, b_map.y + b_map.h - 15, "START MENU", sp_rgb565(255, 232, 148), 1);
 
-    /* 360-degree Camera Touch Buttons (All Menus live inside START Menu!) */
-    draw_panel(fb, W, H, b_caml.x, b_caml.y, b_caml.w, b_caml.h, sp_rgb565(18, 30, 50), sp_rgb565(228, 194, 88), true);
-    draw_panel(fb, W, H, b_camr.x, b_camr.y, b_camr.w, b_camr.h, sp_rgb565(18, 30, 50), sp_rgb565(228, 194, 88), true);
-    sp_ui_draw_text(fb, W, H, b_caml.x + 8, b_caml.y + 11, "< CAM", sp_rgb565(255, 238, 148), 1);
-    sp_ui_draw_text(fb, W, H, b_camr.x + 8, b_camr.y + 11, "CAM >", sp_rgb565(255, 238, 148), 1);
+    /* 360-degree Camera Touch Buttons (Beveled Leather & Brass!) */
+    draw_rpg_panel(fb, W, H, b_caml.x, b_caml.y, b_caml.w, b_caml.h, hud_wood, hud_rim, hud_hi, true, false);
+    draw_rpg_panel(fb, W, H, b_camr.x, b_camr.y, b_camr.w, b_camr.h, hud_wood, hud_rim, hud_hi, true, false);
+    sp_ui_draw_text(fb, W, H, b_caml.x + 9, b_caml.y + 12, "< CAM", sp_rgb565(255, 236, 174), 1);
+    sp_ui_draw_text(fb, W, H, b_camr.x + 9, b_camr.y + 12, "CAM >", sp_rgb565(255, 236, 174), 1);
 
-    /* ── 9. Bottom-Left Touch Circle Pad + Bottom-Right Action Buttons ──── */
-    /* Circle pad ring (precomputed trig LUT -> zero cosf/sinf per frame!) */
-    {
-        static bool s_ring_ready = false;
-        static float s_rcos[36], s_rsin[36];
-        if (!s_ring_ready) {
-            for (int a = 0; a < 36; a++) {
-                float rad = a * (3.1415926f * 2.0f / 36.0f);
-                s_rcos[a] = cosf(rad); s_rsin[a] = sinf(rad);
-            }
-            s_ring_ready = true;
-        }
-        for (int a = 0; a < 36; a++) {
-            int px = pad_cx + (int)(s_rcos[a] * pad_r);
-            int py = pad_cy + (int)(s_rsin[a] * pad_r);
-            fill_rect(fb, W, H, px - 1, py - 1, 3, 3, sp_rgb565(228, 206, 118));
-        }
-    }
-    int knob_x = pad_cx + (int)(g->pad_jx * (pad_r - 14));
-    int knob_y = pad_cy + (int)(g->pad_jy * (pad_r - 14));
-    fill_rect_50(fb, W, H, knob_x - 14, knob_y - 14, 28, 28, sp_rgb565(64, 134, 212));
-    draw_rect_border(fb, W, H, knob_x - 14, knob_y - 14, 28, 28, sp_rgb565(255, 255, 255), 2);
+    /* ── 9. Bottom-Left Styled Leather & Brass Compass Joystick + Bottom-Right RPG Action Buttons ── */
+    draw_ring(fb, W, H, pad_cx, pad_cy, pad_r + 1, sp_rgb565(34, 22, 14));
+    draw_ring(fb, W, H, pad_cx, pad_cy, pad_r - 1, sp_rgb565(176, 132, 68));
+    draw_ring(fb, W, H, pad_cx, pad_cy, pad_r - 3, sp_rgb565(72, 46, 28));
+    /* Cardinal brass tick studs on joystick ring */
+    fill_rect(fb, W, H, pad_cx - 2, pad_cy - pad_r - 2, 5, 6, sp_rgb565(232, 192, 108));
+    fill_rect(fb, W, H, pad_cx - 2, pad_cy + pad_r - 4, 5, 6, sp_rgb565(232, 192, 108));
+    fill_rect(fb, W, H, pad_cx - pad_r - 2, pad_cy - 2, 6, 5, sp_rgb565(232, 192, 108));
+    fill_rect(fb, W, H, pad_cx + pad_r - 4, pad_cy - 2, 6, 5, sp_rgb565(232, 192, 108));
+    int knob_x = pad_cx + (int)(g->pad_jx * (pad_r - 16));
+    int knob_y = pad_cy + (int)(g->pad_jy * (pad_r - 16));
+    draw_disc(fb, W, H, knob_x + 1, knob_y + 2, 17, sp_rgb565(26, 16, 10));
+    draw_disc(fb, W, H, knob_x, knob_y, 16, sp_rgb565(184, 138, 72));
+    draw_disc(fb, W, H, knob_x, knob_y, 13, sp_rgb565(112, 72, 42));
+    draw_disc(fb, W, H, knob_x - 3, knob_y - 3, 5, sp_rgb565(168, 118, 72));
 
     /* Dynamic Unified Context Button (Attack OR Door/NPC/Sign/Loot/Forge/Tent Interact!) + Jump [B] + Chat! */
     const char *act_lbl = "ATTACK [A]";
@@ -1264,15 +1347,18 @@ void sp_ui_draw_hud_and_world_labels(sp_game_t *g) {
             }
         }
     }
-    draw_panel(fb, W, H, b_chat.x, b_chat.y, b_chat.w, b_chat.h, sp_rgb565(24, 52, 92),  sp_rgb565(120, 214, 255), true);
-    draw_panel(fb, W, H, b_act.x,  b_act.y,  b_act.w,  b_act.h,  sp_rgb565(34, 62, 92),  sp_rgb565(156, 224, 255), true);
-    draw_panel(fb, W, H, b_hit.x,  b_hit.y,  b_hit.w,  b_hit.h,
-               act_hi ? sp_rgb565(34, 114, 72) : sp_rgb565(108, 36, 36),
-               act_hi ? sp_rgb565(255, 232, 96) : sp_rgb565(255, 168, 96), true);
+    draw_rpg_panel(fb, W, H, b_chat.x, b_chat.y, b_chat.w, b_chat.h, sp_rgb565(64, 42, 24), hud_rim, hud_hi, true, true);
+    draw_rpg_panel(fb, W, H, b_act.x,  b_act.y,  b_act.w,  b_act.h,  sp_rgb565(68, 46, 26), hud_rim, hud_hi, true, true);
+    draw_rpg_panel(fb, W, H, b_hit.x,  b_hit.y,  b_hit.w,  b_hit.h,
+                   act_hi ? sp_rgb565(46, 98, 52) : sp_rgb565(104, 44, 28),
+                   act_hi ? sp_rgb565(238, 204, 92) : sp_rgb565(214, 152, 74), hud_hi, true, true);
 
-    sp_ui_draw_text(fb, W, H, b_chat.x + 14, b_chat.y + 15, "CHAT [VW]", sp_rgb565(255, 255, 255), 1);
-    sp_ui_draw_text(fb, W, H, b_act.x + 14,  b_act.y + 15,  "JUMP [B]",  sp_rgb565(255, 255, 255), 1);
-    sp_ui_draw_text(fb, W, H, b_hit.x + 10,  b_hit.y + 15,  act_lbl,     act_hi ? sp_rgb565(255, 242, 132) : sp_rgb565(255, 255, 255), 1);
+    int cw_t = (int)strlen("CHAT [VW]") * 6;
+    int jw_t = (int)strlen("JUMP [B]") * 6;
+    int aw_t = (int)strlen(act_lbl) * 6;
+    sp_ui_draw_text(fb, W, H, b_chat.x + (b_chat.w - cw_t) / 2, b_chat.y + (b_chat.h - 7) / 2, "CHAT [VW]", sp_rgb565(255, 242, 206), 1);
+    sp_ui_draw_text(fb, W, H, b_act.x + (b_act.w - jw_t) / 2,   b_act.y + (b_act.h - 7) / 2,   "JUMP [B]",  sp_rgb565(255, 242, 206), 1);
+    sp_ui_draw_text(fb, W, H, b_hit.x + (b_hit.w - aw_t) / 2,   b_hit.y + (b_hit.h - 7) / 2,   act_lbl,     act_hi ? sp_rgb565(255, 248, 168) : sp_rgb565(255, 242, 206), 1);
 
     /* Live Dock-to-Dock Ferry Sailing Progress Banner! */
     if (g->sailing) {
@@ -1680,23 +1766,26 @@ void sp_ui_draw_modals(sp_game_t *g) {
         static const int   br_pct[5]   = { 60, 80, 100, 120, 145 };
         static const char *am_names[4] = { "BGM + SFX", "SFX Only", "Music Only", "Muted" };
 
-        char d_lbl[7][56];
+        char d_lbl[9][56];
         snprintf(d_lbl[0], 56, "Camera POV [V/R3]: %s", g->first_person ? "1st Person (FPS+)" : "3rd Person");
         snprintf(d_lbl[1], 56, "Brightness: %d%% (60..145%%)", br_pct[g->brightness_lvl < 5 ? g->brightness_lvl : 2]);
-        snprintf(d_lbl[2], 56, "Render Scale: %d%% (40..100%%)", g->render_scale);
-        snprintf(d_lbl[3], 56, "Dynamic Motion Scale: %s", g->dyn_scale ? "ON (50% move)" : "OFF");
-        snprintf(d_lbl[4], 56, "Draw Distance: %s", dd_names[g->draw_dist < 3 ? g->draw_dist : 1]);
-        snprintf(d_lbl[5], 56, "Fog: %s | Far-LOD: %s", fg_names[g->fog_mode < 4 ? g->fog_mode : 2], g->far_lod ? "ON" : "OFF");
-        snprintf(d_lbl[6], 56, "Edge AA: %s | Show FPS: %s", g->aa_mode ? "ON" : "OFF", g->show_fps ? "ON" : "OFF");
+        snprintf(d_lbl[2], 56, "Render Scale: %d%% %s", g->render_scale, g->render_scale == 50 ? "(2x SIMD!)" : "(40..100%)");
+        snprintf(d_lbl[3], 56, "PPA Surface: %s", g->perf_surf ? "PERF 768p (PPA+ FPS!)" : "Native (Sharp UI)");
+        snprintf(d_lbl[4], 56, "Dynamic Motion Scale: %s", g->dyn_scale ? "ON (50% move)" : "OFF");
+        snprintf(d_lbl[5], 56, "Draw Distance: %s", dd_names[g->draw_dist < 3 ? g->draw_dist : 1]);
+        snprintf(d_lbl[6], 56, "Fog: %s | Far-LOD: %s", fg_names[g->fog_mode < 4 ? g->fog_mode : 2], g->far_lod ? "ON" : "OFF");
+        snprintf(d_lbl[7], 56, "Edge AA: %s | Show FPS: %s", g->aa_mode ? "ON" : "OFF", g->show_fps ? "ON" : "OFF");
+        if (g->target_fps > 0) snprintf(d_lbl[8], 56, "FPS Limiter: %d FPS (Steady Pacing)", (int)g->target_fps);
+        else                   snprintf(d_lbl[8], 56, "FPS Limiter: OFF (Max Uncapped)");
 
-        int rh = (ph - 96) / 7;
-        for (int i = 0; i < 7; i++) {
+        int rh = (ph - 96) / 9;
+        for (int i = 0; i < 9; i++) {
             int by = py + 66 + i * rh;
             bool sel = (g->ui_cursor == i);
-            draw_panel(fb, W, H, lx, by, col_w, rh - 5,
+            draw_panel(fb, W, H, lx, by, col_w, rh - 3,
                        sel ? sp_rgb565(50, 108, 182) : sp_rgb565(24, 34, 56),
                        sel ? sp_rgb565(255, 232, 96) : sp_rgb565(102, 138, 182), false);
-            sp_ui_draw_text(fb, W, H, lx + 10, by + (rh - 12) / 2, d_lbl[i], sp_rgb565(255, 255, 255), 1);
+            sp_ui_draw_text(fb, W, H, lx + 10, by + (rh - 11) / 2, d_lbl[i], sp_rgb565(255, 255, 255), 1);
         }
 
         /* Visual Volume Meter Bar on Right Column */
@@ -1714,7 +1803,7 @@ void sp_ui_draw_modals(sp_game_t *g) {
         snprintf(a_lbl[4], 56, "<< BACK TO GAME MENU [B / ESC]");
         int arh = (ph - 120) / 5;
         for (int i = 0; i < 5; i++) {
-            int idx = 7 + i;
+            int idx = 9 + i;
             int by = py + 92 + i * arh;
             bool sel = (g->ui_cursor == idx);
             uint16_t bg = (i == 4) ? sp_rgb565(32, 46, 74) : sp_rgb565(22, 40, 52);
@@ -2329,35 +2418,44 @@ static void exec_modal_choice(sp_game_t *g, int idx) {
             g->active_rscale = g->render_scale;
             e3d_set_render_scale(g->e3d, g->render_scale);
         } else if (idx == 3) {
+            g->perf_surf = !g->perf_surf;
+            g->surf_recreate_req = true;
+            sp_world_toast(g, g->perf_surf ? "PPA Performance Surface ON (Hardware Scaled +FPS!)" : "Native Sharp UI Surface Restored!");
+        } else if (idx == 4) {
             g->dyn_scale = !g->dyn_scale;
             if (!g->dyn_scale) { g->active_rscale = g->render_scale; e3d_set_render_scale(g->e3d, g->render_scale); }
-        } else if (idx == 4) {
-            g->draw_dist = (uint8_t)((g->draw_dist + 1) % 3);
         } else if (idx == 5) {
+            g->draw_dist = (uint8_t)((g->draw_dist + 1) % 3);
+        } else if (idx == 6) {
             if (g->fog_mode < 3) g->fog_mode++;
             else { g->fog_mode = 0; g->far_lod = !g->far_lod; }
-        } else if (idx == 6) {
+        } else if (idx == 7) {
             int st = (g->aa_mode ? 1 : 0) | (g->show_fps ? 2 : 0);
             st = (st + 1) & 3;
             g->aa_mode = (st & 1) ? 1 : 0;
             g->show_fps = (st & 2) != 0;
             e3d_set_aa(g->e3d, g->aa_mode);
-        } else if (idx == 7) {
+        } else if (idx == 8) {
+            static const uint8_t caps[4] = { 0, 20, 30, 60 };
+            int cur = 0;
+            for (int k = 0; k < 4; k++) if (g->target_fps == caps[k]) { cur = k; break; }
+            g->target_fps = caps[(cur + 1) & 3];
+        } else if (idx == 9) {
             static const int vols[5] = { 0, 25, 50, 75, 100 };
             int cur = 3;
             for (int k = 0; k < 5; k++) if (g->audio_vol == vols[k]) { cur = k; break; }
             g->audio_vol = vols[(cur + 1) % 5];
             sp_audio_apply_settings(g);
             if (g->audio_vol > 0) sp_audio_play_sfx(g, SP_SFX_PICK);
-        } else if (idx == 8) {
+        } else if (idx == 10) {
             g->audio_mode = (uint8_t)((g->audio_mode + 1) % 4);
             sp_audio_apply_settings(g);
             if (g->audio_mode == 0 || g->audio_mode == 1) sp_audio_play_sfx(g, SP_SFX_EMOTE);
-        } else if (idx == 9) {
-            sp_toggle_voice_audio(g);
-        } else if (idx == 10) {
-            sp_audio_play_sfx(g, SP_SFX_COIN);
         } else if (idx == 11) {
+            sp_toggle_voice_audio(g);
+        } else if (idx == 12) {
+            sp_audio_play_sfx(g, SP_SFX_COIN);
+        } else if (idx == 13) {
             sp_world_save_game(g);
             g->ui_mode = UI_PAUSE; g->ui_cursor = 2;
             return;
@@ -2644,15 +2742,15 @@ bool sp_ui_handle_touch(sp_game_t *g, int tx, int ty, bool pressed, bool down) {
             int px = cx - pw / 2, py = cy - ph / 2;
             int col_w = (pw - 48) / 2;
             int lx = px + 18, rx = px + 30 + col_w;
-            int rh = (ph - 96) / 7;
-            for (int i = 0; i < 7; i++) {
-                rect_t r = { lx, py + 66 + i * rh, col_w, rh - 5 };
+            int rh = (ph - 96) / 9;
+            for (int i = 0; i < 9; i++) {
+                rect_t r = { lx, py + 66 + i * rh, col_w, rh - 3 };
                 if (pt_in(r, tx, ty)) { g->ui_cursor = i; exec_modal_choice(g, i); return true; }
             }
             int arh = (ph - 120) / 5;
             for (int i = 0; i < 5; i++) {
                 rect_t r = { rx, py + 92 + i * arh, col_w, arh - 6 };
-                if (pt_in(r, tx, ty)) { g->ui_cursor = 7 + i; exec_modal_choice(g, 7 + i); return true; }
+                if (pt_in(r, tx, ty)) { g->ui_cursor = 9 + i; exec_modal_choice(g, 9 + i); return true; }
             }
             if (!pt_in((rect_t){ px, py, pw, ph }, tx, ty)) { g->ui_mode = UI_PAUSE; g->ui_cursor = 2; }
             return true;
@@ -2870,7 +2968,7 @@ bool sp_ui_handle_buttons(sp_game_t *g, uint32_t newly_pressed, char typed_char,
     else if (g->ui_mode == UI_INN_BED)   { count = 3; cols = 1; }
     else if (g->ui_mode == UI_LAN_LOBBY) { count = 5 + (g->ndiscovered < 2 ? g->ndiscovered : 2); cols = 1; }
     else if (g->ui_mode == UI_PAUSE)     { count = 10; cols = 1; }
-    else if (g->ui_mode == UI_SET_DISPLAY)  { count = 12; cols = 1; }
+    else if (g->ui_mode == UI_SET_DISPLAY)  { count = 14; cols = 1; }
     else if (g->ui_mode == UI_SET_CONTROLS) { count = 4 + ACT_COUNT; cols = 1; }
     else if (g->ui_mode == UI_SET_HERO)     { count = 10; cols = 1; }
     else if (g->ui_mode == UI_CUSTOM_MAPS)  { count = 1 + (g->nmap_list < 7 ? g->nmap_list : 7); cols = 1; }
@@ -2881,8 +2979,8 @@ bool sp_ui_handle_buttons(sp_game_t *g, uint32_t newly_pressed, char typed_char,
 
     /* Column-jump navigation for 2-column Display & Audio and Controls pages! */
     if (g->ui_mode == UI_SET_DISPLAY && (newly_pressed & (PAPP_BTN_LEFT | PAPP_BTN_RIGHT))) {
-        if (g->ui_cursor < 7) g->ui_cursor = 7 + (g->ui_cursor < 5 ? g->ui_cursor : 4);
-        else                  g->ui_cursor = g->ui_cursor - 7;
+        if (g->ui_cursor < 9) g->ui_cursor = 9 + (g->ui_cursor < 5 ? g->ui_cursor : 4);
+        else                  g->ui_cursor = g->ui_cursor - 9;
         return true;
     }
     if (g->ui_mode == UI_SET_CONTROLS && (newly_pressed & (PAPP_BTN_LEFT | PAPP_BTN_RIGHT))) {

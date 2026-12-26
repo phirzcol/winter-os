@@ -1868,20 +1868,29 @@ static uint32_t sky_hash(uint32_t a, uint32_t b) {
 void sp_world_sky_row(uint16_t *row, int y, int w, void *ctx) {
     const sp_game_t *g = (const sp_game_t *)ctx;
     int h = g->fb_h > 0 ? g->fb_h : 600;
-    /* Deep Cosmic Aether Starfield Sky when aboard the Gnomish Space Station! */
+    /* Deep Cosmic Aether Starfield Sky + Subtle Teal/Violet Nebula Wisps when aboard Space Station! */
     if (g->is_space_station) {
         float ny = (float)y / (float)(h > 1 ? h - 1 : 1);
-        /* Subtle Aether nebula glow band across the deep-space pitch-black void */
-        float nb = 1.0f - fabsf(ny - 0.44f) * 3.2f;
+        int yaw_px  = (int)(g->cam_yaw * ((float)w / 76.0f));
+        float nb = 1.0f - fabsf(ny - 0.44f) * 2.4f;
         if (nb < 0.0f) nb = 0.0f;
-        int br = 4 + (int)(nb * 18.0f);
-        int bg = 5 + (int)(nb * 14.0f);
-        int bb = 14 + (int)(nb * 34.0f);
-        uint16_t bgc = sp_rgb565(br, bg, bb);
-        for (int x = 0; x < w; x++) row[x] = bgc;
+        int br0 = 4 + (int)(nb * 18.0f);
+        int bg0 = 6 + (int)(nb * 22.0f);
+        int bb0 = 16 + (int)(nb * 44.0f);
+        for (int x = 0; x < w; x += 4) {
+            int wx = (x + yaw_px) >> 5;
+            int wisp = (int)(sky_hash((uint32_t)(wx + 512), (uint32_t)((y >> 4) + 512)) & 31u);
+            int nr = br0 + (int)(nb * (float)wisp * 0.45f);
+            int ng = bg0 + (int)(nb * (float)(31 - wisp) * 0.55f);
+            int nb_c = bb0 + (int)(nb * (float)wisp * 0.75f);
+            uint16_t bgc = sp_rgb565(nr, ng, nb_c);
+            row[x] = bgc;
+            if (x + 1 < w) row[x + 1] = bgc;
+            if (x + 2 < w) row[x + 2] = bgc;
+            if (x + 3 < w) row[x + 3] = bgc;
+        }
         /* Full 360-degree twinkling starfield (top AND bottom of viewport so looking down at Discworld is pure space!) */
         int sy_cell = (y + (int)(g->cam_pitch * 5.2f)) >> 2;
-        int yaw_px  = (int)(g->cam_yaw * ((float)w / 76.0f));
         int tw_tick = (int)(g->sim_time * 3.2f);
         for (int x = 0; x < w; x += 3) {
             int sx_cell = (x + yaw_px) >> 2;
@@ -1948,39 +1957,104 @@ void sp_world_sky_row(uint16_t *row, int y, int w, void *ctx) {
         }
     }
 
-    /* 2. Soft Drifting Sky Clouds (2 parallax bands drifting gently across the dome!) */
+    /* 2. Soft Painterly 2-Octave Cumulus Clouds (Sunlit Tops + Soft Shaded Undersides — ZERO harsh blotches!) */
     if ((float)y < horizon_y - 2.0f) {
         float ny = ((float)y / (horizon_y > 16.0f ? horizon_y : 16.0f));
-        if (ny > 0.06f && ny < 0.86f) {
-            int cr = (sun_sin > 0.15f) ? 248 : (sun_sin > -0.18f ? 246 : 74);
-            int cg = (sun_sin > 0.15f) ? 248 : (sun_sin > -0.18f ? 174 : 88);
-            int cb = (sun_sin > 0.15f) ? 252 : (sun_sin > -0.18f ? 142 : 122);
-            if (g->weather == WEATHER_DRIZZLE || g->weather == WEATHER_FOGGY) {
-                cr = (cr * 3 + 120) >> 2; cg = (cg * 3 + 126) >> 2; cb = (cb * 3 + 138) >> 2;
+        if (ny > 0.04f && ny < 0.90f) {
+            /* Sunlit top & shaded underside palette per time of day */
+            int tr, tg, tb, ur, ug, ub;
+            if (sun_sin > 0.18f) {
+                tr = 252; tg = 250; tb = 244;
+                ur = 178; ug = 196; ub = 222;
+            } else if (sun_sin > -0.18f) {
+                tr = 255; tg = 204; tb = 148;
+                ur = 132; ug = 98;  ub = 138;
+            } else {
+                tr = 92;  tg = 108; tb = 146;
+                ur = 36;  ug = 46;  ub = 72;
             }
-            int cov = (g->weather == WEATHER_CLEAR) ? 148 : (g->weather == WEATHER_BREEZY ? 132 : 108);
-            int drift = (int)(g->sim_time * 5.0f) + (int)(g->cam_yaw * ((float)w / fov_x));
-            int cy_band = (int)(ny * 10.0f);
-            float cy_frac = ny * 10.0f - (float)cy_band;
-            float env = 1.0f - fabsf(cy_frac * 2.0f - 1.0f);
-            if (env > 0.12f) {
-                int env_i = (int)(env * 255.0f);
-                for (int x = 0; x < w; x += 2) {
-                    int wx = (x + drift) >> 4;
-                    int wx_f = (x + drift) & 15;
-                    int h0 = (int)(sky_hash((uint32_t)(wx + 2048), (uint32_t)(cy_band * 17 + 9)) & 255u);
-                    int h1 = (int)(sky_hash((uint32_t)(wx + 2049), (uint32_t)(cy_band * 17 + 9)) & 255u);
-                    int v = h0 + (((h1 - h0) * wx_f) >> 4);
-                    int d = ((v - cov) * env_i) >> 8;
-                    if (d > 8) {
-                        int a = d * 2; if (a > 195) a = 195;
-                        int nr = br + (((cr - br) * a) >> 8);
-                        int ng = bg + (((cg - bg) * a) >> 8);
-                        int nb = bb + (((cb - bb) * a) >> 8);
-                        uint16_t cc = sp_rgb565(nr, ng, nb);
-                        row[x] = cc;
-                        if (x + 1 < w) row[x + 1] = cc;
+            if (g->weather == WEATHER_DRIZZLE || g->weather == WEATHER_FOGGY) {
+                tr = (tr * 3 + 128) >> 2; tg = (tg * 3 + 134) >> 2; tb = (tb * 3 + 146) >> 2;
+            }
+            /* Smooth dome envelope: thick cumulus mid-sky, fading softly at zenith & horizon */
+            float hfade = (ny < 0.25f) ? ((ny - 0.04f) / 0.21f) : ((ny > 0.72f) ? ((0.90f - ny) / 0.18f) : 1.0f);
+            if (hfade < 0.0f) hfade = 0.0f;
+            int env_i = (int)(hfade * 255.0f);
+            int cov = (g->weather == WEATHER_CLEAR) ? 136 : (g->weather == WEATHER_BREEZY ? 122 : 102);
+            int drift1 = (int)(g->sim_time * 4.0f) + (int)(g->cam_yaw * ((float)w / fov_x));
+            int drift2 = (int)(g->sim_time * 6.5f) + (int)(g->cam_yaw * ((float)w / fov_x));
+            /* 2-octave smooth bilinear value noise (64px macro puffs + 32px wispy edges) */
+            float cy1 = ny * 3.8f;
+            int iy1 = (int)cy1, fy1 = (int)((cy1 - (float)iy1) * 256.0f);
+            float cy2 = ny * 7.6f;
+            int iy2 = (int)cy2, fy2 = (int)((cy2 - (float)iy2) * 256.0f);
+            int shade_t = (fy1 * 200) >> 8; /* Brighter on upper crest, softly shaded underneath */
+            int cr = tr + (((ur - tr) * shade_t) >> 8);
+            int cg = tg + (((ug - tg) * shade_t) >> 8);
+            int cb = tb + (((ub - tb) * shade_t) >> 8);
+            for (int x = 0; x < w; x += 2) {
+                int x1 = x + drift1;
+                int ix1 = x1 >> 6, fx1 = (x1 & 63) << 2;
+                int a00 = (int)(sky_hash((uint32_t)(ix1 + 1024), (uint32_t)(iy1 * 31 + 7)) & 255u);
+                int a10 = (int)(sky_hash((uint32_t)(ix1 + 1025), (uint32_t)(iy1 * 31 + 7)) & 255u);
+                int a01 = (int)(sky_hash((uint32_t)(ix1 + 1024), (uint32_t)((iy1 + 1) * 31 + 7)) & 255u);
+                int a11 = (int)(sky_hash((uint32_t)(ix1 + 1025), (uint32_t)((iy1 + 1) * 31 + 7)) & 255u);
+                int top1 = a00 + (((a10 - a00) * fx1) >> 8);
+                int bot1 = a01 + (((a11 - a01) * fx1) >> 8);
+                int n1_c = top1 + (((bot1 - top1) * fy1) >> 8);
+
+                int x2 = x + drift2;
+                int ix2 = x2 >> 5, fx2 = (x2 & 31) << 3;
+                int b00 = (int)(sky_hash((uint32_t)(ix2 + 4096), (uint32_t)(iy2 * 19 + 13)) & 255u);
+                int b10 = (int)(sky_hash((uint32_t)(ix2 + 4097), (uint32_t)(iy2 * 19 + 13)) & 255u);
+                int b01 = (int)(sky_hash((uint32_t)(ix2 + 4096), (uint32_t)((iy2 + 1) * 19 + 13)) & 255u);
+                int b11 = (int)(sky_hash((uint32_t)(ix2 + 4097), (uint32_t)((iy2 + 1) * 19 + 13)) & 255u);
+                int top2 = b00 + (((b10 - b00) * fx2) >> 8);
+                int bot2 = b01 + (((b11 - b01) * fx2) >> 8);
+                int n2_c = top2 + (((bot2 - top2) * fy2) >> 8);
+
+                int v = (n1_c * 3 + n2_c) >> 2;
+                int d = ((v - cov) * env_i) >> 8;
+                if (d > 4) {
+                    int a = d * 2; if (a > 178) a = 178;
+                    int nr = br + (((cr - br) * a) >> 8);
+                    int ng = bg + (((cg - bg) * a) >> 8);
+                    int nb_c = bb + (((cb - bb) * a) >> 8);
+                    uint16_t cc = sp_rgb565(nr, ng, nb_c);
+                    row[x] = cc;
+                    if (x + 1 < w) row[x + 1] = cc;
+                }
+            }
+        }
+    }
+
+    /* 2b. Distant Slow-Drifting Steampunk Airship Silhouette over the Continent! (Zero 3D tris!) */
+    if (g->is_custom_map && strstr(g->custom_map_file, "continent") != NULL && (float)y < horizon_y - 16.0f) {
+        float ship_az = fmodf(215.0f + g->sim_time * 0.45f, 360.0f);
+        float da = ship_az - g->cam_yaw;
+        while (da >  180.0f) da -= 360.0f;
+        while (da < -180.0f) da += 360.0f;
+        if (fabsf(da) < 42.0f) {
+            int ax = (int)((float)w * (0.5f + da / fov_x));
+            int ay = (int)(horizon_y * 0.46f);
+            int dy = y - ay;
+            if (dy >= -7 && dy <= 10) {
+                uint16_t hull_c = sp_rgb565((br + 148) >> 1, (bg + 138) >> 1, (bb + 124) >> 1);
+                uint16_t band_c = sp_rgb565((br + 178) >> 1, (bg + 142) >> 1, (bb + 86) >> 1);
+                uint16_t gond_c = sp_rgb565((br + 88) >> 1,  (bg + 64) >> 1,  (bb + 48) >> 1);
+                if (dy >= -7 && dy <= 4) {
+                    /* Elliptical dirigible balloon envelope + rear tail fin */
+                    int hw = 17 - (dy * dy) / 3;
+                    if (hw > 3) {
+                        uint16_t col = (dy == -1 || dy == 0) ? band_c : hull_c;
+                        for (int x = ax - hw; x <= ax + hw; x++) if (x >= 0 && x < w) row[x] = col;
                     }
+                    if (dy >= -5 && dy <= 2 && ax - 19 >= 0 && ax - 15 < w) {
+                        for (int x = ax - 19; x <= ax - 15; x++) if (x >= 0 && x < w) row[x] = gond_c;
+                    }
+                } else if (dy >= 6 && dy <= 9) {
+                    /* Underslung brass/wood gondola cabin */
+                    for (int x = ax - 6; x <= ax + 6; x++) if (x >= 0 && x < w) row[x] = gond_c;
                 }
             }
         }
@@ -2084,6 +2158,7 @@ void sp_world_update_env(sp_game_t *g, float dt) {
         pm->dark_min = 17;
         lt->pos[0] = 16.0f; lt->pos[1] = 12.0f; lt->pos[2] = 10.0f;
         lt->r = 255; lt->g = 224; lt->b = 176;
+        sp_meshes_update_window_glow(g->e3d, 0.85f);
         return;
     }
 
@@ -2158,6 +2233,7 @@ void sp_world_update_env(sp_game_t *g, float dt) {
         if (g->fog_mode == 0) pm->fog_density = 0.0f;
         else if (g->fog_mode == 1) pm->fog_density *= 1.50f;
         else if (g->fog_mode == 3) pm->fog_density *= 0.65f;
+        sp_meshes_update_window_glow(g->e3d, 0.90f);
         return;
     }
 
@@ -2235,6 +2311,18 @@ void sp_world_update_env(sp_game_t *g, float dt) {
     lt->pos[0] = g->px + 30.0f * cosf(hr * 0.26f);
     lt->pos[1] = 42.0f;
     lt->pos[2] = g->pz + 30.0f * sinf(hr * 0.26f);
+
+    /* Dynamic Dusk/Night Window & Shoji Glow (smooth transition from sunlit glass -> warm hearth amber!) */
+    {
+        float night_amt = 0.0f;
+        if (sun < 0.22f) {
+            night_amt = (0.22f - sun) / 0.45f;
+            if (night_amt > 1.0f) night_amt = 1.0f;
+        }
+        /* Keep cozy evening glow in towns, dim slightly during deep lights-out sleep hours */
+        if (g->lights_out) night_amt *= 0.42f;
+        sp_meshes_update_window_glow(g->e3d, night_amt);
+    }
 }
 
 void sp_world_weapon_label(const sp_game_t *g, char *out, size_t sz) {
@@ -2314,7 +2402,7 @@ typedef struct {
     uint8_t  zone;
     uint8_t  hero_class;
     uint8_t  weather;
-    uint8_t  pad0;
+    uint8_t  perf_surf;         /* 0 = Native Sharp UI, 1 = PPA Perf Surface (former pad0 -> 100% v10-compatible!) */
     float    px, pz, pyaw, cam_yaw;
     int      hp, max_hp, gold, coffee, potions;
     int      weapon_tier, armor_tier;
@@ -2326,7 +2414,8 @@ typedef struct {
     int      aa_mode;
     uint8_t  show_fps;
     uint8_t  first_person;
-    uint8_t  pad1[2];
+    uint8_t  target_fps;        /* 0 = Off (Max FPS), 20, 30, 60 (stored in former pad1[0] -> 100% v10-compatible!) */
+    uint8_t  dyn_scale_saved;   /* 0 = legacy default, 1 = OFF, 2 = ON (stored in former pad1[1]) */
     int      level;
     int      xp;
     int      xp_next;
@@ -2375,6 +2464,7 @@ bool sp_world_save_game(const sp_game_t *g) {
     d.zone = (uint8_t)(g->zone == ZONE_MISSION ? ZONE_ISLAND : g->zone);
     d.hero_class = (uint8_t)g->hero_class;
     d.weather = (uint8_t)g->weather;
+    d.perf_surf = g->perf_surf ? 1 : 0;
     d.px = (g->zone == ZONE_MISSION) ? 96.0f : g->px;
     d.pz = (g->zone == ZONE_MISSION) ? 67.5f : g->pz;
     d.pyaw = g->pyaw;
@@ -2390,6 +2480,8 @@ bool sp_world_save_game(const sp_game_t *g) {
     d.aa_mode = g->aa_mode;
     d.show_fps = g->show_fps ? 1 : 0;
     d.first_person = g->first_person ? 1 : 0;
+    d.target_fps = g->target_fps;
+    d.dyn_scale_saved = g->dyn_scale ? 2 : 1;
     d.level = g->level > 0 ? g->level : 1;
     d.xp = g->xp;
     d.xp_next = g->xp_next >= 50 ? g->xp_next : 100;
@@ -2454,6 +2546,7 @@ bool sp_world_load_save(sp_game_t *g) {
     if (d.player_name[0]) snprintf(g->player_name, sizeof(g->player_name), "%.14s", d.player_name);
     g->hero_class = (d.hero_class < CLASS_COUNT) ? (sp_class_t)d.hero_class : CLASS_FIGHTER;
     g->weather = (d.weather < WEATHER_COUNT) ? (sp_weather_t)d.weather : WEATHER_CLEAR;
+    g->perf_surf = (d.perf_surf != 0);
     g->max_hp = d.max_hp >= 100 ? d.max_hp : 100;
     g->hp = d.hp > 0 ? d.hp : g->max_hp;
     if (g->hp > g->max_hp) g->hp = g->max_hp;
@@ -2512,6 +2605,9 @@ bool sp_world_load_save(sp_game_t *g) {
     g->aa_mode = d.aa_mode ? 1 : 0;
     g->show_fps = (d.show_fps != 0);
     g->first_person = (d.version >= 6) ? (d.first_person != 0) : true; /* First-Person default! */
+    g->target_fps = (d.target_fps == 20 || d.target_fps == 30 || d.target_fps == 60) ? d.target_fps : 0;
+    if (d.dyn_scale_saved == 1) g->dyn_scale = false;
+    else if (d.dyn_scale_saved == 2) g->dyn_scale = true;
     g->level = (d.version >= 3 && d.level >= 1) ? d.level : 1;
     g->xp = (d.version >= 3 && d.xp >= 0) ? d.xp : 0;
     g->xp_next = (d.version >= 3 && d.xp_next >= 50) ? d.xp_next : (100 + (g->level - 1) * 45);

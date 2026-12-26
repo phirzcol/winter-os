@@ -47,7 +47,7 @@ static const char *TAG = "lx_app";
 #else
 #define MMU_PAGE_SIZE       0x10000
 #endif
-#define CACHE_LINE          64
+#define CACHE_LINE          LX_CACHE_LINE
 #define ALIGN_UP(x, a)      (((x) + (a) - 1) & ~((a) - 1))
 #define DEFAULT_STACK       (16 * 1024)
 #define MAX_INTERNAL_STACK  (32 * 1024)

@@ -683,6 +683,9 @@ typedef struct {
     uint8_t      fog_mode;      /* 0 = OFF, 1 = Near, 2 = Mid, 3 = Full */
     bool         far_lod;       /* true = Skyrim-style Far-LOD color bleed into fog */
     bool         show_fps;      /* toggleable in MENU [M] */
+    uint8_t      target_fps;    /* 0 = Off (Uncapped), 20, 30, 60 FPS Limiter! */
+    bool         perf_surf;     /* Hardware PPA Performance Surface (768x450 / 768x432 / 640x384 -> PPA FIT!) */
+    bool         surf_recreate_req; /* Signals main loop to live-recreate surface + e3d! */
     bool         first_person;  /* First-Person dungeon/exploration camera (MENU [M] or [V] -> FPS boost!) */
     uint8_t      brightness_lvl;/* 0=60%, 1=80%, 2=100%, 3=120%, 4=145% */
     int          audio_vol;     /* 0, 25, 50, 75, 100 */

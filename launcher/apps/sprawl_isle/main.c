@@ -1540,7 +1540,77 @@ static const e3d_mesh *pick_hero_mesh(int cls, float atk_anim, uint8_t atk_combo
     return armed ? g_mesh.hero_cls[cls] : g_mesh.hero_unarmed[cls];
 }
 
+/* ── Coarse 16x16 Spatial Prop Grid (Zero-Heap Fast Culling for 2,200+ Continent Props!) ─ */
+#define SP_PGRID_N 16
+static int16_t  s_pgrid_head[SP_PGRID_N * SP_PGRID_N];
+static int16_t  s_pgrid_next[SP_MAX_PROPS];
+static int16_t  s_pgrid_big[96]; /* Castle walls/towers/keep/clocktower visible out to 125m */
+static int      s_pgrid_nbig = 0;
+static int16_t  s_tree_apts[24]; /* Cached Giant Tree Apartments for Silverleaf elevated rope suspension bridges! */
+static int      s_ntree_apts = 0;
+static float    s_pgrid_minx = 0.0f, s_pgrid_minz = 0.0f;
+static float    s_pgrid_invx = 1.0f, s_pgrid_invz = 1.0f;
+static uint32_t s_pgrid_sig  = 0xFFFFFFFFu;
+
+static inline bool prop_is_castle_landmark(sp_prop_kind_t k) {
+    return (k >= PROP_CASTLE_WALL && k <= PROP_CASTLE_GATE) || k == PROP_SP_CLOCK_TOWER;
+}
+
+static void sp_pgrid_ensure(const sp_game_t *g) {
+    uint32_t sig = ((uint32_t)g->nprops << 8) ^ ((uint32_t)g->zone << 24) ^
+                   ((uint32_t)g->map_w << 16) ^ (uint32_t)g->map_h;
+    if (g->nprops > 0) {
+        sig ^= (uint32_t)(int)(g->props[0].x * 16.0f) * 2654435761u;
+        sig ^= (uint32_t)(int)(g->props[g->nprops - 1].z * 16.0f) * 2246822519u;
+        sig ^= (uint32_t)g->props[g->nprops - 1].kind * 3266489917u;
+    }
+    if (sig == s_pgrid_sig) return;
+    s_pgrid_sig = sig;
+    memset(s_pgrid_head, -1, sizeof(s_pgrid_head));
+    s_pgrid_nbig = 0;
+    s_ntree_apts = 0;
+    if (g->nprops <= 0) return;
+
+    float minx = g->props[0].x, maxx = minx;
+    float minz = g->props[0].z, maxz = minz;
+    for (int i = 1; i < g->nprops; i++) {
+        float x = g->props[i].x, z = g->props[i].z;
+        if (x < minx) minx = x; if (x > maxx) maxx = x;
+        if (z < minz) minz = z; if (z > maxz) maxz = z;
+    }
+    float spanx = maxx - minx; if (spanx < 16.0f) spanx = 16.0f;
+    float spanz = maxz - minz; if (spanz < 16.0f) spanz = 16.0f;
+    s_pgrid_minx = minx - 1.0f;
+    s_pgrid_minz = minz - 1.0f;
+    s_pgrid_invx = (float)SP_PGRID_N / (spanx + 2.0f);
+    s_pgrid_invz = (float)SP_PGRID_N / (spanz + 2.0f);
+
+    for (int i = 0; i < g->nprops; i++) {
+        if (g->props[i].kind == PROP_TREE_APT && s_ntree_apts < 24) {
+            s_tree_apts[s_ntree_apts++] = (int16_t)i;
+        }
+        if (prop_is_castle_landmark(g->props[i].kind) && s_pgrid_nbig < 96) {
+            s_pgrid_big[s_pgrid_nbig++] = (int16_t)i;
+            continue;
+        }
+        int cx = (int)((g->props[i].x - s_pgrid_minx) * s_pgrid_invx);
+        int cz = (int)((g->props[i].z - s_pgrid_minz) * s_pgrid_invz);
+        if (cx < 0) cx = 0; else if (cx >= SP_PGRID_N) cx = SP_PGRID_N - 1;
+        if (cz < 0) cz = 0; else if (cz >= SP_PGRID_N) cz = SP_PGRID_N - 1;
+        int cell = cz * SP_PGRID_N + cx;
+        s_pgrid_next[i] = s_pgrid_head[cell];
+        s_pgrid_head[cell] = (int16_t)i;
+    }
+}
+
+typedef struct {
+    int16_t idx;
+    float   cd2;
+    float   pd2;
+} sp_vis_item_t;
+
 static void render_3d_scene(sp_game_t *g) {
+    sp_pgrid_ensure(g);
     /* First-Person Camera (Default! Full Up/Down Right-Stick Pitch!) OR Third-Person Chase Camera */
     float rad = g->cam_yaw * (3.1415926f / 180.0f);
     float cfx = cosf(rad), cfz = sinf(rad);
@@ -1800,10 +1870,13 @@ static void render_3d_scene(sp_game_t *g) {
     static const float sm_d[3]      = { 24.0f, 32.0f, 44.0f }; /* Bushes, Animals, Items (from PLAYER!) */
     static const float ent_d[3]     = { 34.0f, 44.0f, 58.0f }; /* NPCs & Enemies (from PLAYER!) */
 
-    /* 3-Tier Preloaded Terrain Chunks FIRST, THEN Under-Island-Culled Ocean (early-Z rejects hidden water!) */
+    /* 3-Tier Preloaded Terrain Chunks Sorted FRONT-TO-BACK (nearest first -> maximum early-Z reject!),
+     * THEN Under-Island-Culled Ocean! */
     float near_ch_d2 = near_ch_d[dd] * near_ch_d[dd];
     float mid_ch_d2  = mid_ch_d[dd] * mid_ch_d[dd];
     float far_ch_d2  = 135.0f * 135.0f;
+    sp_vis_item_t vis_ch[SP_MAX_CHUNKS];
+    int n_vis_ch = 0;
     for (int i = 0; i < g->nchunks; i++) {
         float vx = g->chunk_cx[i] - cam_x, vz = g->chunk_cz[i] - cam_z;
         float fwd = vx * cfx + vz * cfz;
@@ -1813,6 +1886,20 @@ static void render_3d_scene(sp_game_t *g) {
 
         float pdx = g->chunk_cx[i] - g->px, pdz = g->chunk_cz[i] - g->pz;
         float pd2 = pdx * pdx + pdz * pdz;
+        if (pd2 > far_ch_d2) continue;
+        float cd2 = vx * vx + vz * vz;
+        int ins = n_vis_ch++;
+        while (ins > 0 && cd2 < vis_ch[ins - 1].cd2) {
+            vis_ch[ins] = vis_ch[ins - 1];
+            ins--;
+        }
+        vis_ch[ins].idx = (int16_t)i;
+        vis_ch[ins].cd2 = cd2;
+        vis_ch[ins].pd2 = pd2;
+    }
+    for (int k = 0; k < n_vis_ch; k++) {
+        int i = vis_ch[k].idx;
+        float pd2 = vis_ch[k].pd2;
         if (pd2 <= near_ch_d2) {
             draw_mesh_at(g->e3d, g->terrain_chunks[i], 0, 0, 0, 0, 1, 1, 1, -1, E3D_NO_SHADOW);
         } else if (g->far_lod && g->mid_chunks[i] && pd2 <= mid_ch_d2) {
@@ -1834,35 +1921,93 @@ static void render_3d_scene(sp_game_t *g) {
         draw_mesh_at(g->e3d, g_mesh.space_moon, mx_s, my_s, mz_s, g->sim_time * 6.0f, 1.0f, 1.0f, 1.0f, -1, E3D_UNLIT | E3D_NO_SHADOW);
     }
 
-    /* Static Props (Player-Centered Pre-Draw Radius, Zero-sqrtf culling, Thin-Client Boost!) */
+    /* Static Props: Spatial Grid Cull + Front-to-Back Sort + Smoke Billboard Budget (Max 6 Nearest!) */
     int added_halos = 0;
+    int smoke_left = 6;
     float sm_scale = (g->lan_role == LAN_CLIENT && dd <= 1) ? 0.85f : 1.0f;
     float big_d2 = big_d[dd] * big_d[dd];
     float mid_d2 = mid_d[dd] * mid_d[dd];
     float sm_d2  = (sm_d[dd] * sm_scale) * (sm_d[dd] * sm_scale);
+    if (sm_d2 > 30.0f * 30.0f && dd <= 1) sm_d2 = 30.0f * 30.0f; /* Cull tiny clutter past 30m! */
     float plq_d2 = 22.0f * 22.0f;
-    for (int i = 0; i < g->nprops; i++) {
-        sp_prop_t *p = &g->props[i];
+
+    static sp_vis_item_t vis_pr[320];
+    int n_vis_pr = 0;
+    /* 1. Visit nearby spatial grid cells overlapping [px - big_d, px + big_d] */
+    float qrad = big_d[dd] + 2.0f;
+    int cx0 = (int)((g->px - qrad - s_pgrid_minx) * s_pgrid_invx);
+    int cx1 = (int)((g->px + qrad - s_pgrid_minx) * s_pgrid_invx);
+    int cz0 = (int)((g->pz - qrad - s_pgrid_minz) * s_pgrid_invz);
+    int cz1 = (int)((g->pz + qrad - s_pgrid_minz) * s_pgrid_invz);
+    if (cx0 < 0) cx0 = 0; if (cx1 >= SP_PGRID_N) cx1 = SP_PGRID_N - 1;
+    if (cz0 < 0) cz0 = 0; if (cz1 >= SP_PGRID_N) cz1 = SP_PGRID_N - 1;
+    for (int cz = cz0; cz <= cz1; cz++) {
+        for (int cx = cx0; cx <= cx1; cx++) {
+            for (int i = s_pgrid_head[cz * SP_PGRID_N + cx]; i >= 0; i = s_pgrid_next[i]) {
+                const sp_prop_t *p = &g->props[i];
+                float vx = p->x - cam_x, vz = p->z - cam_z;
+                float fwd = vx * cfx + vz * cfz;
+                if (fwd < -10.0f) continue;
+                bool is_big = (p->kind >= PROP_COFFEE_SHOP && p->kind <= PROP_COTTAGE) ||
+                              p->kind == PROP_TOWNHOME || p->kind == PROP_GUILD_HALL || p->kind == PROP_PORTAL ||
+                              p->kind == PROP_CAVE_ENTRANCE || p->kind == PROP_FORGE ||
+                              p->kind == PROP_HOUSE_COASTAL || p->kind == PROP_HOUSE_CHALET ||
+                              p->kind == PROP_FERRY_BOAT || p->kind == PROP_DOCK ||
+                              p->kind == PROP_TREE_APT || p->kind == PROP_LAUNCHPAD || p->kind == PROP_ROCKET ||
+                              p->kind == PROP_STEAMPUNK_ENTRY || p->kind == PROP_TICKET_BOOTH || p->kind == PROP_RAIL_TRACK ||
+                              (p->kind >= PROP_SP_CLOCK_TOWER && p->kind <= PROP_SP_BOILER_TANK);
+                bool is_small = (p->kind == PROP_BUSH || p->kind == PROP_HERB || p->kind == PROP_ROCK ||
+                                 (p->kind >= PROP_ANIMAL_CAT && p->kind <= PROP_ANIMAL_DEER) ||
+                                 p->kind == PROP_ANIMAL_CRAB || p->kind == PROP_TOMBSTONE ||
+                                 (p->kind >= PROP_ITEM_COFFEE && p->kind <= PROP_ITEM_CHEST) || p->kind == PROP_ITEM_TORCH);
+                float pdx = p->x - g->px, pdz = p->z - g->pz;
+                float d2 = pdx * pdx + pdz * pdz;
+                float max_d2 = (p->kind == PROP_PLAQUE) ? plq_d2 : (is_big ? big_d2 : (is_small ? sm_d2 : mid_d2));
+                if (d2 > max_d2) continue;
+                float side = fabsf(vx * crx + vz * crz);
+                if (side > (fwd > 0.0f ? fwd * 1.35f : 0.0f) + (is_big ? 16.0f : 10.0f)) continue;
+                float cd2 = vx * vx + vz * vz;
+                if (n_vis_pr < 320) {
+                    int ins = n_vis_pr++;
+                    while (ins > 0 && cd2 < vis_pr[ins - 1].cd2) {
+                        vis_pr[ins] = vis_pr[ins - 1];
+                        ins--;
+                    }
+                    vis_pr[ins].idx = (int16_t)i;
+                    vis_pr[ins].cd2 = cd2;
+                    vis_pr[ins].pd2 = d2;
+                }
+            }
+        }
+    }
+    /* 2. Always check Castle Walls / Towers / Keep / Clock Tower landmarks (125m draw range!) */
+    for (int bi = 0; bi < s_pgrid_nbig; bi++) {
+        int i = s_pgrid_big[bi];
+        const sp_prop_t *p = &g->props[i];
         float vx = p->x - cam_x, vz = p->z - cam_z;
         float fwd = vx * cfx + vz * cfz;
-        if (fwd < -10.0f) continue;
-        bool is_castle = (p->kind >= PROP_CASTLE_WALL && p->kind <= PROP_CASTLE_GATE) || p->kind == PROP_SP_CLOCK_TOWER;
-        bool is_big = is_castle || (p->kind >= PROP_COFFEE_SHOP && p->kind <= PROP_COTTAGE) ||
-                      p->kind == PROP_TOWNHOME || p->kind == PROP_GUILD_HALL || p->kind == PROP_PORTAL ||
-                      p->kind == PROP_CAVE_ENTRANCE || p->kind == PROP_FORGE ||
-                      p->kind == PROP_HOUSE_COASTAL || p->kind == PROP_HOUSE_CHALET ||
-                      p->kind == PROP_FERRY_BOAT || p->kind == PROP_DOCK ||
-                      p->kind == PROP_STEAMPUNK_ENTRY || p->kind == PROP_TICKET_BOOTH || p->kind == PROP_RAIL_TRACK ||
-                      (p->kind >= PROP_SP_CLOCK_TOWER && p->kind <= PROP_SP_BOILER_TANK);
-        bool is_small = (p->kind == PROP_BUSH || (p->kind >= PROP_ANIMAL_CAT && p->kind <= PROP_ANIMAL_DEER) ||
-                         (p->kind >= PROP_ITEM_COFFEE && p->kind <= PROP_ITEM_CHEST) || p->kind == PROP_ITEM_TORCH);
+        if (fwd < -14.0f) continue;
         float pdx = p->x - g->px, pdz = p->z - g->pz;
         float d2 = pdx * pdx + pdz * pdz;
-        float max_d2 = is_castle ? (125.0f * 125.0f) :
-                       ((p->kind == PROP_PLAQUE) ? plq_d2 : (is_big ? big_d2 : (is_small ? sm_d2 : mid_d2)));
-        if (d2 > max_d2) continue;
+        if (d2 > 125.0f * 125.0f) continue;
         float side = fabsf(vx * crx + vz * crz);
-        if (side > (fwd > 0.0f ? fwd * 1.35f : 0.0f) + (is_castle ? 24.0f : (is_big ? 16.0f : 10.0f))) continue;
+        if (side > (fwd > 0.0f ? fwd * 1.35f : 0.0f) + 24.0f) continue;
+        float cd2 = vx * vx + vz * vz;
+        if (n_vis_pr < 320) {
+            int ins = n_vis_pr++;
+            while (ins > 0 && cd2 < vis_pr[ins - 1].cd2) {
+                vis_pr[ins] = vis_pr[ins - 1];
+                ins--;
+            }
+            vis_pr[ins].idx = (int16_t)i;
+            vis_pr[ins].cd2 = cd2;
+            vis_pr[ins].pd2 = d2;
+        }
+    }
+    for (int vi = 0; vi < n_vis_pr; vi++) {
+        int i = vis_pr[vi].idx;
+        float d2 = vis_pr[vi].pd2;
+        sp_prop_t *p = &g->props[i];
 
         /* Dynamic prop halos are now pre-sorted closest-first above so nearby lamps always illuminate first! */
 
@@ -1952,7 +2097,8 @@ static void render_3d_scene(sp_game_t *g) {
             case PROP_SP_CLOCK_TOWER: pm = g_mesh.sp_clock_tower; break;
             case PROP_SP_GEAR_MONUMENT:
                 pm = g_mesh.sp_gear_monument;
-                if (d2 < 32.0f * 32.0f) {
+                if (smoke_left > 0 && d2 < 32.0f * 32.0f) {
+                    smoke_left--;
                     float sph = fmodf(g->sim_time * 0.52f + (float)(i & 3) * 0.25f, 1.0f);
                     int stg = (sph < 0.36f) ? 0 : (sph < 0.72f ? 1 : 2);
                     e3d_draw_billboard(g->e3d, p->x, p->y + 5.15f + sph * 1.85f, p->z, 0.65f + sph * 0.45f, &g_smoke_spr[stg], false, 0);
@@ -1960,7 +2106,8 @@ static void render_3d_scene(sp_game_t *g) {
                 break;
             case PROP_SP_STEAM_PIPE:
                 pm = g_mesh.sp_steam_pipe;
-                if (d2 < 32.0f * 32.0f) {
+                if (smoke_left > 0 && d2 < 32.0f * 32.0f) {
+                    smoke_left--;
                     float sph = fmodf(g->sim_time * 0.55f + (float)(i & 3) * 0.31f, 1.0f);
                     int stg = (sph < 0.36f) ? 0 : (sph < 0.72f ? 1 : 2);
                     e3d_draw_billboard(g->e3d, p->x, p->y + 5.75f + sph * 1.75f, p->z, 0.58f + sph * 0.42f, &g_smoke_spr[stg], true, 0);
@@ -1968,7 +2115,8 @@ static void render_3d_scene(sp_game_t *g) {
                 break;
             case PROP_SP_BOILER_TANK:
                 pm = g_mesh.sp_boiler_tank;
-                if (d2 < 32.0f * 32.0f) {
+                if (smoke_left > 0 && d2 < 32.0f * 32.0f) {
+                    smoke_left--;
                     float sph = fmodf(g->sim_time * 0.46f + (float)(i & 3) * 0.22f, 1.0f);
                     int stg = (sph < 0.36f) ? 0 : (sph < 0.72f ? 1 : 2);
                     e3d_draw_billboard(g->e3d, p->x + 1.55f, p->y + 6.35f + sph * 1.95f, p->z, 0.62f + sph * 0.48f, &g_smoke_spr[stg], false, 0);
@@ -1976,13 +2124,14 @@ static void render_3d_scene(sp_game_t *g) {
                 break;
             case PROP_ONSEN_POOL:
                 pm = g_mesh.onsen_pool;
-                if (d2 < 42.0f * 42.0f) {
+                if (smoke_left > 0 && d2 < 42.0f * 42.0f) {
+                    smoke_left--;
                     /* Soft billowing hot-spring mineral steam rising into the crisp mountain air! */
-                    for (int sp = 0; sp < 3; sp++) {
-                        float sph = fmodf(g->sim_time * 0.34f + (float)sp * 0.33f + (float)(i & 3) * 0.17f, 1.0f);
+                    for (int sp = 0; sp < 2; sp++) {
+                        float sph = fmodf(g->sim_time * 0.34f + (float)sp * 0.50f + (float)(i & 3) * 0.17f, 1.0f);
                         int stg = (sph < 0.36f) ? 0 : (sph < 0.72f ? 1 : 2);
-                        float ox = ((sp == 0) ? -1.1f : (sp == 1 ? 1.0f : 0.0f)) + sinf(sph * 3.8f + sp) * 0.32f;
-                        float oz = ((sp == 2) ? -0.6f : 0.4f);
+                        float ox = ((sp == 0) ? -1.0f : 1.0f) + sinf(sph * 3.8f + sp) * 0.32f;
+                        float oz = (sp == 0) ? -0.4f : 0.4f;
                         e3d_draw_billboard(g->e3d, p->x + ox, p->y + 0.95f + sph * 2.55f, p->z + oz,
                                            0.95f + sph * 0.85f, &g_smoke_spr[stg], (sp & 1) != 0, 0);
                     }
@@ -2081,7 +2230,8 @@ static void render_3d_scene(sp_game_t *g) {
             }
             case PROP_STEAMPUNK_ENTRY:
                 pm = g_mesh.steampunk_entry;
-                if (d2 < 36.0f * 36.0f) {
+                if (smoke_left > 0 && d2 < 36.0f * 36.0f) {
+                    smoke_left--;
                     /* Twin Steampunk Brass Roof Chimneys gently venting white steam puffs! */
                     float sph = fmodf(g->sim_time * 0.48f + (float)(i & 3) * 0.25f, 1.0f);
                     int stg = (sph < 0.36f) ? 0 : (sph < 0.72f ? 1 : 2);
@@ -2133,7 +2283,8 @@ static void render_3d_scene(sp_game_t *g) {
             if (p->kind == PROP_FIREPLACE) {
                 /* Crackling animated firebox flames + subtle smoke inside the stone hearth! */
                 draw_mesh_at(g->e3d, fl, p->x, p->y + 0.34f, p->z + 0.14f, (float)((i * 41) % 90), 0.94f, 0.96f, 0.94f, -1, fflg);
-                if (d2 < 24.0f * 24.0f) {
+                if (smoke_left > 0 && d2 < 24.0f * 24.0f) {
+                    smoke_left--;
                     float phase = fmodf(g->sim_time * 0.45f + (float)(i & 7) * 0.13f, 1.0f);
                     int stg = (phase < 0.36f) ? 0 : (phase < 0.72f ? 1 : 2);
                     e3d_draw_billboard(g->e3d, p->x + sinf(phase * 4.0f) * 0.12f, p->y + 1.05f + phase * 1.15f, p->z + 0.16f,
@@ -2149,7 +2300,8 @@ static void render_3d_scene(sp_game_t *g) {
                 draw_mesh_at(g->e3d, fl, p->x, p->y + bob + 0.90f, p->z, yaw, 0.34f, 0.42f, 0.34f, -1, fflg);
             } else if (p->kind == PROP_CAMPFIRE) {
                 draw_mesh_at(g->e3d, fl, p->x, p->y + 0.36f, p->z, (float)((i * 37) % 90), 1.08f, 1.05f, 1.08f, -1, fflg);
-                if (d2 < 26.0f * 26.0f) {
+                if (smoke_left > 0 && d2 < 26.0f * 26.0f) {
+                    smoke_left--;
                     /* 2 Single Camera-Facing Dithered Smoke Puffs rising gently above fire */
                     for (int sp = 0; sp < 2; sp++) {
                         float phase = fmodf(g->sim_time * 0.42f + (float)sp * 0.50f + (float)(i & 7) * 0.13f, 1.0f);
@@ -2162,7 +2314,8 @@ static void render_3d_scene(sp_game_t *g) {
                 }
             } else if (p->kind == PROP_TORCH) {
                 draw_mesh_at(g->e3d, fl, p->x, p->y + 2.22f, p->z, (float)((i * 53) % 90), 0.56f, 0.64f, 0.56f, -1, fflg);
-                if (d2 < 20.0f * 20.0f) {
+                if (smoke_left > 0 && d2 < 20.0f * 20.0f) {
+                    smoke_left--;
                     float phase = fmodf(g->sim_time * 0.48f + (float)(i & 7) * 0.17f, 1.0f);
                     int stg = (phase < 0.36f) ? 0 : (phase < 0.72f ? 1 : 2);
                     float sway = sinf(phase * 4.0f + (float)i) * 0.16f;
@@ -2181,6 +2334,32 @@ static void render_3d_scene(sp_game_t *g) {
                 float wx_t = p->x + tx_l * cy - tz_l * sy2;
                 float wz_t = p->z + tx_l * sy2 + tz_l * cy;
                 draw_mesh_at(g->e3d, fl, wx_t, p->y + 2.24f, wz_t, 0.0f, 0.48f, 0.55f, 0.48f, -1, fflg);
+            }
+        }
+    }
+
+    /* Elevated Timber & Rope Suspension Bridges connecting adjacent Silverleaf Giant Tree Apartments! */
+    if (s_ntree_apts >= 2 && g_mesh.tree_bridge) {
+        float bmax_d2 = (big_d[dd] + 10.0f) * (big_d[dd] + 10.0f);
+        for (int ta = 0; ta < s_ntree_apts; ta++) {
+            const sp_prop_t *pa = &g->props[s_tree_apts[ta]];
+            for (int tb = ta + 1; tb < s_ntree_apts; tb++) {
+                const sp_prop_t *pb = &g->props[s_tree_apts[tb]];
+                float bdx = pb->x - pa->x, bdz = pb->z - pa->z;
+                float bd2 = bdx * bdx + bdz * bdz;
+                if (bd2 < 10.5f * 10.5f || bd2 > 28.0f * 28.0f) continue;
+                float mx = 0.5f * (pa->x + pb->x), mz = 0.5f * (pa->z + pb->z);
+                float pdx = mx - g->px, pdz = mz - g->pz;
+                if (pdx * pdx + pdz * pdz > bmax_d2) continue;
+                float vx = mx - cam_x, vz = mz - cam_z;
+                float fwd = vx * cfx + vz * cfz;
+                if (fwd < -14.0f) continue;
+                float bd = sqrtf(bd2);
+                float span = bd - 7.8f;
+                if (span < 2.2f) continue;
+                float by = 0.5f * (pa->y + pb->y) + 6.95f; /* Links 2nd-story wrap balconies! */
+                float byaw = atan2f(bdz, bdx) * (180.0f / 3.1415926f);
+                draw_mesh_at(g->e3d, g_mesh.tree_bridge, mx, by, mz, byaw, span, 1.0f, 1.0f, -1, E3D_NO_SHADOW);
             }
         }
     }
@@ -2603,6 +2782,52 @@ static void render_3d_scene(sp_game_t *g) {
     e3d_end(g->e3d);
 }
 
+static void compute_surface_dims(int disp_w, int disp_h, bool perf_surf,
+                                 int *out_w, int *out_h, int *out_scale) {
+    if (perf_surf) {
+        if (disp_w >= 1200 && disp_h >= 700)      { *out_w = 768; *out_h = 432; }
+        else if (disp_w >= 960 && disp_h >= 560)  { *out_w = 768; *out_h = 450; }
+        else if (disp_w >= 760 && disp_h >= 440)  { *out_w = 640; *out_h = 384; }
+        else { *out_w = ((disp_w * 3 / 4) & ~15); *out_h = ((disp_h * 3 / 4) & ~1); }
+        if (*out_w < 320) *out_w = 320;
+        if (*out_h < 240) *out_h = 240;
+        *out_scale = PAPP_SCALE_FIT_ASPECT;
+        return;
+    }
+    bool use_fit_hd = (disp_w >= 1200 && disp_h >= 700);
+    *out_w = use_fit_hd ? 960 : disp_w;
+    *out_h = use_fit_hd ? 540 : disp_h;
+    *out_scale = use_fit_hd ? PAPP_SCALE_FIT_ASPECT : PAPP_SCALE_NONE;
+}
+
+static bool recreate_display_and_e3d(sp_game_t *g, papp_surface_t **psurf,
+                                     int disp_w, int disp_h, bool bind_tex) {
+    int nw = 0, nh = 0, nscale = PAPP_SCALE_NONE;
+    compute_surface_dims(disp_w, disp_h, g->perf_surf, &nw, &nh, &nscale);
+    if (*psurf && g->e3d && g->fb_w == nw && g->fb_h == nh) return true;
+    if (g->e3d) { e3d_destroy(g->e3d); g->e3d = NULL; }
+    if (*psurf) { papp_disp_surface_destroy(*psurf); *psurf = NULL; }
+    g->fb_w = nw; g->fb_h = nh;
+    papp_surface_cfg_t scfg = {
+        .width = nw, .height = nh,
+        .format = PAPP_PIXFMT_RGB565, .scale = nscale, .buffers = 2,
+    };
+    *psurf = papp_disp_surface_create(&scfg);
+    if (!*psurf) return false;
+    g->e3d = e3d_create(nw, nh, 2);
+    if (!g->e3d) return false;
+    int rs = (g->active_rscale >= 40 && g->active_rscale <= 100) ? g->active_rscale : 67;
+    e3d_set_render_scale(g->e3d, rs);
+    e3d_set_aa(g->e3d, g->aa_mode);
+    e3d_set_background_rows(g->e3d, sp_world_sky_row, g);
+    e3d_params *pm = e3d_params_get(g->e3d);
+    pm->shadows = false;
+    pm->dither = false;
+    pm->fog_keep_bg = true;
+    if (bind_tex) sp_meshes_bind_textures(g->e3d);
+    return true;
+}
+
 /* ── Main Entry Point ───────────────────────────────────────────────────── */
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
@@ -2613,28 +2838,10 @@ int main(int argc, char **argv) {
     papp_disp_info(&dinfo);
     int disp_w = dinfo.width > 0 ? dinfo.width : 1024;
     int disp_h = dinfo.height > 0 ? dinfo.height : 600;
-    /* Anti-flicker + 2x FPS on 1280x720 rotated 5" P4: render exact 16:9 960x540 -> hardware PPA FIT! */
-    bool use_fit_hd = (disp_w >= 1200 && disp_h >= 700);
-    g->fb_w = use_fit_hd ? 960 : disp_w;
-    g->fb_h = use_fit_hd ? 540 : disp_h;
-
-    papp_surface_cfg_t scfg = {
-        .width = g->fb_w,
-        .height = g->fb_h,
-        .format = PAPP_PIXFMT_RGB565,
-        .scale = use_fit_hd ? PAPP_SCALE_FIT_ASPECT : PAPP_SCALE_NONE,
-        .buffers = 2,
-    };
-    papp_surface_t *surf = papp_disp_surface_create(&scfg);
-    if (!surf) return 1;
-
-    g->e3d = e3d_create(g->fb_w, g->fb_h, 2);
-    e3d_set_render_scale(g->e3d, 67);
-    e3d_set_background_rows(g->e3d, sp_world_sky_row, g);
-    e3d_params *pm = e3d_params_get(g->e3d);
-    pm->shadows = false;
-    pm->dither = false;
-    pm->fog_keep_bg = true;
+    papp_surface_t *surf = NULL;
+    g->render_scale = 67;
+    g->active_rscale = 67;
+    if (!recreate_display_and_e3d(g, &surf, disp_w, disp_h, false)) return 1;
 
     sp_meshes_init(g->e3d);
 
@@ -2662,7 +2869,8 @@ int main(int argc, char **argv) {
     g->sit_npc_id = -1;
     g->render_scale = 67;
     g->active_rscale = 67;
-    g->dyn_scale = true; /* Adaptive Dynamic Scale: 50% while turning/running, crisp full scale when still! */
+    g->dyn_scale = false; /* Keep resolution steady by default (toggleable in Display Settings; 50% uses 1-cycle 2x SIMD!) */
+    g->target_fps = 0;    /* 0 = Uncapped Max FPS (20 / 30 / 60 selectable in Display Settings!) */
     g->motion_hold_t = 0.0f;
     g->aa_mode = 0;
     g->draw_dist = 1; /* Mid by default (Near / Mid / Full in MENU [M]) */
@@ -2733,6 +2941,7 @@ int main(int argc, char **argv) {
     if (!launch_handled && sp_world_load_save(g)) {
         sp_world_load_name(g); /* Always reuse saved Player Name if set! */
         g->active_rscale = g->render_scale;
+        if (g->perf_surf) recreate_display_and_e3d(g, &surf, disp_w, disp_h, true);
         e3d_set_render_scale(g->e3d, g->render_scale);
         e3d_set_aa(g->e3d, g->aa_mode);
         sp_audio_apply_settings(g);
@@ -2764,18 +2973,18 @@ int main(int argc, char **argv) {
     uint64_t fps_t0 = prev_us;
 
     while (!papp_exit_requested() && !g->quit_requested) {
-        uint64_t now_us = papp_time_us();
-        float dt = (float)(now_us - prev_us) * 1e-6f;
-        prev_us = now_us;
+        uint64_t frame_start_us = papp_time_us();
+        float dt = (float)(frame_start_us - prev_us) * 1e-6f;
+        prev_us = frame_start_us;
         if (dt < 0.001f) dt = 0.001f;
-        if (dt > 0.08f)  dt = 0.08f;
+        if (dt > 0.16f)  dt = 0.16f; /* Real wall-clock pacing down to 6.25 FPS -> zero slow-mo speed shifts! */
         g->sim_time += dt;
         g->anim_frame++;
 
         fps_frames++;
-        if (now_us - fps_t0 >= 500000ULL) {
-            g->fps = (float)fps_frames * 1000000.0f / (float)(now_us - fps_t0);
-            fps_frames = 0; fps_t0 = now_us;
+        if (frame_start_us - fps_t0 >= 500000ULL) {
+            g->fps = (float)fps_frames * 1000000.0f / (float)(frame_start_us - fps_t0);
+            fps_frames = 0; fps_t0 = frame_start_us;
         }
 
         /* ── Input Poll (Xbox/USB Gamepad + Analog Triggers + Keyboard + Mouse + Touch) ── */
@@ -3060,20 +3269,26 @@ int main(int argc, char **argv) {
                     g->pyaw = lerp_angle_deg(g->pyaw, target_yaw, 680.0f * dt);
                 }
 
-                float nx = g->px + vx * dt;
-                float nz = g->pz + vz * dt;
-                /* Soft enemy collision so player can't walk through an enemy's head in 1st-person! */
-                bool blk_x = false, blk_z = false;
-                for (int ei = 0; ei < SP_MAX_ENEMIES; ei++) {
-                    if (!g->enemies[ei].active) continue;
-                    float er = g->enemies[ei].is_boss ? 1.55f : 1.25f;
-                    float cur_d = dist2d(g->px, g->pz, g->enemies[ei].x, g->enemies[ei].z);
-                    if (dist2d(nx, g->pz, g->enemies[ei].x, g->enemies[ei].z) < er && dist2d(nx, g->pz, g->enemies[ei].x, g->enemies[ei].z) < cur_d) blk_x = true;
-                    if (dist2d(g->px, nz, g->enemies[ei].x, g->enemies[ei].z) < er && dist2d(g->px, nz, g->enemies[ei].x, g->enemies[ei].z) < cur_d) blk_z = true;
+                /* Fixed <=33ms substeps so walking/climbing feels 100% identical at 7 FPS, 20 FPS, or 60 FPS! */
+                int nsub = (int)(dt * 30.3f) + 1;
+                if (nsub > 5) nsub = 5;
+                float sdt = dt / (float)nsub;
+                for (int sub = 0; sub < nsub; sub++) {
+                    float nx = g->px + vx * sdt;
+                    float nz = g->pz + vz * sdt;
+                    /* Soft enemy collision so player can't walk through an enemy's head in 1st-person! */
+                    bool blk_x = false, blk_z = false;
+                    for (int ei = 0; ei < SP_MAX_ENEMIES; ei++) {
+                        if (!g->enemies[ei].active) continue;
+                        float er = g->enemies[ei].is_boss ? 1.55f : 1.25f;
+                        float cur_d = dist2d(g->px, g->pz, g->enemies[ei].x, g->enemies[ei].z);
+                        if (dist2d(nx, g->pz, g->enemies[ei].x, g->enemies[ei].z) < er && dist2d(nx, g->pz, g->enemies[ei].x, g->enemies[ei].z) < cur_d) blk_x = true;
+                        if (dist2d(g->px, nz, g->enemies[ei].x, g->enemies[ei].z) < er && dist2d(g->px, nz, g->enemies[ei].x, g->enemies[ei].z) < cur_d) blk_z = true;
+                    }
+                    /* Hard steep-cliff cutoff (sp_world_can_step blocks steep rocky slopes cleanly!) */
+                    if (!blk_x && sp_world_can_step(g, g->px, g->pz, nx, g->pz, 0.55f)) g->px = nx;
+                    if (!blk_z && sp_world_can_step(g, g->px, g->pz, g->px, nz, 0.55f)) g->pz = nz;
                 }
-                /* Hard steep-cliff cutoff (sp_world_can_step blocks steep rocky slopes cleanly!) */
-                if (!blk_x && sp_world_can_step(g, g->px, g->pz, nx, g->pz, 0.55f)) g->px = nx;
-                if (!blk_z && sp_world_can_step(g, g->px, g->pz, g->px, nz, 0.55f)) g->pz = nz;
             } else if (turned_cam || g->first_person) {
                 g->pyaw = g->cam_yaw;
             }
@@ -3192,7 +3407,13 @@ int main(int argc, char **argv) {
     sp_rocket_update(g, dt);
         sp_cmap_check_region_edges(g, dt);
         sp_net_tick(g, dt);
-        sp_audio_tick(g);
+        sp_audio_tick(g); /* Pre-render audio pump -> ring topped up to ~350ms before raster! */
+
+        /* Live Hardware PPA Surface Hot-Swap (Native Sharp UI <-> 768p PPA Perf Surface!) */
+        if (g->surf_recreate_req) {
+            g->surf_recreate_req = false;
+            if (!recreate_display_and_e3d(g, &surf, disp_w, disp_h, true)) break;
+        }
 
         /* ── Render Frame ───────────────────────────────────────────────── */
         int stride = g->fb_w;
@@ -3202,6 +3423,25 @@ int main(int argc, char **argv) {
             sp_ui_draw_hud_and_world_labels(g);
             sp_ui_draw_modals(g);
             papp_disp_present(surf);
+        }
+        sp_audio_tick(g); /* Post-render audio pump -> zero tempo drift or underrun even on heavy frames! */
+
+        /* Optional Selectable FPS Limiter (20 / 30 / 60 FPS for rock-steady frame pacing & cool thermals!) */
+        if (g->target_fps > 0) {
+            uint64_t target_us = 1000000ULL / (uint64_t)g->target_fps;
+            for (;;) {
+                uint64_t elapsed = papp_time_us() - frame_start_us;
+                if (elapsed >= target_us) break;
+                uint64_t rem = target_us - elapsed;
+                if (rem > 2500ULL) {
+                    uint32_t ms = (uint32_t)((rem - 1200ULL) / 1000ULL);
+                    if (ms > 12u) ms = 12u;
+                    if (ms > 0u) papp_delay_ms(ms);
+                    sp_audio_tick(g);
+                } else {
+                    break;
+                }
+            }
         }
     }
 

@@ -8,6 +8,7 @@
  * it on the app's own task, so the game is frozen while it shows.
  */
 #include "lx_services.h"
+#include "lx_common.h"
 #include "lx_app.h"
 #include <string.h>
 #include <stdio.h>
@@ -205,7 +206,7 @@ void lx_overlay_poll(void)
      * opens again, or each round dims it further */
     const bsp_info_t *b = bsp_info();
     size_t bytes = (size_t)b->display_w * b->display_h * 2;
-    uint16_t *game = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM);
+    uint16_t *game = heap_caps_aligned_alloc(LX_CACHE_LINE, LX_CACHE_ROUND(bytes), MALLOC_CAP_SPIRAM);
     if (game) lx_comp_copy_visible(game);
     const char *items[] = { "Resume", "Controls...", "Volume", "Screenshot", "Show FPS", "Quit to home" };
     enum { I_RESUME, I_CONTROLS, I_VOLUME, I_SHOT, I_FPS, I_QUIT };

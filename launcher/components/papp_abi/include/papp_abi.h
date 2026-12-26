@@ -181,12 +181,16 @@ typedef struct {
 /* ── MEM interface ──────────────────────────────────────────────────────── */
 
 #define PAPP_IF_MEM       PAPP_FOURCC('M', 'E', 'M', ' ')
-#define PAPP_IF_MEM_VER   3           /* v2: code_alloc / code_free / code_sync; v3: PAPP_MEM_LPRAM */
+#define PAPP_IF_MEM_VER   4           /* v2: code_alloc / code_free / code_sync; v3: PAPP_MEM_LPRAM;
+                                       * v4: cache_autoload */
 
 /* Abstract capabilities — mapped by the launcher, never ESP-IDF values. */
 #define PAPP_MEM_ANY      0u
 #define PAPP_MEM_FAST     (1u << 0)   /* internal SRAM                       */
-#define PAPP_MEM_DMA      (1u << 1)   /* usable by DMA / PPA (64 B aligned)  */
+#define PAPP_MEM_DMA      (1u << 1)   /* usable by DMA / PPA (cache-line aligned) */
+/* Align an app's own buffers for DMA (SD reads, PPA, JPEG) to this: the PSRAM cache line is 64 or
+ * 128 bytes depending on the launcher's build, and 128 covers both. PAPP_MEM_DMA does it already. */
+#define PAPP_CACHE_LINE   128
 #define PAPP_MEM_LARGE    (1u << 2)   /* PSRAM                               */
 #define PAPP_MEM_LPRAM    (1u << 3)   /* v3: the P4's low-power RAM, ~30 KB, about 50x slower than
                                        * SRAM (uncached): only for data that is rarely touched. Never
@@ -204,7 +208,11 @@ typedef struct {
     void *(*code_alloc)(size_t size);
     void  (*code_free)(void *code);
     int   (*code_sync)(void *code, size_t size);     /* PAPP_E_OK, PAPP_E_ARG */
+    /* v4: the L2 cache's autoload over a PSRAM range (upstream 0.53 ABI). */
+    int   (*cache_autoload)(int slot, const void *addr, size_t size);  /* PAPP_E_OK, PAPP_E_ARG */
 } papp_if_mem_t;
+
+#define PAPP_MEM_AUTOLOAD_SLOTS 3
 
 /* ── FS interface ───────────────────────────────────────────────────────── */
 

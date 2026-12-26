@@ -66,6 +66,288 @@ namespace PappPcRunner
             throw new InvalidOperationException(string.Format("Guest memory fault at 0x{0:X8}", addr));
         }
 
+        // ── Universal Pre-Decoded Instruction Cache Opcodes (Speeds up ALL .papp apps!) ─
+        private const byte OP_UNDEC  = 0;
+        private const byte OP_SLOW   = 1;
+        private const byte OP_NOP    = 2;
+        private const byte OP_LI     = 3;  // LUI, AUIPC (precomputed), C.LI, C.LUI
+        private const byte OP_MV     = 4;  // C.MV
+        private const byte OP_ADDI   = 5;  // ADDI, C.ADDI, C.ADDI4SPN, C.ADDI16SP
+        private const byte OP_SLTI   = 6;
+        private const byte OP_SLTIU  = 7;
+        private const byte OP_XORI   = 8;
+        private const byte OP_ORI    = 9;
+        private const byte OP_ANDI   = 10; // ANDI, C.ANDI
+        private const byte OP_SLLI   = 11; // SLLI, C.SLLI
+        private const byte OP_SRLI   = 12; // SRLI, C.SRLI
+        private const byte OP_SRAI   = 13; // SRAI, C.SRAI
+        private const byte OP_ADD    = 14; // ADD, C.ADD
+        private const byte OP_SUB    = 15; // SUB, C.SUB
+        private const byte OP_SLL    = 16;
+        private const byte OP_SLT    = 17;
+        private const byte OP_SLTU   = 18;
+        private const byte OP_XOR    = 19; // XOR, C.XOR
+        private const byte OP_SRL    = 20;
+        private const byte OP_SRA    = 21;
+        private const byte OP_OR     = 22; // OR, C.OR
+        private const byte OP_AND    = 23; // AND, C.AND
+        private const byte OP_MUL    = 24;
+        private const byte OP_MULH   = 25;
+        private const byte OP_MULHSU = 26;
+        private const byte OP_MULHU  = 27;
+        private const byte OP_LB     = 28;
+        private const byte OP_LH     = 29;
+        private const byte OP_LW     = 30; // LW, C.LW, C.LWSP
+        private const byte OP_LBU    = 31;
+        private const byte OP_LHU    = 32;
+        private const byte OP_SB     = 33;
+        private const byte OP_SH     = 34;
+        private const byte OP_SW     = 35; // SW, C.SW, C.SWSP
+        private const byte OP_FLW    = 36; // FLW, C.FLW, C.FLWSP
+        private const byte OP_FSW    = 37; // FSW, C.FSW, C.FSWSP
+        private const byte OP_BEQ    = 38; // BEQ, C.BEQZ (rs2=0)
+        private const byte OP_BNE    = 39; // BNE, C.BNEZ (rs2=0)
+        private const byte OP_BLT    = 40;
+        private const byte OP_BGE    = 41;
+        private const byte OP_BLTU   = 42;
+        private const byte OP_BGEU   = 43;
+        private const byte OP_JAL    = 44; // JAL, C.J (rd=0), C.JAL (rd=1)
+        private const byte OP_JALR   = 45; // JALR, C.JR (rd=0), C.JALR (rd=1)
+        private const byte OP_RVC_BIT = 0x80;
+
+        private static void DecodeAt(uint pc, byte* mainRam, byte* fastRam, DecOp* d)
+        {
+            byte* ip = (pc < GuestMem.MainSize) ? (mainRam + pc) : (fastRam + (pc - GuestMem.FastBase));
+            ushort hw = *(ushort*)ip;
+            byte op = OP_SLOW;
+            byte rd = 0, rs1 = 0, rs2 = 0;
+            int imm = 0;
+
+            if ((hw & 3u) != 3u)
+            {
+                // ── 16-bit Compressed (RVC) pre-decode into unified flat opcodes! ──
+                uint q = hw & 3u;
+                uint f3 = (uint)(hw >> 13);
+                if (q == 0u)
+                {
+                    rd = (byte)(8u + (((uint)hw >> 2) & 7u));
+                    rs1 = (byte)(8u + (((uint)hw >> 7) & 7u));
+                    if (f3 == 0u)
+                    {
+                        uint nzuimm = (((uint)hw >> 1) & 0x3C0u) | (((uint)hw >> 7) & 0x30u) |
+                                      (((uint)hw >> 2) & 0x08u)  | (((uint)hw >> 4) & 0x04u);
+                        if (nzuimm != 0u) { op = (byte)(OP_ADDI | OP_RVC_BIT); rs1 = 2; imm = (int)nzuimm; }
+                    }
+                    else if (f3 == 2u) { op = (byte)(OP_LW  | OP_RVC_BIT); imm = (int)((((uint)hw << 1) & 0x40u) | (((uint)hw >> 7) & 0x38u) | (((uint)hw >> 4) & 0x04u)); }
+                    else if (f3 == 3u) { op = (byte)(OP_FLW | OP_RVC_BIT); imm = (int)((((uint)hw << 1) & 0x40u) | (((uint)hw >> 7) & 0x38u) | (((uint)hw >> 4) & 0x04u)); }
+                    else if (f3 == 6u) { op = (byte)(OP_SW  | OP_RVC_BIT); rs2 = rd; imm = (int)((((uint)hw << 1) & 0x40u) | (((uint)hw >> 7) & 0x38u) | (((uint)hw >> 4) & 0x04u)); }
+                    else if (f3 == 7u) { op = (byte)(OP_FSW | OP_RVC_BIT); rs2 = rd; imm = (int)((((uint)hw << 1) & 0x40u) | (((uint)hw >> 7) & 0x38u) | (((uint)hw >> 4) & 0x04u)); }
+                }
+                else if (q == 1u)
+                {
+                    if (f3 == 0u) // C.ADDI / C.NOP
+                    {
+                        rd = (byte)(((uint)hw >> 7) & 31u);
+                        imm = SignExt(((((uint)hw >> 7) & 0x20u) | (((uint)hw >> 2) & 0x1Fu)), 6);
+                        rs1 = rd;
+                        op = (byte)((rd == 0 ? OP_NOP : OP_ADDI) | OP_RVC_BIT);
+                    }
+                    else if (f3 == 1u) { op = (byte)(OP_JAL | OP_RVC_BIT); rd = 1; imm = (int)((uint)((int)pc + DecodeCJImm(hw))); }
+                    else if (f3 == 2u)
+                    {
+                        rd = (byte)(((uint)hw >> 7) & 31u);
+                        imm = SignExt(((((uint)hw >> 7) & 0x20u) | (((uint)hw >> 2) & 0x1Fu)), 6);
+                        op = (byte)((rd == 0 ? OP_NOP : OP_LI) | OP_RVC_BIT);
+                    }
+                    else if (f3 == 3u)
+                    {
+                        rd = (byte)(((uint)hw >> 7) & 31u);
+                        if (rd == 2)
+                        {
+                            uint u = ((((uint)hw >> 3) & 0x200u) | (((uint)hw >> 2) & 0x010u) |
+                                      (((uint)hw << 1) & 0x040u) | (((uint)hw << 4) & 0x180u) | (((uint)hw << 3) & 0x020u));
+                            rs1 = 2; imm = SignExt(u, 10); op = (byte)(OP_ADDI | OP_RVC_BIT);
+                        }
+                        else if (rd != 0)
+                        {
+                            uint u = ((((uint)hw >> 7) & 0x20u) | (((uint)hw >> 2) & 0x1Fu));
+                            imm = SignExt(u, 6) << 12; op = (byte)(OP_LI | OP_RVC_BIT);
+                        }
+                        else op = (byte)(OP_NOP | OP_RVC_BIT);
+                    }
+                    else if (f3 == 4u)
+                    {
+                        uint sub = ((uint)hw >> 10) & 3u;
+                        rd = (byte)(8u + (((uint)hw >> 7) & 7u));
+                        rs1 = rd;
+                        if (sub == 0u)      { op = (byte)(OP_SRLI | OP_RVC_BIT); imm = (int)(((uint)hw >> 2) & 31u); }
+                        else if (sub == 1u) { op = (byte)(OP_SRAI | OP_RVC_BIT); imm = (int)(((uint)hw >> 2) & 31u); }
+                        else if (sub == 2u) { op = (byte)(OP_ANDI | OP_RVC_BIT); imm = SignExt(((((uint)hw >> 7) & 0x20u) | (((uint)hw >> 2) & 0x1Fu)), 6); }
+                        else
+                        {
+                            rs2 = (byte)(8u + (((uint)hw >> 2) & 7u));
+                            uint op2 = ((uint)hw >> 5) & 3u;
+                            op = (byte)((op2 == 0u ? OP_SUB : op2 == 1u ? OP_XOR : op2 == 2u ? OP_OR : OP_AND) | OP_RVC_BIT);
+                        }
+                    }
+                    else if (f3 == 5u) { op = (byte)(OP_JAL | OP_RVC_BIT); rd = 0; imm = (int)((uint)((int)pc + DecodeCJImm(hw))); }
+                    else if (f3 == 6u) { op = (byte)(OP_BEQ | OP_RVC_BIT); rs1 = (byte)(8u + (((uint)hw >> 7) & 7u)); rs2 = 0; imm = (int)((uint)((int)pc + DecodeCBImm(hw))); }
+                    else if (f3 == 7u) { op = (byte)(OP_BNE | OP_RVC_BIT); rs1 = (byte)(8u + (((uint)hw >> 7) & 7u)); rs2 = 0; imm = (int)((uint)((int)pc + DecodeCBImm(hw))); }
+                }
+                else // q == 2u
+                {
+                    if (f3 == 0u)
+                    {
+                        rd = (byte)(((uint)hw >> 7) & 31u); rs1 = rd;
+                        imm = (int)(((uint)hw >> 2) & 31u);
+                        op = (byte)((rd == 0 ? OP_NOP : OP_SLLI) | OP_RVC_BIT);
+                    }
+                    else if (f3 == 2u)
+                    {
+                        rd = (byte)(((uint)hw >> 7) & 31u); rs1 = 2;
+                        imm = (int)((((uint)hw << 4) & 0xC0u) | (((uint)hw >> 7) & 0x20u) | (((uint)hw >> 2) & 0x1Cu));
+                        op = (byte)((rd == 0 ? OP_NOP : OP_LW) | OP_RVC_BIT);
+                    }
+                    else if (f3 == 3u)
+                    {
+                        rd = (byte)(((uint)hw >> 7) & 31u); rs1 = 2;
+                        imm = (int)((((uint)hw << 4) & 0xC0u) | (((uint)hw >> 7) & 0x20u) | (((uint)hw >> 2) & 0x1Cu));
+                        op = (byte)(OP_FLW | OP_RVC_BIT);
+                    }
+                    else if (f3 == 4u)
+                    {
+                        uint b12 = ((uint)hw >> 12) & 1u;
+                        byte r_d = (byte)(((uint)hw >> 7) & 31u);
+                        byte r_2 = (byte)(((uint)hw >> 2) & 31u);
+                        if (b12 == 0u)
+                        {
+                            if (r_2 == 0) { op = (byte)(OP_JALR | OP_RVC_BIT); rd = 0; rs1 = r_d; imm = 0; }
+                            else          { op = (byte)((r_d == 0 ? OP_NOP : OP_MV) | OP_RVC_BIT); rd = r_d; rs1 = r_2; }
+                        }
+                        else if (r_d != 0 || r_2 != 0)
+                        {
+                            if (r_2 == 0) { op = (byte)(OP_JALR | OP_RVC_BIT); rd = 1; rs1 = r_d; imm = 0; }
+                            else          { op = (byte)((r_d == 0 ? OP_NOP : OP_ADD) | OP_RVC_BIT); rd = r_d; rs1 = r_d; rs2 = r_2; }
+                        }
+                    }
+                    else if (f3 == 6u)
+                    {
+                        rs1 = 2; rs2 = (byte)(((uint)hw >> 2) & 31u);
+                        imm = (int)((((uint)hw >> 1) & 0xC0u) | (((uint)hw >> 7) & 0x3Cu));
+                        op = (byte)(OP_SW | OP_RVC_BIT);
+                    }
+                    else if (f3 == 7u)
+                    {
+                        rs1 = 2; rs2 = (byte)(((uint)hw >> 2) & 31u);
+                        imm = (int)((((uint)hw >> 1) & 0xC0u) | (((uint)hw >> 7) & 0x3Cu));
+                        op = (byte)(OP_FSW | OP_RVC_BIT);
+                    }
+                }
+            }
+            else
+            {
+                // ── 32-bit RV32IM pre-decode into unified flat opcodes! ──
+                uint insn = (uint)hw | ((uint)(*(ushort*)(ip + 2)) << 16);
+                uint opcode = insn & 0x7Fu;
+                rd  = (byte)((insn >> 7) & 31u);
+                uint funct3 = (insn >> 12) & 7u;
+                rs1 = (byte)((insn >> 15) & 31u);
+                rs2 = (byte)((insn >> 20) & 31u);
+
+                if (opcode == 0x37u)      { op = rd == 0 ? OP_NOP : OP_LI; imm = (int)(insn & 0xFFFFF000u); }
+                else if (opcode == 0x17u) { op = rd == 0 ? OP_NOP : OP_LI; imm = (int)(pc + (insn & 0xFFFFF000u)); }
+                else if (opcode == 0x6Fu)
+                {
+                    uint immU = ((insn >> 20) & 0x7FEu) | ((insn >> 9) & 0x800u) | (insn & 0xFF000u) | ((insn >> 11) & 0x100000u);
+                    op = OP_JAL; imm = (int)((uint)((int)pc + SignExt(immU, 21)));
+                }
+                else if (opcode == 0x67u) { op = OP_JALR; imm = ((int)insn) >> 20; }
+                else if (opcode == 0x63u)
+                {
+                    uint immB = ((insn >> 7) & 0x1Eu) | ((insn >> 20) & 0x7E0u) | ((insn << 4) & 0x800u) | ((insn >> 19) & 0x1000u);
+                    imm = (int)((uint)((int)pc + SignExt(immB, 13)));
+                    if (funct3 == 0u) op = OP_BEQ;
+                    else if (funct3 == 1u) op = OP_BNE;
+                    else if (funct3 == 4u) op = OP_BLT;
+                    else if (funct3 == 5u) op = OP_BGE;
+                    else if (funct3 == 6u) op = OP_BLTU;
+                    else if (funct3 == 7u) op = OP_BGEU;
+                }
+                else if (opcode == 0x03u)
+                {
+                    imm = ((int)insn) >> 20;
+                    if (funct3 == 0u) op = rd == 0 ? OP_SLOW : OP_LB;
+                    else if (funct3 == 1u) op = rd == 0 ? OP_SLOW : OP_LH;
+                    else if (funct3 == 2u) op = rd == 0 ? OP_SLOW : OP_LW;
+                    else if (funct3 == 4u) op = rd == 0 ? OP_SLOW : OP_LBU;
+                    else if (funct3 == 5u) op = rd == 0 ? OP_SLOW : OP_LHU;
+                }
+                else if (opcode == 0x23u)
+                {
+                    uint immS = ((insn >> 7) & 0x1Fu) | ((insn >> 20) & 0xFE0u);
+                    imm = SignExt(immS, 12);
+                    if (funct3 == 0u) op = OP_SB;
+                    else if (funct3 == 1u) op = OP_SH;
+                    else if (funct3 == 2u) op = OP_SW;
+                }
+                else if (opcode == 0x07u && funct3 == 2u) { op = OP_FLW; imm = ((int)insn) >> 20; }
+                else if (opcode == 0x27u && funct3 == 2u)
+                {
+                    uint immS = ((insn >> 7) & 0x1Fu) | ((insn >> 20) & 0xFE0u);
+                    op = OP_FSW; imm = SignExt(immS, 12);
+                }
+                else if (opcode == 0x13u)
+                {
+                    if (rd == 0) { op = OP_NOP; }
+                    else
+                    {
+                        imm = ((int)insn) >> 20;
+                        if (funct3 == 0u) op = OP_ADDI;
+                        else if (funct3 == 2u) op = OP_SLTI;
+                        else if (funct3 == 3u) op = OP_SLTIU;
+                        else if (funct3 == 4u) op = OP_XORI;
+                        else if (funct3 == 6u) op = OP_ORI;
+                        else if (funct3 == 7u) op = OP_ANDI;
+                        else if (funct3 == 1u) { op = OP_SLLI; imm = (int)(rs2 & 31u); }
+                        else if (funct3 == 5u) { op = ((insn & 0x40000000u) != 0) ? OP_SRAI : OP_SRLI; imm = (int)(rs2 & 31u); }
+                    }
+                }
+                else if (opcode == 0x33u)
+                {
+                    if (rd == 0) { op = OP_NOP; }
+                    else
+                    {
+                        uint funct7 = insn >> 25;
+                        if (funct7 == 1u)
+                        {
+                            if (funct3 == 0u) op = OP_MUL;
+                            else if (funct3 == 1u) op = OP_MULH;
+                            else if (funct3 == 2u) op = OP_MULHSU;
+                            else if (funct3 == 3u) op = OP_MULHU;
+                        }
+                        else if (funct7 == 0u || funct7 == 0x20u)
+                        {
+                            if (funct3 == 0u) op = (funct7 == 0x20u) ? OP_SUB : OP_ADD;
+                            else if (funct3 == 1u) op = OP_SLL;
+                            else if (funct3 == 2u) op = OP_SLT;
+                            else if (funct3 == 3u) op = OP_SLTU;
+                            else if (funct3 == 4u) op = OP_XOR;
+                            else if (funct3 == 5u) op = (funct7 == 0x20u) ? OP_SRA : OP_SRL;
+                            else if (funct3 == 6u) op = OP_OR;
+                            else if (funct3 == 7u) op = OP_AND;
+                        }
+                    }
+                }
+            }
+
+            d->Rd = rd;
+            d->Rs1 = rs1;
+            d->Rs2 = rs2;
+            d->Imm = imm;
+            Thread.MemoryBarrier();
+            d->Op = op;
+        }
+
         public int Run(uint entryPc, uint spInit, uint a0, uint a1)
         {
             Array.Clear(X, 0, 32);
@@ -80,9 +362,14 @@ namespace PappPcRunner
 
             byte* mainRam = Mem.Main;
             byte* fastRam = Mem.Fast;
+            DecOp* fastCache = Mem.FastCache;
+            DecOp* slowCache = Mem.SlowCache;
             const uint mainSize = GuestMem.MainSize;
             const uint fastBase = GuestMem.FastBase;
             const uint fastSize = GuestMem.FastSize;
+            const uint slowBase = GuestMem.SlowBase;
+            const uint fastCacheBytes = GuestMem.FastCacheBytes;
+            const uint slowCacheBytes = GuestMem.SlowCacheBytes;
 
             try
             {
@@ -91,6 +378,92 @@ namespace PappPcRunner
                 {
                     while (true)
                     {
+                        // ── Ultra-Fast Pre-Decoded Dispatch (Zero bit-unpacking!) ──
+                        DecOp* dc;
+                        uint foff = pc - fastBase;
+                        if (foff < fastCacheBytes)
+                            dc = fastCache + (foff >> 1);
+                        else
+                        {
+                            uint soff = pc - slowBase;
+                            if (soff < slowCacheBytes)
+                                dc = slowCache + (soff >> 1);
+                            else
+                                goto SlowPath;
+                        }
+
+                        byte rawOp = dc->Op;
+                        if (rawOp == 0)
+                        {
+                            DecodeAt(pc, mainRam, fastRam, dc);
+                            rawOp = dc->Op;
+                        }
+                        int uop = rawOp & 0x7F;
+                        if (uop != OP_SLOW)
+                        {
+                            uint nextPc = pc + ((rawOp & 0x80) != 0 ? 2u : 4u);
+                            inst++;
+                            switch (uop)
+                            {
+                                case OP_NOP:   break;
+                                case OP_LI:    x[dc->Rd] = (uint)dc->Imm; break;
+                                case OP_MV:    x[dc->Rd] = x[dc->Rs1]; break;
+                                case OP_ADDI:  x[dc->Rd] = (uint)((int)x[dc->Rs1] + dc->Imm); break;
+                                case OP_SLTI:  x[dc->Rd] = ((int)x[dc->Rs1] < dc->Imm) ? 1u : 0u; break;
+                                case OP_SLTIU: x[dc->Rd] = (x[dc->Rs1] < (uint)dc->Imm) ? 1u : 0u; break;
+                                case OP_XORI:  x[dc->Rd] = x[dc->Rs1] ^ (uint)dc->Imm; break;
+                                case OP_ORI:   x[dc->Rd] = x[dc->Rs1] | (uint)dc->Imm; break;
+                                case OP_ANDI:  x[dc->Rd] = x[dc->Rs1] & (uint)dc->Imm; break;
+                                case OP_SLLI:  x[dc->Rd] = x[dc->Rs1] << dc->Imm; break;
+                                case OP_SRLI:  x[dc->Rd] = x[dc->Rs1] >> dc->Imm; break;
+                                case OP_SRAI:  x[dc->Rd] = (uint)(((int)x[dc->Rs1]) >> dc->Imm); break;
+                                case OP_ADD:   x[dc->Rd] = x[dc->Rs1] + x[dc->Rs2]; break;
+                                case OP_SUB:   x[dc->Rd] = x[dc->Rs1] - x[dc->Rs2]; break;
+                                case OP_SLL:   x[dc->Rd] = x[dc->Rs1] << (int)(x[dc->Rs2] & 31u); break;
+                                case OP_SLT:   x[dc->Rd] = ((int)x[dc->Rs1] < (int)x[dc->Rs2]) ? 1u : 0u; break;
+                                case OP_SLTU:  x[dc->Rd] = (x[dc->Rs1] < x[dc->Rs2]) ? 1u : 0u; break;
+                                case OP_XOR:   x[dc->Rd] = x[dc->Rs1] ^ x[dc->Rs2]; break;
+                                case OP_SRL:   x[dc->Rd] = x[dc->Rs1] >> (int)(x[dc->Rs2] & 31u); break;
+                                case OP_SRA:   x[dc->Rd] = (uint)(((int)x[dc->Rs1]) >> (int)(x[dc->Rs2] & 31u)); break;
+                                case OP_OR:    x[dc->Rd] = x[dc->Rs1] | x[dc->Rs2]; break;
+                                case OP_AND:   x[dc->Rd] = x[dc->Rs1] & x[dc->Rs2]; break;
+                                case OP_MUL:   x[dc->Rd] = unchecked(x[dc->Rs1] * x[dc->Rs2]); break;
+                                case OP_MULH:  x[dc->Rd] = (uint)(((long)(int)x[dc->Rs1] * (long)(int)x[dc->Rs2]) >> 32); break;
+                                case OP_MULHSU:x[dc->Rd] = (uint)(((long)(int)x[dc->Rs1] * (long)(ulong)x[dc->Rs2]) >> 32); break;
+                                case OP_MULHU: x[dc->Rd] = (uint)(((ulong)x[dc->Rs1] * (ulong)x[dc->Rs2]) >> 32); break;
+                                case OP_LB:    x[dc->Rd] = (uint)(sbyte)(*FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm))); break;
+                                case OP_LH:    x[dc->Rd] = (uint)(*(short*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm))); break;
+                                case OP_LW:    x[dc->Rd] = *(uint*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)); break;
+                                case OP_LBU:   x[dc->Rd] = *FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)); break;
+                                case OP_LHU:   x[dc->Rd] = *(ushort*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)); break;
+                                case OP_SB:    *FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)) = (byte)x[dc->Rs2]; break;
+                                case OP_SH:    *(ushort*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)) = (ushort)x[dc->Rs2]; break;
+                                case OP_SW:    *(uint*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)) = x[dc->Rs2]; break;
+                                case OP_FLW:   f[dc->Rd] = *(uint*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)); break;
+                                case OP_FSW:   *(uint*)FastPtr(mainRam, fastRam, (uint)((int)x[dc->Rs1] + dc->Imm)) = f[dc->Rs2]; break;
+                                case OP_BEQ:   if (x[dc->Rs1] == x[dc->Rs2]) nextPc = (uint)dc->Imm; break;
+                                case OP_BNE:   if (x[dc->Rs1] != x[dc->Rs2]) nextPc = (uint)dc->Imm; break;
+                                case OP_BLT:   if ((int)x[dc->Rs1] < (int)x[dc->Rs2]) nextPc = (uint)dc->Imm; break;
+                                case OP_BGE:   if ((int)x[dc->Rs1] >= (int)x[dc->Rs2]) nextPc = (uint)dc->Imm; break;
+                                case OP_BLTU:  if (x[dc->Rs1] < x[dc->Rs2]) nextPc = (uint)dc->Imm; break;
+                                case OP_BGEU:  if (x[dc->Rs1] >= x[dc->Rs2]) nextPc = (uint)dc->Imm; break;
+                                case OP_JAL:
+                                    if (dc->Rd != 0) x[dc->Rd] = nextPc;
+                                    nextPc = (uint)dc->Imm;
+                                    break;
+                                case OP_JALR:
+                                {
+                                    uint target = (uint)((int)x[dc->Rs1] + dc->Imm) & ~1u;
+                                    if (dc->Rd != 0) x[dc->Rd] = nextPc;
+                                    nextPc = target;
+                                    break;
+                                }
+                            }
+                            pc = nextPc;
+                            continue;
+                        }
+
+                    SlowPath:
                         if (pc >= TrapBase)
                         {
                             if (pc == HaltPc)
@@ -527,6 +900,7 @@ namespace PappPcRunner
                             }
 
                             case 0x0Fu: // FENCE / FENCE.I
+                                if (funct3 == 1u) Mem.InvalidateCodeCache();
                                 Thread.MemoryBarrier();
                                 break;
 

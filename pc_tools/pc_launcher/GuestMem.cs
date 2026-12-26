@@ -6,6 +6,16 @@ using System.Text;
 
 namespace PappPcRunner
 {
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct DecOp
+    {
+        public byte Op;   // 0=undecoded, 1=OP_SLOW, 2..N=fast unified op; bit 7 (0x80) = 16-bit RVC (step 2 else 4)
+        public byte Rd;
+        public byte Rs1;
+        public byte Rs2;
+        public int  Imm;
+    }
+
     public unsafe sealed class GuestMem : IDisposable
     {
         public const uint MainBase = 0x00000000u;
@@ -13,6 +23,9 @@ namespace PappPcRunner
 
         public const uint FastBase = 0x10000000u;         // Exact PAPP2_FAST_LINK_BASE
         public const uint FastSize = 4u * 1024u * 1024u;  // 4 MB: 0x10000000..0x103FFFFF
+
+        public const uint FastCacheBytes = 512u * 1024u;  // Covers 0x10000000..0x10080000 (256K halfwords -> 2 MB)
+        public const uint SlowCacheBytes = 4u * 1024u * 1024u; // Covers 0x00100000..0x00500000 (2M halfwords -> 16 MB)
 
         public const uint ArgvBase   = 0x00010000u;
         public const uint VtableBase = 0x00020000u;
@@ -25,8 +38,12 @@ namespace PappPcRunner
 
         public readonly IntPtr MainHandle;
         public readonly IntPtr FastHandle;
+        public readonly IntPtr FastCacheHandle;
+        public readonly IntPtr SlowCacheHandle;
         public readonly byte* Main;
         public readonly byte* Fast;
+        public readonly DecOp* FastCache;
+        public readonly DecOp* SlowCache;
 
         private readonly object _heapLock = new object();
         private readonly Dictionary<uint, uint> _allocSizes = new Dictionary<uint, uint>();
@@ -44,11 +61,22 @@ namespace PappPcRunner
         {
             MainHandle = Marshal.AllocHGlobal((IntPtr)MainSize);
             FastHandle = Marshal.AllocHGlobal((IntPtr)FastSize);
+            FastCacheHandle = Marshal.AllocHGlobal((IntPtr)((FastCacheBytes >> 1) * (uint)sizeof(DecOp)));
+            SlowCacheHandle = Marshal.AllocHGlobal((IntPtr)((SlowCacheBytes >> 1) * (uint)sizeof(DecOp)));
             Main = (byte*)MainHandle.ToPointer();
             Fast = (byte*)FastHandle.ToPointer();
+            FastCache = (DecOp*)FastCacheHandle.ToPointer();
+            SlowCache = (DecOp*)SlowCacheHandle.ToPointer();
             ZeroRange(Main, MainSize);
             ZeroRange(Fast, FastSize);
+            InvalidateCodeCache();
             _freeList.Add(new FreeBlock { Addr = HeapStart, Size = HeapEnd - HeapStart });
+        }
+
+        public void InvalidateCodeCache()
+        {
+            ZeroRange((byte*)FastCache, (FastCacheBytes >> 1) * (uint)sizeof(DecOp));
+            ZeroRange((byte*)SlowCache, (SlowCacheBytes >> 1) * (uint)sizeof(DecOp));
         }
 
         private static void ZeroRange(byte* ptr, uint len)
@@ -276,6 +304,8 @@ namespace PappPcRunner
         {
             if (MainHandle != IntPtr.Zero) Marshal.FreeHGlobal(MainHandle);
             if (FastHandle != IntPtr.Zero) Marshal.FreeHGlobal(FastHandle);
+            if (FastCacheHandle != IntPtr.Zero) Marshal.FreeHGlobal(FastCacheHandle);
+            if (SlowCacheHandle != IntPtr.Zero) Marshal.FreeHGlobal(SlowCacheHandle);
         }
     }
 }

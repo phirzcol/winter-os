@@ -25,6 +25,7 @@
 #include "lx_comp.h"
 #include "lx_mp4.h"
 #include "lx_services.h"
+#include "lx_common.h"
 
 static const char *TAG = "lx_cam";
 
@@ -418,9 +419,9 @@ static int cam_photo(const char *path, int quality)
     if (s_open) r = get_frame(&f, 1000);
     if (r == PAPP_E_OK) {
         int bw = f.w & ~15, bh = f.h & ~15;     /* the JPEG engine's 4:2:0 blocks */
-        size_t px = ((size_t)bw * bh * 2 + 63) & ~(size_t)63, room = ((size_t)bw * bh + 63) & ~(size_t)63;
-        rgb = heap_caps_aligned_alloc(64, px, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-        jpg = heap_caps_aligned_alloc(64, room, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+        size_t px = LX_CACHE_ROUND((size_t)bw * bh * 2), room = LX_CACHE_ROUND((size_t)bw * bh);
+        rgb = heap_caps_aligned_alloc(LX_CACHE_LINE, px, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+        jpg = heap_caps_aligned_alloc(LX_CACHE_LINE, room, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
         esp_err_t e = rgb && jpg ? lx_comp_frame_rgb565(f.data, f.w, f.h, f.fmt == BSP_CAM_RGB565, (f.w - bw) / 2,
                                                         (f.h - bh) / 2, bw, bh, rgb, px)
                                  : ESP_ERR_NO_MEM;
@@ -523,8 +524,8 @@ static int cam_record_start(const char *path, const papp_rec_cfg_t *cfg)
         s_rec.w = (uint16_t)w;
         s_rec.h = (uint16_t)h;
         if (scale) {
-            s_rec.scaled_size = ((size_t)w * h * 3 / 2 + 63) & ~(size_t)63;
-            s_rec.scaled = heap_caps_aligned_calloc(64, 1, s_rec.scaled_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+            s_rec.scaled_size = LX_CACHE_ROUND((size_t)w * h * 3 / 2);
+            s_rec.scaled = heap_caps_aligned_calloc(LX_CACHE_LINE, 1, s_rec.scaled_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
             if (!s_rec.scaled) r = PAPP_E_NOMEM;
         }
     }

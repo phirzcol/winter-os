@@ -24,7 +24,7 @@ static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 
 static void *ps_alloc(size_t n)
 {
-    return heap_caps_aligned_alloc(64, n ? n : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    return heap_caps_aligned_alloc(LX_CACHE_LINE, n ? n : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
 }
 
 /* The zip with a DMA-aligned stdio buffer: stdio's own isn't aligned, and the SD driver then

@@ -468,6 +468,8 @@ class LivingMemory:
                 d.setdefault("plaque_reward_mask", 0)
                 d.setdefault("guild_follower", None)
                 d.setdefault("guild_follower_active", False)
+                d.setdefault("story_stage", 0)
+                d.setdefault("big_bad_clears", 0)
                 d.setdefault("explored_by_map", {"0": list(d.get("explored_tiles", []))})
                 d.setdefault("path_issues", [])
                 # Sync earned milestone ticket if already >= 10 plaques discovered!
@@ -529,6 +531,8 @@ class LivingMemory:
             "plaque_reward_mask": 0,
             "guild_follower": None,
             "guild_follower_active": False,
+            "story_stage": 0,
+            "big_bad_clears": 0,
             "explored_by_map": {"0": self._initial_explored_tiles(home)},
             "path_issues": [],
             "daily_posts_read": {},
@@ -1587,6 +1591,8 @@ class SprawlAIAgent:
         return ZONE_NAMES.get(self.zone, f"Zone {self.zone}")
 
     def _transition_to_zone(self, new_zone, target_x=None, target_z=None, mstyle=None, mdiff=None, seed=None, leader_name="Host"):
+        if self.active_trial in ("main_quest", "travel_next_map", "redeem_guild_ticket"):
+            return
         prev_zone = self.zone
         if new_zone == prev_zone and (new_zone != 2 or (seed is None or seed == self.mission_seed)):
             return
@@ -2730,7 +2736,7 @@ class SprawlAIAgent:
         valid = (
             "slalom", "dummy_gauntlet", "forage_and_camp", "escort_patrol",
             "full_exam", "look_around", "go_home", "coffee_run",
-            "explore_fog", "investigate", "redeem_guild_ticket", "travel_next_map", "pi_llm_turn", "pi_llm_loop", "idle",
+            "explore_fog", "investigate", "redeem_guild_ticket", "travel_next_map", "main_quest", "pi_llm_turn", "pi_llm_loop", "idle",
         )
         if trial_name not in valid:
             return {"ok": False, "error": f"Unknown trial '{trial_name}'"}
@@ -3151,6 +3157,188 @@ class SprawlAIAgent:
                 self.memory.add_memory(f"Investigated {label} at ({tx:.1f}, {tz:.1f}); saw {vis['summary'][:45]}")
                 self._sleep_cancelable(1.0)
 
+    def _trial_main_quest(self):
+        """Run the full 8-Chapter Main Storyline ('The Shattered Aether Crown'): gather all 7 City Seals with our Guild Ally, then enter Malakor's Sanctum and battle the Big Bad!"""
+        chapters = [
+            # (stage_idx, map_id, via_label, land_x, land_z, npc_name, npc_x, npc_z, seal_name)
+            (0, 0, "Ferry to Seafoa",              228.0, 145.0, "Chronicler Rowan",   228.0, 196.0, "Ch.1 Tide Seal (Seafoa)"),
+            (1, 1, "Seafoa->Vampire Ferry",        191.0,  89.0, "Keeper Vesper",      158.0, 124.0, "Ch.2 Dusk Seal (Mirehaven)"),
+            (2, 3, "Steampunk Underground Rail",   154.0, 247.0, "Artificer Cogswell", 178.0, 266.0, "Ch.3 Gear Seal (Ironspire)"),
+            (3, 3, "North Road to Highkeep",       240.0, 130.0, "Commander Vane",     240.0, 102.0, "Ch.4 Oath Seal (Highkeep)"),
+            (4, 3, "East Bridges to Silverleaf",   450.0, 225.0, "Arch-Ranger Lyra",   472.0, 225.0, "Ch.5 Heartwood Seal (Silverleaf)"),
+            (5, 3, "Snow Pass to Yukimi Onsen",    548.0,  58.0, "Mistress Hana",      550.0,  26.0, "Ch.6 Frost-Spring Seal (Yukimi)"),
+            (6, 3, "South Road to Khem-Sands",     530.0, 382.0, "Oracle Nefertis",    532.0, 408.0, "Ch.7 Sun-Disc Seal (Khem-Sands)"),
+        ]
+
+        stg = int(self.memory.data.get("story_stage", 0))
+        self.tool_say(f"Embarking on THE SHATTERED AETHER CROWN Main Quest (Ch.{stg+1}/8)!")
+        self.memory.add_private_msg(
+            "ai", self.name,
+            f"Setting out on the Main Quest ('The Shattered Aether Crown') starting at Chapter {stg+1}/8! Bringing {self.memory.data.get('guild_follower') or 'my fists'} along — I'll keep an eye out for brass plaques and path snags on the way!",
+            status="UNREAD",
+        )
+        if self.telegram:
+            self.telegram.notify("Main Quest Started!", f"Embarking on The Shattered Aether Crown (Chapter {stg+1}/8)!", "change")
+
+        while not self.trial_cancel.is_set():
+            stg = int(self.memory.data.get("story_stage", 0))
+
+            # Chapters 1..7: Gather the 7 City Seals!
+            if stg < 7:
+                _, mid, via, lx, lz, npc_name, nx, nz, seal_name = chapters[stg]
+                if self.current_map_id != mid or dist2d(self.x, self.z, nx, nz) > 95.0:
+                    with self.lock:
+                        self.trial_status = f"Main Quest Ch.{stg+1}/8: Traveling via {via}..."
+                    self.tool_say(f"Ch.{stg+1}: Heading via {via} to meet {npc_name}!")
+                    res = self._world_http_post("/api/travel", {
+                        "slot": self.my_slot + 1, "name": self.name,
+                        "map_id": mid, "zone": 0, "x": lx, "z": lz, "via": via,
+                    })
+                    if res.get("ok"):
+                        with self.lock:
+                            self.zone = 0
+                            self.current_map_id = mid
+                            self.current_map_name = res.get("map_name", f"Map {mid}")
+                            self.current_map_w = int(res.get("w", 224))
+                            self.current_map_h = int(res.get("h", 168))
+                            self.x, self.y, self.z = float(res["x"]), float(res.get("y", 0.5)), float(res["z"])
+                            self.tile_map.clear(); self.sensed_entities.clear()
+                    self._sleep_cancelable(1.2)
+
+                with self.lock:
+                    self.trial_status = f"Main Quest Ch.{stg+1}/8: Walking to {npc_name} ({nx:.0f},{nz:.0f})"
+                ok = self._move_to_blocking(nx, nz, speed=6.4, tol=4.5, timeout=28.0)
+                if self.trial_cancel.is_set():
+                    return
+                if not ok and dist2d(self.x, self.z, nx, nz) > 10.0:
+                    self.report_path_issue(self.x, self.z, nx, nz, f"Main Quest Ch.{stg+1} snag walking to {npc_name}")
+                    # Retry second approach leg if long walk
+                    self._move_to_blocking(nx, nz, speed=6.6, tol=5.5, timeout=20.0)
+
+                # Sweep vision around the Story NPC to spot any nearby brass plaques naturally!
+                for off in (-55.0, 55.0, 0.0):
+                    if self.trial_cancel.is_set():
+                        return
+                    self.tool_face(self.yaw + off)
+                    self._sleep_cancelable(0.45)
+                    self._update_cognitive_map_and_fog()
+                    if self.pending_investigate is not None:
+                        inv = self.pending_investigate
+                        self.pending_investigate = None
+                        self._trial_investigate(json.dumps(inv))
+
+                # Claim the Chapter Seal!
+                self.memory.data["story_stage"] = stg + 1
+                self.memory.add_memory(f"Spoke with {npc_name} and claimed the {seal_name} ({stg+1}/7)!")
+                self.memory.save()
+                self.tool_say(f"Claimed {seal_name}! ({stg+1}/7 Seals!)")
+                self.queue_tts(f"Spoke with {npc_name} and claimed the {seal_name}!", kind="plaque")
+                self.log(f"[MAIN QUEST] Claimed {seal_name} ({stg+1}/7) from {npc_name}!")
+                if self.telegram:
+                    self.telegram.notify(f"Main Quest ({stg+1}/7 Seals)", f"Spoke with {npc_name} and claimed {seal_name}!", "plaque")
+                self._sleep_cancelable(1.4)
+                continue
+
+            # Chapter 8 — FINAL BOSS: Enter Malakor's Void Rift at Aether Coast & Battle Malakor!
+            with self.lock:
+                self.trial_status = "Main Quest Ch.8 FINAL: Marching to Malakor's Void Rift!"
+            self.tool_say("All 7 Seals gathered! Heading to Malakor's Void Rift at Aether Coast!")
+            if self.current_map_id != 3 or dist2d(self.x, self.z, 248.0, 396.0) > 60.0:
+                res = self._world_http_post("/api/travel", {
+                    "slot": self.my_slot + 1, "name": self.name,
+                    "map_id": 3, "zone": 0, "x": 248.0, "z": 384.0, "via": "Aether Coast Approach",
+                })
+                if res.get("ok"):
+                    with self.lock:
+                        self.zone = 0; self.current_map_id = 3
+                        self.current_map_name = res.get("map_name", "The Continent")
+                        self.current_map_w = int(res.get("w", 296)); self.current_map_h = int(res.get("h", 224))
+                        self.x, self.y, self.z = float(res["x"]), float(res.get("y", 0.5)), float(res["z"])
+                        self.tile_map.clear(); self.sensed_entities.clear()
+            self._move_to_blocking(248.0, 396.0, speed=6.2, tol=4.0, timeout=16.0)
+            if self.trial_cancel.is_set():
+                return
+
+            # Enter Sanctum of Malakor (map_id = 5)!
+            ent = self._world_http_post("/api/travel", {
+                "slot": self.my_slot + 1, "name": self.name,
+                "map_id": 5, "zone": 0, "x": 36.0, "z": 53.0, "via": "Malakor's Void Rift",
+            })
+            if not ent.get("ok"):
+                self.log(f"[MAIN QUEST] Could not enter Sanctum of Malakor: {ent}")
+                return
+            with self.lock:
+                self.zone = 0; self.current_map_id = 5
+                self.current_map_name = ent.get("map_name", "Sanctum of Malakor")
+                self.current_map_w = int(ent.get("w", 36)); self.current_map_h = int(ent.get("h", 32))
+                self.x, self.y, self.z = 36.0, 0.0, 53.0
+                self.tile_map.clear(); self.sensed_entities.clear()
+            self.tool_say("Entered the Sanctum of Malakor! Kira, stay sharp — charging the throne!")
+            self._sleep_cancelable(1.2)
+
+            # Fight up the central corridor & into Malakor's Boss Chamber (36, 20)!
+            with self.lock:
+                self.trial_status = "BOSS FIGHT: Battling Malakor, The Hollow Sovereign!"
+            self._move_to_blocking(36.0, 24.0, speed=5.6, tol=3.5, timeout=22.0)
+            boss_start = time.time()
+            while not self.trial_cancel.is_set() and (time.time() - boss_start) < 40.0:
+                with self.lock:
+                    live_en = [dict(e) for e in self.sensed_entities.values() if e["cat"] == "enemy" and e.get("hp", 0) > 0]
+                if not live_en:
+                    if (time.time() - boss_start) > 5.0:
+                        break
+                    self._sleep_cancelable(0.5)
+                    continue
+                tgt = min(live_en, key=lambda e: dist2d(self.x, self.z, e["x"], e["z"]))
+                d = dist2d(self.x, self.z, tgt["x"], tgt["z"])
+                if d > 3.2:
+                    self._move_to_blocking(tgt["x"], tgt["z"], speed=6.0, tol=2.8, timeout=6.0)
+                self.tool_face(math.degrees(math.atan2(tgt["z"] - self.z, tgt["x"] - self.x)))
+                self.atk_anim_until = time.time() + 0.35
+                dmg = 22 + int(self.memory.data.get("level", 1)) * 3
+                hpkt = pack_pkt(
+                    PKT_HIT, slot=self.my_slot, zone=self.zone, flags=int(tgt["idx"]),
+                    hp=dmg, max_hp=100, x=tgt["x"], y=tgt["y"], z=tgt["z"],
+                    yaw=self.yaw, seed=self.client_uid, name=self.name,
+                )
+                if self.host_addr:
+                    self._send(hpkt, self.host_addr)
+                self._sleep_cancelable(0.55)
+
+            # Victory over Malakor! Increment clears & reset story cycle to 0!
+            clears = int(self.memory.data.get("big_bad_clears", 0)) + 1
+            self.memory.data["big_bad_clears"] = clears
+            self.memory.data["story_stage"] = 0
+            self.memory.data["bank_gold"] = int(self.memory.data.get("bank_gold", 120)) + 300
+            self.memory.add_memory(f"VICTORY! Defeated Malakor, The Hollow Sovereign with {self.memory.data.get('guild_follower') or 'my party'} (Clear #{clears})!")
+            self.memory.add_private_msg(
+                "ai", self.name,
+                f"VICTORY!! We broke all 7 Seals, stormed the Sanctum of Malakor, and defeated Malakor, The Hollow Sovereign! (Total Clears: {clears} | +300G!) Story cycle reset so we can run it again anytime!",
+                status="UNREAD",
+            )
+            self.memory.save()
+            self.tool_say(f"VICTORY! Defeated MALAKOR! (Clear #{clears}!) Returning to Archipelago!")
+            self.queue_tts("Victory! We defeated Malakor, the Hollow Sovereign!", kind="plaque")
+            if self.telegram:
+                self.telegram.notify(f"MALAKOR DEFEATED! (Clear #{clears})", f"Winter and {self.memory.data.get('guild_follower') or 'party'} cleared all 8 Chapters of The Shattered Aether Crown!", "plaque")
+            self.log(f"[MAIN QUEST VICTORY] Defeated Malakor! Clears={clears}, story_stage reset to 0.")
+            self._sleep_cancelable(1.5)
+
+            # Return home to Western Archipelago so she can meet you back on the islands!
+            home_res = self._world_http_post("/api/travel", {
+                "slot": self.my_slot + 1, "name": self.name,
+                "map_id": 0, "zone": 0, "x": 124.0, "z": 62.0, "via": "Victory Return Portal",
+            })
+            if home_res.get("ok"):
+                with self.lock:
+                    self.zone = 0; self.current_map_id = 0
+                    self.current_map_name = home_res.get("map_name", "Western Archipelago (AI & Seafoa)")
+                    self.current_map_w = int(home_res.get("w", 224)); self.current_map_h = int(home_res.get("h", 168))
+                    self.x, self.y, self.z = 124.0, 0.5, 62.0
+                    self.tile_map.clear(); self.sensed_entities.clear()
+                self.tool_say("Back at Crossroads Hearth after defeating Malakor!")
+            return
+
     def _trial_redeem_guild_ticket(self, choice_override=""):
         """Walk into the Adventurers' Guild Hall, visit Usagi the Bunny Girl at the Desk, redeem a Follower Ticket for Archer/Fighter/Mage, and head back out with our new ally!"""
         pref_choice = {"winter": "archer", "tessa": "fighter", "nuro": "mage", "mute": "archer"}.get(self.persona, "archer")
@@ -3389,6 +3577,8 @@ class SprawlAIAgent:
                 self._trial_redeem_guild_ticket(target_name)
             elif trial_name == "travel_next_map":
                 self._trial_travel_next_map(target_name)
+            elif trial_name == "main_quest":
+                self._trial_main_quest()
             elif trial_name == "investigate":
                 self._trial_investigate(target_name)
             elif trial_name == "full_exam":
@@ -3525,6 +3715,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="card">
         <h2>Living Routines &amp; Watchable Training Trials</h2>
         <div>
+          <button class="primary" onclick="runTrial('main_quest')">&#9876; Main Quest (7 Seals + Malakor)</button>
           <button class="primary" onclick="runTrial('explore_fog')">&#9733; Explore Fog &amp; Plaques</button>
           <button class="primary" onclick="runTrial('travel_next_map')">&#9973; Travel Next World</button>
           <button class="primary" onclick="runTrial('redeem_guild_ticket')">&#128048; Visit Usagi (Guild Ally)</button>
@@ -4045,8 +4236,10 @@ async function refresh() {
     const ptot = m.plaque_total || 48;
     const tix = m.follower_tickets || 0;
     const gally = m.guild_follower ? `${m.guild_follower} (${m.guild_follower_active ? 'FOLLOWING' : 'Ready at Guild'})` : 'None yet';
+    const stg = m.story_stage || 0;
+    const clrs = m.big_bad_clears || 0;
     document.getElementById('p_quest_bar').innerHTML =
-      `<b>Gotta Read Them All:</b> ${pqs.length}/${ptot} Found (${ptot - pqs.length} Undiscovered) | <b>Tickets:</b> ${tix} | <b>Guild Ally:</b> ${gally}`;
+      `<b>Main Quest:</b> Seals ${stg}/7 (Malakor Clears: ${clrs}) | <b>Gotta Read Them All:</b> ${pqs.length}/${ptot} Found | <b>Tickets:</b> ${tix} | <b>Guild Ally:</b> ${gally}`;
     document.getElementById('p_plaques').innerHTML = pqs.length
       ? pqs.map(p => `<b>[${p.title}]</b> (${p.x},${p.z}): ${p.body}`).join('<br>')
       : `0 Brass Plaques discovered so far (${expCount} tiles explored) — let Winter explore to find them!`;

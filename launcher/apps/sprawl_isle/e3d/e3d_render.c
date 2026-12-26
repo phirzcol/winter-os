@@ -39,8 +39,8 @@
 #define SRAM_RESERVE (40 * 1024)
 #define DMA_RESERVE  (48 * 1024)   /* of that, DMA-capable: SD card transfers and Wi-Fi buffers */
 #define NEAR    0.55f              /* view-space x of the near plane (1/0.55 = 1.82 < 2.0 in 2.30 depth!) */
-#define TILE_H  16
-#define FOG_ZN  2048               /* fog factors by 1/x: 6 mantissa bits of each power of two */
+#define TILE_H  12                 /* 12 rows x 16-bit Z = 48 KB/tile -> BOTH cores fit in HP SRAM at 1024px! */
+#define FOG_ZN  4096               /* Direct integer LUT indexed by 16-bit z >> 4 (zero float casts!) */
 
 enum { M_FLAT, M_GOURAUD, M_FLOOR, M_SHADOW, M_LINE, M_GLOW, M_BILLBOARD, M_TEX };
 enum { L_FLOOR, L_SHADOW, L_OPAQUE, L_FX, NLAYERS };
@@ -84,8 +84,8 @@ typedef struct {
 
 typedef struct {
     uint16_t *c;
-    int32_t *z;                    /* 1/x in 2.30, 0 = nothing */
-    uint8_t *s;                    /* stencil: 1 floor, 2 shadowed floor */
+    uint16_t *z;                   /* 1/x in 16-bit (w >> 15), 0 = nothing (half bandwidth & SRAM!) */
+    uint8_t *s;                    /* stencil: 1 floor, 2 shadowed floor (allocated in PSRAM, skipped when !shadows) */
     uint16_t *line;                /* render scale: one row stretched to the target width */
     int y0, y1;
     int in_psram;                  /* buffers that went to PSRAM, for e3d_stats */
@@ -165,6 +165,7 @@ struct e3d {
     float focal0;                  /* the lens at the target's size */
     uint16_t *xmap;                /* target column -> drawn column */
     int scale;                     /* render scale, percent */
+    int tile_h;                    /* adaptive band height (12 on P4, 8/6 on tight-SRAM S31 -> tiles_psram:0+0!) */
     int aa_mode;                   /* 0 = off, 1 = fast bilinear / edge AA */
     e3d_quality_t quality;
     uint16_t *fb;
@@ -185,14 +186,16 @@ struct e3d {
     int njobs, jobs_cap;
     int next_job;                  /* the next job to take, shared by the threads */
     int next_band;                 /* and the next band to draw */
-    int task;                      /* what the worker does on go: 0 geometry, 1 raster */
+    int task;                      /* what the worker does on go: 0 geometry, 1 raster, 2 simd check */
+    const e3d_simd_t *simd_cand;   /* candidate table for Core-1 verification on S31 */
     int nbands;                    /* bands drawn this frame */
     int nbands0;                   /* bands the bins were made for (the target's height) */
     tile_t tile[2];
     e3d_stats st, st_frame;
     int64_t t0;
     uint8_t fog_lut[257];
-    uint8_t fog_z[FOG_ZN];         /* the fog factor by depth: see fog_tile */
+    uint8_t fog_z[FOG_ZN];         /* direct integer fog factor by (z16 >> 4): see fog_tile */
+    uint16_t fog_zmax;             /* max z16 with fog < 32 (pixels closer than this skip fog completely!) */
     float fog_zk;                  /* the density fog_z was made for */
     int threads;
 #if E3D_PORT_THREADS
@@ -242,9 +245,104 @@ static void geo_run(e3d_t *e, int tid);
 static bool light_batch_check(void (*light_batch)(const int16_t *, int16_t *, int, const int16_t *, int));
 
 /* the SIMD code for the chip this runs on (e3d_simd.h), NULL = plain C; one
- * choice per run, made by the first e3d_create */
+ * choice per run, made by the first e3d_create. On ESP32-S31, xespv lives ONLY
+ * on Core 1 (tid == 1), so Core 0 (tid == 0) stays plain C while Core 1 uses SIMD. */
 static const e3d_simd_t *s_simd;
 static bool s_simd_picked;
+static bool s_simd_core1_only;
+static bool s_simd_stretch_ok;
+static bool s_simd_darken_ok;
+static bool s_simd_fog_ok;
+
+static inline const e3d_simd_t *simd_for(int tid)
+{
+    return (s_simd && (!s_simd_core1_only || tid == 1)) ? s_simd : NULL;
+}
+
+static bool stretch2x_check(void (*fn)(uint16_t *, const uint16_t *, int))
+{
+    if (!fn) return false;
+    uint16_t src[16] __attribute__((aligned(16)));
+    uint16_t dst[32] __attribute__((aligned(16)));
+    for (int i = 0; i < 16; i++) src[i] = (uint16_t)(0x1234u + (uint16_t)(i * 0x0F11u));
+    memset(dst, 0, sizeof(dst));
+    fn(dst, src, 16);
+    for (int i = 0; i < 16; i++) {
+        if (dst[2 * i] != src[i] || dst[2 * i + 1] != src[i])
+            return false;
+    }
+    return true;
+}
+
+static uint16_t darken_px_c(uint16_t px, int f)
+{
+    uint32_t c = px;
+    c = (c | (c << 16)) & 0x07E0F81Fu;
+    c = ((c * (uint32_t)f) >> 5) & 0x07E0F81Fu;
+    return (uint16_t)(c | (c >> 16));
+}
+
+static bool darken_check(void (*fn_u)(uint16_t *, int, int),
+                         void (*fn_v)(uint16_t *, const uint16_t *, int))
+{
+    if (!fn_u || !fn_v) return false;
+    static const uint16_t base[8] = {
+        0xFFFFu, 0xF800u, 0x07E0u, 0x001Fu, 0xA514u, 0x7BEFu, 0x1234u, 0x0000u
+    };
+    static const uint16_t fv[8] __attribute__((aligned(16))) = { 0, 1, 7, 15, 16, 23, 31, 32 };
+    uint16_t buf[8] __attribute__((aligned(16)));
+    for (int f = 0; f <= 32; f += 7) {
+        memcpy(buf, base, sizeof(buf));
+        fn_u(buf, 8, f);
+        for (int i = 0; i < 8; i++)
+            if (buf[i] != darken_px_c(base[i], f)) return false;
+    }
+    memcpy(buf, base, sizeof(buf));
+    fn_v(buf, fv, 8);
+    for (int i = 0; i < 8; i++)
+        if (buf[i] != darken_px_c(base[i], (int)fv[i])) return false;
+    return true;
+}
+
+static bool fog_blend_check(void (*fn)(uint16_t *, const uint16_t *, const uint16_t *))
+{
+    if (!fn) return false;
+    static const uint16_t base[8] = {
+        0xFFFFu, 0xF800u, 0x07E0u, 0x001Fu, 0xA514u, 0x7BEFu, 0x1234u, 0x0000u
+    };
+    static const uint16_t fv[8] __attribute__((aligned(16))) = { 0, 1, 7, 15, 16, 23, 31, 32 };
+    uint16_t fog_rgb = 0x9E7Du;
+    uint16_t fB = fog_rgb & 0x1Fu, fG = (fog_rgb >> 5) & 0x3Fu, fR2 = ((fog_rgb >> 11) & 0x1Fu) << 1;
+    uint16_t fc24[24] __attribute__((aligned(16)));
+    for (int i = 0; i < 8; i++) { fc24[i] = fB; fc24[8 + i] = fG; fc24[16 + i] = fR2; }
+    uint16_t buf[8] __attribute__((aligned(16)));
+    memcpy(buf, base, sizeof(buf));
+    fn(buf, fv, fc24);
+    uint32_t fc = (fog_rgb | ((uint32_t)fog_rgb << 16)) & 0x07E0F81Fu;
+    for (int i = 0; i < 8; i++) {
+        uint32_t c = base[i];
+        c = (c | (c << 16)) & 0x07E0F81Fu;
+        c = ((c * (uint32_t)fv[i] + fc * (uint32_t)(32 - fv[i])) >> 5) & 0x07E0F81Fu;
+        uint16_t ref = (uint16_t)(c | (c >> 16));
+        if (buf[i] != ref) return false;
+    }
+    return true;
+}
+
+static void simd_verify_here(const e3d_simd_t *cand)
+{
+    if (!cand || !light_batch_check(cand->light)) {
+        s_simd = NULL;
+        s_simd_stretch_ok = false;
+        s_simd_darken_ok = false;
+        s_simd_fog_ok = false;
+        return;
+    }
+    s_simd = cand;
+    s_simd_stretch_ok = stretch2x_check(cand->stretch2x);
+    s_simd_darken_ok  = darken_check(cand->darken_u, cand->darken_v);
+    s_simd_fog_ok     = fog_blend_check(cand->fog_blend8);
+}
 
 #if E3D_PORT_THREADS
 static int worker_main(void *arg)
@@ -257,7 +355,9 @@ static int worker_main(void *arg)
             continue;
         if (e->quit)
             break;
-        if (e->task)
+        if (e->task == 2)
+            simd_verify_here(e->simd_cand);
+        else if (e->task)
             raster(e, 1);
         else
             geo_run(e, 1);
@@ -281,12 +381,13 @@ static void *tile_buf(size_t n, int *in_psram)
     return alloc_fast(n);
 }
 
-static bool tile_alloc(tile_t *t, int w)
+static bool tile_alloc(tile_t *t, int w, int tile_h)
 {
-    size_t n = (size_t)w * TILE_H;
+    size_t n = (size_t)w * (size_t)tile_h;
     t->c = tile_buf(n * sizeof(uint16_t), &t->in_psram);
-    t->z = tile_buf(n * sizeof(int32_t), &t->in_psram);
-    t->s = tile_buf(n, &t->in_psram);
+    t->z = tile_buf(n * sizeof(uint16_t), &t->in_psram);
+    /* Stencil is unused when shadows=false: keep it in PSRAM so both cores' c+z fit in HP SRAM! */
+    t->s = e3d_port_ext_alloc(n);
     t->line = tile_buf((size_t)w * sizeof(uint16_t), &t->in_psram);
     return t->c && t->z && t->s && t->line;
 }
@@ -295,7 +396,7 @@ static void tile_free(tile_t *t)
 {
     if (t->c) free_fast(t->c);
     if (t->z) free_fast(t->z);
-    if (t->s) free_fast(t->s);
+    if (t->s) e3d_port_ext_free(t->s);
     if (t->line) free_fast(t->line);
     memset(t, 0, sizeof(*t));
 }
@@ -311,11 +412,27 @@ e3d_t *e3d_create(int width, int height, int threads)
         int half = (width > height ? width : height) / 2;
         e->gb = half + 1800 < 2040 ? 1800.f : (float)(2040 - half);
     }
+    e->tile_h = TILE_H;
+#ifndef E3D_HOST
+    {
+        /* Pick the tallest band height (12 / 8 / 6 / 4) that fits ALL cores' c+z+line tiles
+         * in internal SRAM above DMA_RESERVE so Core 1 (S31's SIMD core!) never spills to PSRAM! */
+        size_t cores = (threads > 1 && e3d_port_threads_available()) ? 2u : 1u;
+        size_t avail = e3d_port_dma_free();
+        static const int cand_h[4] = { TILE_H, 8, 6, 4 };
+        for (int ci = 0; ci < 4; ci++) {
+            int th = cand_h[ci];
+            size_t need = cores * ((size_t)width * (size_t)th * 4u + (size_t)width * 2u) + DMA_RESERVE + 4096u;
+            e->tile_h = th;
+            if (avail >= need) break;
+        }
+    }
+#endif
     e->xmap = calloc((size_t)width, sizeof(uint16_t));
-    e->nbands = e->nbands0 = (height + TILE_H - 1) / TILE_H;
+    e->nbands = e->nbands0 = (height + e->tile_h - 1) / e->tile_h;
     e->geo[0].bins = calloc((size_t)e->nbands * NLAYERS, sizeof(bin_t));
     e->geo[1].bins = calloc((size_t)e->nbands * NLAYERS, sizeof(bin_t));
-    if (!e->xmap || !e->geo[0].bins || !e->geo[1].bins || !tile_alloc(&e->tile[0], width)) {
+    if (!e->xmap || !e->geo[0].bins || !e->geo[1].bins || !tile_alloc(&e->tile[0], width, e->tile_h)) {
         e3d_destroy(e);
         return NULL;
     }
@@ -330,14 +447,8 @@ e3d_t *e3d_create(int width, int height, int threads)
     for (int i = 0; i <= 256; i++)   /* fog factor for depth * density * 32 = i */
         e->fog_lut[i] = (uint8_t)(expf(-(float)i / 32.f) * 32.f + 0.5f);
     e->threads = 1;
-    if (!s_simd_picked) {
-        s_simd_picked = true;
-        const e3d_simd_t *simd = e3d_simd_pick();
-        s_simd = simd && light_batch_check(simd->light) ? simd : NULL;
-        E3D_LOG("SIMD: %s", s_simd ? s_simd->name : "none, plain C");
-    }
 #if E3D_PORT_THREADS
-    if (threads > 1 && e3d_port_threads_available() && tile_alloc(&e->tile[1], width)) {
+    if (threads > 1 && e3d_port_threads_available() && tile_alloc(&e->tile[1], width, e->tile_h)) {
         e->go = e3d_port_sem_create();
         e->done = e3d_port_sem_create();
         if (e->go && e->done)
@@ -348,6 +459,29 @@ e3d_t *e3d_create(int width, int height, int threads)
 #else
     (void)threads;
 #endif
+    if (!s_simd_picked) {
+        s_simd_picked = true;
+        bool c1_only = false;
+        const e3d_simd_t *cand = e3d_simd_pick(&c1_only);
+        s_simd_core1_only = c1_only;
+        if (cand && c1_only) {
+#if E3D_PORT_THREADS
+            if (e->threads == 2) {
+                e->simd_cand = cand;
+                e->task = 2;
+                e3d_port_sem_give(e->go);
+                e3d_port_sem_take(e->done, -1);
+            }
+#endif
+        } else {
+            simd_verify_here(cand);
+        }
+        E3D_LOG("SIMD: %s%s (2x:%d dk:%d fg:%d) th:%d tiles_psram:%d+%d",
+                s_simd ? s_simd->name : "none, plain C",
+                (s_simd && s_simd_core1_only) ? " [Core1]" : "",
+                s_simd_stretch_ok ? 1 : 0, s_simd_darken_ok ? 1 : 0, s_simd_fog_ok ? 1 : 0,
+                e->tile_h, e->tile[0].in_psram, e->tile[1].in_psram);
+    }
     return e;
 }
 
@@ -403,7 +537,7 @@ void e3d_set_render_scale(e3d_t *e, int percent)
     if (percent < 25) percent = 25;
     e->w = (e->w0 * percent + 50) / 100;
     e->h = (e->h0 * percent + 50) / 100;
-    e->nbands = (e->h + TILE_H - 1) / TILE_H;
+    e->nbands = (e->h + e->tile_h - 1) / e->tile_h;
     e->focal = e->focal0 * (float)e->w / (float)e->w0;
     e->scale = percent;
     for (int x = 0; x < e->w0; x++)
@@ -509,7 +643,21 @@ static inline void bin_prim(const e3d_t *e, geo_t *g, int layer, const prim_t *p
     if (y1 <= y0)
         return;
     uint16_t idx = (uint16_t)(g->list[layer].n - 1);
-    unsigned b = (unsigned)y0 / TILE_H, b1 = (unsigned)(y1 - 1) / TILE_H;
+    int th = e->tile_h;
+    unsigned b, b1;
+    if (th == 12) {
+        b = (unsigned)y0 / 12u;
+        b1 = (unsigned)(y1 - 1) / 12u;
+    } else if (th == 8) {
+        b = (unsigned)y0 >> 3;
+        b1 = (unsigned)(y1 - 1) >> 3;
+    } else if (th == 4) {
+        b = (unsigned)y0 >> 2;
+        b1 = (unsigned)(y1 - 1) >> 2;
+    } else {
+        b = (unsigned)y0 / (unsigned)th;
+        b1 = (unsigned)(y1 - 1) / (unsigned)th;
+    }
     if (b1 >= (unsigned)e->nbands)
         b1 = (unsigned)e->nbands - 1;
     bin_t *bin = &g->bins[b * NLAYERS + layer];
@@ -609,7 +757,7 @@ static inline float ipow(float s, int n)
  * corner and used with any surface colour:
  *   colour = base * (ambient + kd * light) + ks * light
  * kd: diffuse (n.L), ks: Blinn-Phong highlight. */
-E3D_FAST static void light_terms(const e3d_t *e, const float p[3], const float n[3], float *kd, float *ks)
+static void light_terms(const e3d_t *e, const float p[3], const float n[3], float *kd, float *ks)
 {
     /* in view space: the camera is at the origin */
     const float *lp = e->vlight;
@@ -734,7 +882,7 @@ E3D_FAST static void push_sv(e3d_t *e, geo_t *g, int layer, int mode, const sv_t
 }
 
 /* a line between two vertices on the screen records */
-E3D_FAST static void push_line_sv(e3d_t *e, geo_t *g, const sv_t *a, const sv_t *b, const uint8_t ca[3],
+static void __attribute__((noinline)) push_line_sv(e3d_t *e, geo_t *g, const sv_t *a, const sv_t *b, const uint8_t ca[3],
                                   const uint8_t cb[3])
 {
     int lo = a->y < b->y ? a->y : b->y, hi = a->y < b->y ? b->y : a->y;
@@ -842,7 +990,7 @@ static void lerp_cv(const cvert *a, const cvert *b, float t, cvert *o)
 }
 
 /* clip against the near plane x = NEAR, then fan */
-E3D_FAST static void emit_tri(e3d_t *e, geo_t *g, int layer, int mode, const cvert in[3])
+static void __attribute__((noinline)) emit_tri(e3d_t *e, geo_t *g, int layer, int mode, const cvert in[3])
 {
     int inside = (in[0].v[0] >= NEAR) + (in[1].v[0] >= NEAR) + (in[2].v[0] >= NEAR);
     if (inside == 3) {
@@ -1050,7 +1198,7 @@ static inline void shadow_vert(const float (*q)[4], const float p[3], float h[4]
         h[r] = q[r][0] * p[0] + q[r][1] * p[1] + q[r][2] * p[2] + q[r][3];
 }
 
-E3D_FAST static void draw_shadow(e3d_t *e, geo_t *g, const e3d_object *o)
+static void __attribute__((noinline)) draw_shadow(e3d_t *e, geo_t *g, const e3d_object *o)
 {
     const e3d_mesh *mesh = o->mesh;
     e3d_mat qm;
@@ -1310,10 +1458,11 @@ E3D_FAST static bool light_object(const e3d_t *e, geo_t *g, const e3d_mesh *mesh
         for (int i = 0; i < 16; i++)
             Kb[i] = (int16_t)(i < 9 ? -K[i] : K[i]);
     }
-    if (s_simd) {
-        s_simd->light(mesh->qn, nl, np, K, e->shin_n);
+    const e3d_simd_t *simd = simd_for(g == &e->geo[1] ? 1 : 0);
+    if (simd) {
+        simd->light(mesh->qn, nl, np, K, e->shin_n);
         if (back)
-            s_simd->light(mesh->qn, g->nlb, np, Kb, e->shin_n);
+            simd->light(mesh->qn, g->nlb, np, Kb, e->shin_n);
         return true;
     }
     light_batch_c(mesh->qn, nl, np, K, e->shin_n);
@@ -1337,7 +1486,7 @@ static inline void corner_rgb(const int16_t *f, int np, int r, int g, int b, uin
     out[2] = mix8(b, f[2 * np], f[5 * np]);
 }
 
-E3D_FAST static void draw_object(e3d_t *e, geo_t *g, const job_t *j)
+static void draw_object(e3d_t *e, geo_t *g, const job_t *j)
 {
     const e3d_object *o = &j->o;
     const e3d_mesh *mesh = o->mesh;
@@ -1808,13 +1957,15 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
         for (int y = ys; y < ye; y++, xa += dxa, xb += dxb, row0 += W, wr += dwdy) {
             ROW_SPAN();
             uint16_t *fb = tl->c + row0;
-            int32_t *zb = tl->z + row0;
+            uint16_t *zb = tl->z + row0;
             int32_t w = (int32_t)(wr + dwdx * ((float)xs + 0.5f - x0));
-            for (int i = xs; i < xe; i++, w += dw)
-                if (w > zb[i]) {
-                    zb[i] = w;
+            for (int i = xs; i < xe; i++, w += dw) {
+                int32_t zi = w >> 15;
+                if (zi > (int32_t)zb[i]) {
+                    zb[i] = (uint16_t)zi;
                     fb[i] = flat;
                 }
+            }
         }
         return;
     }
@@ -1833,26 +1984,42 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
         int smin = s0 < s1 ? (s0 < s2 ? s0 : s2) : (s1 < s2 ? s1 : s2);
         int smax = s0 > s1 ? (s0 > s2 ? s0 : s2) : (s1 > s2 ? s1 : s2);
         if (smin >= 248) {
-            /* Full-brightness fast path (unlit or bright sky-facing flat faces) */
+            /* Full-brightness fast path (2x unrolled inner span + 16-bit Z!) */
             for (int y = ys; y < ye; y++, xa += dxa, xb += dxb, row0 += W, wr += dwdy, ur += dudy, vr += dvdy) {
                 ROW_SPAN();
                 int n = xe - xs;
                 if (n <= 0) continue;
                 uint16_t *fb = tl->c + row0 + xs;
-                int32_t *zb = tl->z + row0 + xs;
+                uint16_t *zb = tl->z + row0 + xs;
                 float dx = (float)xs + 0.5f - x0;
                 int32_t w = (int32_t)(wr + dwdx * dx);
                 int32_t tu = (int32_t)(ur + dudx * dx);
                 int32_t tv = (int32_t)(vr + dvdx * dx);
-                for (int i = 0; i < n; i++, w += dw, tu += du, tv += dv) {
-                    if (w > zb[i]) {
-                        zb[i] = w;
+                int i = 0;
+                for (; i + 1 < n; i += 2) {
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
+                        fb[i] = tex[(((tv >> 16) & mask) << sh) | ((tu >> 16) & mask)];
+                    }
+                    w += dw; tu += du; tv += dv;
+                    zi = w >> 15;
+                    if (zi > (int32_t)zb[i + 1]) {
+                        zb[i + 1] = (uint16_t)zi;
+                        fb[i + 1] = tex[(((tv >> 16) & mask) << sh) | ((tu >> 16) & mask)];
+                    }
+                    w += dw; tu += du; tv += dv;
+                }
+                if (i < n) {
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
                         fb[i] = tex[(((tv >> 16) & mask) << sh) | ((tu >> 16) & mask)];
                     }
                 }
             }
-        } else if (smax - smin <= 6) {
-            /* Constant-shade fast path (flat walls / uniform shade) */
+        } else if (smax - smin <= 14) {
+            /* Widened constant-shade fast path (2x unrolled + 16-bit Z!) */
             uint32_t sf = (uint32_t)(((s0 + s1 + s2) / 3 + 4) >> 3);
             if (sf < 12) sf = 12;
             if (sf > 32) sf = 32;
@@ -1861,14 +2028,36 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
                 int n = xe - xs;
                 if (n <= 0) continue;
                 uint16_t *fb = tl->c + row0 + xs;
-                int32_t *zb = tl->z + row0 + xs;
+                uint16_t *zb = tl->z + row0 + xs;
                 float dx = (float)xs + 0.5f - x0;
                 int32_t w = (int32_t)(wr + dwdx * dx);
                 int32_t tu = (int32_t)(ur + dudx * dx);
                 int32_t tv = (int32_t)(vr + dvdx * dx);
-                for (int i = 0; i < n; i++, w += dw, tu += du, tv += dv) {
-                    if (w > zb[i]) {
-                        zb[i] = w;
+                int i = 0;
+                for (; i + 1 < n; i += 2) {
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
+                        uint32_t c = tex[(((tv >> 16) & mask) << sh) | ((tu >> 16) & mask)];
+                        c = (c | (c << 16)) & 0x07E0F81Fu;
+                        c = ((c * sf) >> 5) & 0x07E0F81Fu;
+                        fb[i] = (uint16_t)(c | (c >> 16));
+                    }
+                    w += dw; tu += du; tv += dv;
+                    zi = w >> 15;
+                    if (zi > (int32_t)zb[i + 1]) {
+                        zb[i + 1] = (uint16_t)zi;
+                        uint32_t c = tex[(((tv >> 16) & mask) << sh) | ((tu >> 16) & mask)];
+                        c = (c | (c << 16)) & 0x07E0F81Fu;
+                        c = ((c * sf) >> 5) & 0x07E0F81Fu;
+                        fb[i + 1] = (uint16_t)(c | (c >> 16));
+                    }
+                    w += dw; tu += du; tv += dv;
+                }
+                if (i < n) {
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
                         uint32_t c = tex[(((tv >> 16) & mask) << sh) | ((tu >> 16) & mask)];
                         c = (c | (c << 16)) & 0x07E0F81Fu;
                         c = ((c * sf) >> 5) & 0x07E0F81Fu;
@@ -1877,7 +2066,7 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
                 }
             }
         } else {
-            /* Smooth per-pixel Gouraud-shaded textured span (zero quad seams on terrain!) */
+            /* Smooth per-pixel Gouraud-shaded textured span (16-bit Z!) */
             GRADS(p->b, 65536.f, b0, dbdx, dbdy);
             int32_t db = (int32_t)dbdx;
             float br = b0 + dbdy * (py - y0);
@@ -1886,15 +2075,16 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
                 int n = xe - xs;
                 if (n <= 0) continue;
                 uint16_t *fb = tl->c + row0 + xs;
-                int32_t *zb = tl->z + row0 + xs;
+                uint16_t *zb = tl->z + row0 + xs;
                 float dx = (float)xs + 0.5f - x0;
                 int32_t w = (int32_t)(wr + dwdx * dx);
                 int32_t tu = (int32_t)(ur + dudx * dx);
                 int32_t tv = (int32_t)(vr + dvdx * dx);
                 int32_t tb = (int32_t)(br + dbdx * dx);
                 for (int i = 0; i < n; i++, w += dw, tu += du, tv += dv, tb += db) {
-                    if (w > zb[i]) {
-                        zb[i] = w;
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
                         int32_t s = tb >> 19;
                         if (s < 12) s = 12;
                         else if (s > 32) s = 32;
@@ -1936,7 +2126,7 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
         if (n <= 0)
             continue;
         uint16_t *fb = tl->c + row0 + xs;
-        int32_t *zb = tl->z + row0 + xs;
+        uint16_t *zb = tl->z + row0 + xs;
         float dx = (float)xs + 0.5f - x0;
         int32_t w = (int32_t)(wr + dwdx * dx);
         int32_t cr, cg, cb, sr, sg, sb2;
@@ -1960,42 +2150,48 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
                 memset(sb, 1, (size_t)n);
                 if (room)
                     for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2) {
-                        zb[i] = w;
+                        zb[i] = (uint16_t)(w > 0 ? (w >> 15) : 0);
                         fb[i] = pack565_dn(cr, cg, cb, bt[(xs + i) & 3]);
                     }
                 else
                     for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2) {
-                        zb[i] = w;
+                        zb[i] = (uint16_t)(w > 0 ? (w >> 15) : 0);
                         fb[i] = pack565_d(cr, cg, cb, bt[(xs + i) & 3]);
                     }
             } else if (room) {
-                for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2)
-                    if (w > zb[i]) {
-                        zb[i] = w;
+                for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2) {
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
                         fb[i] = pack565_dn(cr, cg, cb, bt[(xs + i) & 3]);
                     }
+                }
             } else {
-                for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2)
-                    if (w > zb[i]) {
-                        zb[i] = w;
+                for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2) {
+                    int32_t zi = w >> 15;
+                    if (zi > (int32_t)zb[i]) {
+                        zb[i] = (uint16_t)zi;
                         fb[i] = pack565_d(cr, cg, cb, bt[(xs + i) & 3]);
                     }
+                }
             }
             continue;
         }
         if (mode == M_FLOOR) {
             uint8_t *sb = tl->s + row0 + xs;
             for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2) {
-                zb[i] = w;
+                zb[i] = (uint16_t)(w > 0 ? (w >> 15) : 0);
                 sb[i] = 1;
                 fb[i] = pack565(cr, cg, cb);
             }
         } else {
-            for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2)
-                if (w > zb[i]) {
-                    zb[i] = w;
+            for (int i = 0; i < n; i++, w += dw, cr += sr, cg += sg, cb += sb2) {
+                int32_t zi = w >> 15;
+                if (zi > (int32_t)zb[i]) {
+                    zb[i] = (uint16_t)zi;
                     fb[i] = pack565(cr, cg, cb);
                 }
+            }
         }
     }
 }
@@ -2003,7 +2199,7 @@ E3D_FAST static void raster_tri(const e3d_t *e, const prim_t *p, tile_t *tl)
 
 /* a line, one pixel per step along its longer axis: position, depth and
  * colours stepped in 16.16 (depth in its own units) */
-E3D_FAST static void raster_line(const e3d_t *e, const prim_t *p, tile_t *tl)
+static void __attribute__((noinline)) raster_line(const e3d_t *e, const prim_t *p, tile_t *tl)
 {
     int dx4 = p->x[1] - p->x[0], dy4 = p->y[1] - p->y[0];
     int ax = dx4 < 0 ? -dx4 : dx4, ay = dy4 < 0 ? -dy4 : dy4;
@@ -2029,8 +2225,9 @@ E3D_FAST static void raster_line(const e3d_t *e, const prim_t *p, tile_t *tl)
         if ((unsigned)px >= (unsigned)W || py < yt0 || py >= yt1)
             continue;
         int at = (py - yt0) * W + px;
-        if (w >= tl->z[at]) {
-            tl->z[at] = w;
+        int32_t zi = w >> 15;
+        if (zi >= (int32_t)tl->z[at]) {
+            tl->z[at] = (uint16_t)(zi > 0 ? zi : 0);
             tl->c[at] = PACK_RGB(r >> 16, g >> 16, b >> 16);
         }
     }
@@ -2050,7 +2247,7 @@ static void raster_glow(const e3d_t *e, const prim_t *p, tile_t *tl)
             float ddx = (float)x + 0.5f - cx, ddy = (float)y + 0.5f - cy;
             float d = sqrtf(ddx * ddx + ddy * ddy) / R;
             int at = (y - tl->y0) * e->w + x;
-            if (d >= 1.f || w < tl->z[at])
+            if (d >= 1.f || (w >> 15) < (int32_t)tl->z[at])
                 continue;
             float k = (1.f - d) * (1.f - d);
             float hot = d < 0.25f ? (0.25f - d) * 4.f : 0.f;   /* white core */
@@ -2081,7 +2278,7 @@ E3D_FAST static void raster_billboard(const e3d_t *e, const prim_t *p, tile_t *t
     int32_t v = (y0 - bb->y0) * dv + (dv >> 1);
     int32_t u_start = (x0 - bb->x0) * du + (du >> 1);
     int W = e->w;
-    int32_t bz = bb->z;
+    uint16_t bz = (uint16_t)(bb->z > 0 ? ((uint32_t)bb->z >> 15) : 0u);
     bool key = (s->flags & E3D_SPRITE_KEY) != 0;
     bool flip = bb->flip_x != 0;
     uint8_t flash = bb->flash;
@@ -2092,7 +2289,7 @@ E3D_FAST static void raster_billboard(const e3d_t *e, const prim_t *p, tile_t *t
         if (sv < 0) sv = 0;
         if (sv >= sh) sv = sh - 1;
         uint16_t *dst_c = tl->c + (y - tl->y0) * W;
-        int32_t *dst_z = tl->z + (y - tl->y0) * W;
+        uint16_t *dst_z = tl->z + (y - tl->y0) * W;
         int32_t u = u_start;
 
         if (s->format == E3D_SPRITE_RGB565) {
@@ -2146,55 +2343,98 @@ E3D_FAST static void raster_billboard(const e3d_t *e, const prim_t *p, tile_t *t
     }
 }
 
-/* Fog by depth without a divide per pixel: z (1/x in 2.30) as a float, its
- * exponent and top 6 mantissa bits index a table of factors, made once per
- * density. A step is 1.6% in depth. */
-static inline int fog_zi(int32_t z)
-{
-    union { float f; uint32_t u; } v = { (float)z };
-    return (int)(v.u >> 17) - (127 << 6);            /* z >= 1: exponent 127 and up */
-}
-
+/* Direct integer 16-bit Z fog table (zero float casts per pixel!) */
 static void fog_table(e3d_t *e)
 {
-    float k = e->par.fog_density * 32.f * WONE;   /* depth * density * 32 = k / z */
+    float k = e->par.fog_density * 32.f * 32768.f; /* depth * density * 32 = k / z16 */
     if (k == e->fog_zk)
         return;
     e->fog_zk = k;
-    for (int i = 0; i < FOG_ZN; i++) {
-        union { uint32_t u; float f; } v = { ((uint32_t)(i + (127 << 6)) << 17) | (1u << 16) };   /* mid-step */
-        float idx = k / v.f;
-        e->fog_z[i] = idx >= 256.f ? 0 : e->fog_lut[(int)idx];
+    int last_fog = 0;
+    e->fog_z[0] = 0;
+    for (int i = 1; i < FOG_ZN; i++) {
+        float zmid = (float)(i * 16 + 8);
+        float idx = k / zmid;
+        uint8_t fv = idx >= 256.f ? 0 : e->fog_lut[(int)idx];
+        e->fog_z[i] = fv;
+        if (fv < 32) last_fog = i;
     }
+    e->fog_zmax = (uint16_t)(last_fog * 16 + 15);
 }
 
-E3D_FAST static void fog_tile(const e3d_t *e, tile_t *tl)
+E3D_FAST static void fog_tile(const e3d_t *e, tile_t *tl, const e3d_simd_t *simd)
 {
-    /* RGB565 spread to 0x07E0F81F (green in the top half) so one multiply blends all three */
-    uint32_t fc = e->par.fog_rgb565;
-    fc = (fc | (fc << 16)) & 0x07E0F81Fu;
-    uint32_t fpart[33];                                 /* the fog's share, by factor */
+    uint16_t fog_rgb = e->par.fog_rgb565;
+    uint32_t fc = (fog_rgb | ((uint32_t)fog_rgb << 16)) & 0x07E0F81Fu;
+    uint32_t fpart[33];
     for (int f = 0; f <= 32; f++)
         fpart[f] = fc * (uint32_t)(32 - f);
+
     int n = (tl->y1 - tl->y0) * e->w;
     bool keep = e->par.fog_keep_bg;
     const uint8_t *fz = e->fog_z;
+    uint16_t zmax = e->fog_zmax;
     uint16_t *cp = tl->c;
-    const int32_t *zp = tl->z;
-    for (int i = 0; i < n; i++) {
-        int32_t z = zp[i];
-        int f;
-        if (z > 0) {
-            f = fz[fog_zi(z)];
-            if (f >= 32) continue;                      /* near pixels have zero fog -> skip! */
-        } else if (keep) {
-            continue;                                   /* a painted background fogs itself */
+    const uint16_t *zp = tl->z;
+    bool use_simd = (simd != NULL && s_simd_fog_ok);
+
+    uint16_t fc24[24] __attribute__((aligned(16)));
+    if (use_simd) {
+        uint16_t fB = fog_rgb & 0x1Fu;
+        uint16_t fG = (fog_rgb >> 5) & 0x3Fu;
+        uint16_t fR2 = ((fog_rgb >> 11) & 0x1Fu) << 1;
+        for (int k = 0; k < 8; k++) { fc24[k] = fB; fc24[8 + k] = fG; fc24[16 + k] = fR2; }
+    }
+
+    uint16_t f8[8] __attribute__((aligned(16)));
+    int i = 0;
+    for (; i + 8 <= n; i += 8) {
+        /* Fast 8-pixel integer Z check: skip sky & near foreground with ZERO LUT reads! */
+        bool any = false;
+        for (int k = 0; k < 8; k++) {
+            uint16_t z = zp[i + k];
+            if (z > zmax) {
+                f8[k] = 32;
+            } else if (z > 0) {
+                uint8_t fv = fz[z >> 4];
+                f8[k] = fv;
+                if (fv < 32) any = true;
+            } else if (keep) {
+                f8[k] = 32;
+            } else {
+                f8[k] = 0;
+                any = true;
+            }
+        }
+        if (!any) continue;
+        if (use_simd && !((uintptr_t)(cp + i) & 15)) {
+            simd->fog_blend8(cp + i, f8, fc24);
         } else {
-            f = 0;                                      /* background: all fog */
+            for (int k = 0; k < 8; k++) {
+                uint32_t f = f8[k];
+                if (f >= 32) continue;
+                uint32_t c = cp[i + k];
+                c = (c | (c << 16)) & 0x07E0F81Fu;
+                c = ((c * f + fpart[f]) >> 5) & 0x07E0F81Fu;
+                cp[i + k] = (uint16_t)(c | (c >> 16));
+            }
+        }
+    }
+    for (; i < n; i++) {
+        uint16_t z = zp[i];
+        uint32_t f;
+        if (z > zmax) continue;
+        if (z > 0) {
+            f = fz[z >> 4];
+            if (f >= 32) continue;
+        } else if (keep) {
+            continue;
+        } else {
+            f = 0;
         }
         uint32_t c = cp[i];
         c = (c | (c << 16)) & 0x07E0F81Fu;
-        c = ((c * (uint32_t)f + fpart[f]) >> 5) & 0x07E0F81Fu;
+        c = ((c * f + fpart[f]) >> 5) & 0x07E0F81Fu;
         cp[i] = (uint16_t)(c | (c >> 16));
     }
 }
@@ -2227,13 +2467,64 @@ static void prepare_halos(e3d_t *e)
     }
 }
 
-E3D_FAST static void halo_tile(const e3d_t *e, tile_t *tl)
+static inline void halo_eval_pt(const halo_scr_t *const *act, int nact, int dmin,
+                                int x, int y, int *out_br, int *out_warm)
+{
+    int br = dmin;
+    int warm = 0;
+    for (int k = 0; k < nact; k++) {
+        const halo_scr_t *hk = act[k];
+        int32_t dx = x - hk->sx;
+        int32_t dy = y - hk->sy;
+        int32_t d2 = dx * dx + dy * dy;
+        if (d2 < hk->r2) {
+            int f = 32 - (int)(((uint32_t)d2 * hk->inv_r2) >> 16);
+            f = (f * 38) >> 5;
+            if (f > 32) f = 32;
+            if (f > br) {
+                br = f;
+                warm = hk->warmth;
+            }
+        }
+    }
+    *out_br = br;
+    *out_warm = warm;
+}
+
+static inline void halo_apply_span(uint16_t *row, int x0, int x1, int dmin, int br, int warm)
+{
+    if (br >= 32 && warm == 0) return;
+    if (warm > 0 && br > dmin) {
+        int span = br - dmin;
+        int b_br = br > 3 ? (br - ((warm * span) >> 7)) : br;
+        if (b_br < dmin) b_br = dmin;
+        int wr = (warm * span) >> 6;
+        for (int xx = x0; xx < x1; xx++) {
+            uint16_t px = row[xx];
+            int r = (((px >> 11) * br) >> 5) + wr; if (r > 31) r = 31;
+            int g = ((((px >> 5) & 63) * br) >> 5) + wr; if (g > 63) g = 63;
+            int b = ((px & 31) * b_br) >> 5;
+            row[xx] = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    } else if (br < 32) {
+        uint32_t ub = (uint32_t)br;
+        for (int xx = x0; xx < x1; xx++) {
+            uint32_t c = row[xx];
+            c = (c | (c << 16)) & 0x07E0F81Fu;
+            c = ((c * ub) >> 5) & 0x07E0F81Fu;
+            row[xx] = (uint16_t)(c | (c >> 16));
+        }
+    }
+}
+
+E3D_FAST static void halo_tile(const e3d_t *e, tile_t *tl, const e3d_simd_t *simd)
 {
     int W = e->w, y0 = tl->y0, y1 = tl->y1;
     int nh = e->nhalo_scr;
     int dmin = e->par.dark_min;
     if (dmin > 30) dmin = 30;
     const halo_scr_t *hs = e->halo_scr;
+    bool use_dk = (simd != NULL && s_simd_darken_ok);
 
     /* Pre-filter halos that actually overlap this tile's vertical band [y0, y1)! */
     const halo_scr_t *act[E3D_MAX_HALOS];
@@ -2245,63 +2536,66 @@ E3D_FAST static void halo_tile(const e3d_t *e, tile_t *tl)
         if (dy * dy < hs[k].r2) act[nact++] = &hs[k];
     }
 
-    /* Fast path: no halo touches this tile -> just apply uniform night ambient floor! */
+    /* Fast path: no halo touches this tile -> 128-bit 8-px-wide uniform night floor! */
     if (nact == 0) {
         int n = (y1 - y0) * W;
         uint16_t *cp = tl->c;
-        for (int i = 0; i < n; i++) {
+        int i = 0;
+        if (use_dk && !((uintptr_t)cp & 15)) {
+            int n8 = n & ~7;
+            if (n8 > 0) {
+                simd->darken_u(cp, n8, dmin);
+                i = n8;
+            }
+        }
+        uint32_t ud = (uint32_t)dmin;
+        for (; i < n; i++) {
             uint32_t c = cp[i];
             c = (c | (c << 16)) & 0x07E0F81Fu;
-            c = ((c * (uint32_t)dmin) >> 5) & 0x07E0F81Fu;
+            c = ((c * ud) >> 5) & 0x07E0F81Fu;
             cp[i] = (uint16_t)(c | (c >> 16));
         }
         return;
     }
 
-    /* 2-pixel horizontal step cuts per-pixel halo distance math in half with identical smooth glow! */
-    for (int y = y0; y < y1; y++) {
-        uint16_t *row = tl->c + (y - y0) * W;
-        for (int x = 0; x < W; x += 2) {
-            int br = dmin;
-            int warm = 0;
-            for (int k = 0; k < nact; k++) {
-                const halo_scr_t *hk = act[k];
-                int32_t dx = x - hk->sx;
-                int32_t dy = y - hk->sy;
-                int32_t d2 = dx * dx + dy * dy;
-                if (d2 < hk->r2) {
-                    int f = 32 - (int)(((uint32_t)d2 * hk->inv_r2) >> 16);
-                    f = (f * 38) >> 5;
-                    if (f > 32) f = 32;
-                    if (f > br) {
-                        br = f;
-                        warm = hk->warmth;
-                    }
-                }
-            }
-            if (br >= 32 && warm == 0)
+    /* 4x2 radial halo grid (4x less distance math, visually identical smooth radial falloff!)
+     * + 128-bit 8-px-wide SIMD darken_v on dark non-warm regions! */
+    uint16_t f8[8] __attribute__((aligned(16)));
+    for (int y = y0; y < y1; y += 2) {
+        uint16_t *row0 = tl->c + (y - y0) * W;
+        uint16_t *row1 = (y + 1 < y1) ? (row0 + W) : NULL;
+        int x = 0;
+        for (; x + 8 <= W; x += 8) {
+            int br0, w0, br1, w1;
+            halo_eval_pt(act, nact, dmin, x + 2, y, &br0, &w0);
+            halo_eval_pt(act, nact, dmin, x + 6, y, &br1, &w1);
+            if (br0 >= 32 && w0 == 0 && br1 >= 32 && w1 == 0)
                 continue;
-            int xend = (x + 2 <= W) ? (x + 2) : W;
-            if (warm > 0 && br > dmin) {
-                int span = br - dmin;
-                int b_br = br > 3 ? (br - ((warm * span) >> 7)) : br;
-                if (b_br < dmin) b_br = dmin;
-                int wr = (warm * span) >> 6;
-                for (int xx = x; xx < xend; xx++) {
-                    uint16_t px = row[xx];
-                    int r = (((px >> 11) * br) >> 5) + wr; if (r > 31) r = 31;
-                    int g = ((((px >> 5) & 63) * br) >> 5) + wr; if (g > 63) g = 63;
-                    int b = ((px & 31) * b_br) >> 5;
-                    row[xx] = (uint16_t)((r << 11) | (g << 5) | b);
+            if (use_dk && w0 == 0 && w1 == 0 && !((uintptr_t)(row0 + x) & 15)) {
+                f8[0] = f8[1] = f8[2] = f8[3] = (uint16_t)br0;
+                f8[4] = f8[5] = f8[6] = f8[7] = (uint16_t)br1;
+                simd->darken_v(row0 + x, f8, 8);
+                if (row1 && !((uintptr_t)(row1 + x) & 15)) {
+                    simd->darken_v(row1 + x, f8, 8);
+                } else if (row1) {
+                    halo_apply_span(row1, x, x + 4, dmin, br0, 0);
+                    halo_apply_span(row1, x + 4, x + 8, dmin, br1, 0);
                 }
-            } else if (br < 32) {
-                for (int xx = x; xx < xend; xx++) {
-                    uint32_t c = row[xx];
-                    c = (c | (c << 16)) & 0x07E0F81Fu;
-                    c = ((c * (uint32_t)br) >> 5) & 0x07E0F81Fu;
-                    row[xx] = (uint16_t)(c | (c >> 16));
+            } else {
+                halo_apply_span(row0, x, x + 4, dmin, br0, w0);
+                halo_apply_span(row0, x + 4, x + 8, dmin, br1, w1);
+                if (row1) {
+                    halo_apply_span(row1, x, x + 4, dmin, br0, w0);
+                    halo_apply_span(row1, x + 4, x + 8, dmin, br1, w1);
                 }
             }
+        }
+        for (; x < W; x += 4) {
+            int br, wm;
+            halo_eval_pt(act, nact, dmin, x + 1, y, &br, &wm);
+            int xe = (x + 4 <= W) ? (x + 4) : W;
+            halo_apply_span(row0, x, xe, dmin, br, wm);
+            if (row1) halo_apply_span(row1, x, xe, dmin, br, wm);
         }
     }
 }
@@ -2309,15 +2603,15 @@ E3D_FAST static void halo_tile(const e3d_t *e, tile_t *tl)
 
 /* Block fill and copy, n bytes: with the chip's SIMD (e3d_simd.h) when both
  * ends are 16-byte aligned and n is a multiple of 64. */
-static inline bool simd_ok(const void *a, const void *b, size_t n)
+static inline bool simd_ok(const e3d_simd_t *simd, const void *a, const void *b, size_t n)
 {
-    return s_simd && !(((uintptr_t)a | (uintptr_t)b) & 15) && !(n & 63);
+    return simd && !(((uintptr_t)a | (uintptr_t)b) & 15) && !(n & 63);
 }
 
-E3D_FAST static void fill32(void *dst, uint32_t v, size_t n)
+E3D_FAST static void fill32(const e3d_simd_t *simd, void *dst, uint32_t v, size_t n)
 {
-    if (simd_ok(dst, dst, n)) {
-        s_simd->fill64(dst, v, n);
+    if (simd_ok(simd, dst, dst, n)) {
+        simd->fill64(dst, v, n);
         return;
     }
     if (v == 0) {
@@ -2329,25 +2623,26 @@ E3D_FAST static void fill32(void *dst, uint32_t v, size_t n)
         d[i] = v;
 }
 
-E3D_FAST static void copy_block(void *dst, const void *src, size_t n)
+E3D_FAST static void copy_block(const e3d_simd_t *simd, void *dst, const void *src, size_t n)
 {
-    if (simd_ok(dst, src, n)) {
-        s_simd->copy64(dst, src, n);
+    if (simd_ok(simd, dst, src, n)) {
+        simd->copy64(dst, src, n);
         return;
     }
     memcpy(dst, src, n);
 }
 
-E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
+E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band, int tid)
 {
-    int W = e->w, y0 = band * TILE_H, y1 = y0 + TILE_H > e->h ? e->h : y0 + TILE_H, n = (y1 - y0) * W;
+    const e3d_simd_t *simd = simd_for(tid);
+    int W = e->w, th = e->tile_h, y0 = band * th, y1 = y0 + th > e->h ? e->h : y0 + th, n = (y1 - y0) * W;
     tl->y0 = y0;
     tl->y1 = y1;
     if (e->bg_fn) {
         for (int y = y0; y < y1; y++)
             e->bg_fn(tl->c + (y - y0) * W, y * e->h0 / e->h, W, e->bg_ctx);
     } else if (e->bg && W == e->w0 && e->h == e->h0) {
-        copy_block(tl->c, e->bg + y0 * W, sizeof(uint16_t) * (size_t)n);
+        copy_block(simd, tl->c, e->bg + y0 * W, sizeof(uint16_t) * (size_t)n);
     } else if (e->bg) {
         for (int y = y0; y < y1; y++) {   /* render scale: sample the full-size image */
             const uint16_t *src = e->bg + (y * e->h0 / e->h) * e->w0;
@@ -2359,10 +2654,11 @@ E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
         /* fog left out (fast mode) on a sky that would be all fog: clear to the fog colour */
         uint16_t c = e->par.fog_density > 0.f && !fog_on(e) && !e->par.fog_keep_bg ? e->par.fog_rgb565
                                                                                    : e->par.clear_rgb565;
-        fill32(tl->c, c * 0x10001u, sizeof(uint16_t) * (size_t)n);
+        fill32(simd, tl->c, c * 0x10001u, sizeof(uint16_t) * (size_t)n);
     }
-    fill32(tl->z, 0, sizeof(int32_t) * (size_t)n);
-    fill32(tl->s, 0, (size_t)n);
+    fill32(simd, tl->z, 0, sizeof(uint16_t) * (size_t)n);
+    if (e->par.shadows)
+        fill32(simd, tl->s, 0, (size_t)n);
     for (int l = 0; l < NLAYERS; l++)
         for (int k = 0; k < e->threads; k++) {
             const bin_t *bin = &e->geo[k].bins[band * NLAYERS + l];
@@ -2380,15 +2676,51 @@ E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
             }
         }
     if (fog_on(e))
-        fog_tile(e, tl);
+        fog_tile(e, tl, simd);
     if (e->par.dark_halo)
-        halo_tile(e, tl);
+        halo_tile(e, tl, simd);
     if (e->w != e->w0 || e->h != e->h0) {
         /* render scale: stretch each drawn row to the target's width, then write it to every
-         * target row that shows it (with optional fast RGB565 bilinear AA!) */
+         * target row that shows it (with 1-cycle 128-bit esp.vzip.16 fast path at 50% scale!) */
         int W0 = e->w0, H0 = e->h0, H = e->h;
         const uint16_t *xm = e->xmap;
         bool aa = (e->aa_mode != 0);
+        bool exact_2x = (!aa && W * 2 == W0 && H * 2 == H0);
+        if (exact_2x) {
+            bool use_vzip = (simd != NULL && s_simd_stretch_ok && !(W & 7));
+            for (int y = y0; y < y1; y++) {
+                int ya = y * 2;
+                const uint16_t *src = tl->c + (y - y0) * W;
+                uint16_t *fb0 = e->fb + ya * e->stride;
+                uint16_t *fb1 = e->fb + (ya + 1) * e->stride;
+                if (use_vzip && !((uintptr_t)src & 15) && !((uintptr_t)fb0 & 15)) {
+                    /* Direct SRAM->FB 1-cycle 2x horizontal stretch via esp.vzip.16! */
+                    simd->stretch2x(fb0, src, W);
+                    if (!((uintptr_t)fb1 & 15))
+                        simd->stretch2x(fb1, src, W);
+                    else
+                        copy_block(simd, fb1, fb0, sizeof(uint16_t) * (size_t)W0);
+                } else if (!((uintptr_t)fb0 & 3)) {
+                    /* Fast 32-bit packed 2x integer upscale (zero xmap lookups, 2x fewer stores!) */
+                    uint32_t *d0 = (uint32_t *)fb0;
+                    for (int x = 0; x < W; x++) {
+                        uint32_t p = src[x];
+                        d0[x] = p | (p << 16);
+                    }
+                    copy_block(simd, fb1, fb0, sizeof(uint16_t) * (size_t)W0);
+                } else {
+                    uint16_t *ln = tl->line;
+                    for (int x = 0; x < W; x++) {
+                        uint16_t p = src[x];
+                        ln[2 * x] = p;
+                        ln[2 * x + 1] = p;
+                    }
+                    copy_block(simd, fb0, ln, sizeof(uint16_t) * (size_t)W0);
+                    copy_block(simd, fb1, ln, sizeof(uint16_t) * (size_t)W0);
+                }
+            }
+            return;
+        }
         for (int y = y0; y < y1; y++) {
             int ya = (y * H0 + H - 1) / H, yb = ((y + 1) * H0 + H - 1) / H;
             if (ya >= yb)
@@ -2399,7 +2731,7 @@ E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
                 for (int x = 0; x < W0; x++)
                     ln[x] = src[xm[x]];
                 for (int yy = ya; yy < yb; yy++)
-                    copy_block(e->fb + yy * e->stride, ln, sizeof(uint16_t) * (size_t)W0);
+                    copy_block(simd, e->fb + yy * e->stride, ln, sizeof(uint16_t) * (size_t)W0);
             } else {
                 /* Fast horizontal bilinear blend on stretched columns */
                 for (int x = 0; x < W0; x++) {
@@ -2409,7 +2741,7 @@ E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
                     else
                         ln[x] = src[sx];
                 }
-                copy_block(e->fb + ya * e->stride, ln, sizeof(uint16_t) * (size_t)W0);
+                copy_block(simd, e->fb + ya * e->stride, ln, sizeof(uint16_t) * (size_t)W0);
                 /* Fast vertical bilinear blend on duplicated output rows */
                 if (yb - ya >= 2) {
                     if (y + 1 < y1) {
@@ -2422,7 +2754,7 @@ E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
                         }
                     }
                     for (int yy = ya + 1; yy < yb; yy++)
-                        copy_block(e->fb + yy * e->stride, ln, sizeof(uint16_t) * (size_t)W0);
+                        copy_block(simd, e->fb + yy * e->stride, ln, sizeof(uint16_t) * (size_t)W0);
                 }
             }
         }
@@ -2445,7 +2777,7 @@ E3D_FAST static void raster_band(e3d_t *e, tile_t *tl, int band)
             dst[W - 1] = src[W - 1];
         }
     } else if (e->stride == W) {
-        copy_block(e->fb + y0 * W, tl->c, sizeof(uint16_t) * (size_t)n);
+        copy_block(simd, e->fb + y0 * W, tl->c, sizeof(uint16_t) * (size_t)n);
     } else {
         for (int y = y0; y < y1; y++)
             memcpy(e->fb + y * e->stride, tl->c + (y - y0) * W, sizeof(uint16_t) * (size_t)W);
@@ -2459,7 +2791,7 @@ static void raster(e3d_t *e, int tid)
         int b = __atomic_fetch_add(&e->next_band, 1, __ATOMIC_RELAXED);
         if (b >= e->nbands)
             break;
-        raster_band(e, tl, b);
+        raster_band(e, tl, b, tid);
     }
 }
 

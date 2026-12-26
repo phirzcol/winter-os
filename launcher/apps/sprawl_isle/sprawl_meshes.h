@@ -58,7 +58,12 @@ enum {
     TEX_SWAMP_WALL,     /* Swamp Decay Theme: Rotting bog-oak planks & damp mossy mildew plaster */
     TEX_SWAMP_ROOF,     /* Swamp Decay Theme: Sagging decaying moss-choked dark roof shingles */
     TEX_TOMBSTONE,      /* Weathered carved graveyard granite w/ lichen & epitaph grooves */
-    TEX_SLOT_LAST = TEX_TOMBSTONE,
+    TEX_CLOCK_FACE,     /* Crisp Victorian cream clock dial w/ brass bezel, hour ticks & hands */
+    TEX_WINDOW_WARM,    /* Arched mullioned window (sunlit leaded glass by day, warm amber glow at night!) */
+    TEX_ROCKET_HULL,    /* Clean riveted iron & brushed copper rocket plating */
+    TEX_OBELISK_GLYPH,  /* Carved Egyptian sandstone w/ horizontal hieroglyph bands */
+    TEX_NOTICE_BOARD,   /* Framed timber notice board w/ pinned parchment quest flyers */
+    TEX_SLOT_LAST = TEX_NOTICE_BOARD,
 };
 
 typedef struct {
@@ -170,6 +175,7 @@ typedef struct {
 
     /* Fantasy Woodland Giant Tree-Trunk Apartments + Egyptian Desert Theme (variant==4) + Gnomish Aether Space! */
     e3d_mesh *tree_apt;       /* Massive Castle-Keep-sized 4-Story Giant Living Tree Apartment Building! */
+    e3d_mesh *tree_bridge;    /* Elevated Timber & Rope Suspension Walkway between Giant Tree Apartments! */
     e3d_mesh *des_inn_ext;    /* Egyptian Domed Caravanserai Inn w/ Twin Minarets */
     e3d_mesh *des_gen_shop;   /* Middle Eastern Sun-Bazaar Spice & Silk Market */
     e3d_mesh *des_coffee_shop;/* Desert Oasis Cardamom & Roast Café */
@@ -310,6 +316,8 @@ extern e3d_sprite  g_smoke_spr[3];    /* 3 Bayer-dithered camera-facing rising s
 extern e3d_sprite  g_magic_spr[7][2]; /* 7 Class-Unique 24x24 Full-Color RGB565 Animated Magic/Slash Sprites! */
 
 void sp_meshes_init(e3d_t *e);
+void sp_meshes_bind_textures(e3d_t *e);
 void sp_meshes_apply_theme(e3d_t *e, uint8_t theme_id);
+void sp_meshes_update_window_glow(e3d_t *e, float night_amt);
 const char *sp_theme_name(uint8_t theme_id);
 void sp_meshes_free(void);

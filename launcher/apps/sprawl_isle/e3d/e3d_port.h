@@ -31,10 +31,12 @@
 
 /* The internal heap can also hand out the P4's LP SRAM (0x5010_8000), which
  * is uncached and far slower than PSRAM through the caches: blocks there are
- * given back. HP SRAM (L2MEM) is 0x4FF0_0000 .. 0x4FFC_0000. */
+ * given back. HP SRAM: P4 L2MEM (0x4FF0_0000..0x4FFC_0000) & S31 HP SRAM (0x2F00_0000..0x2F08_0000). */
 static inline bool e3d_port_is_hp_sram(const void *p, size_t n)
 {
-    return (uintptr_t)p >= 0x4FF00000u && (uintptr_t)p + n <= 0x4FFC0000u;
+    uintptr_t a = (uintptr_t)p;
+    return (a >= 0x4FF00000u && a + n <= 0x4FFC0000u) ||
+           (a >= 0x2F000000u && a + n <= 0x2F080000u);
 }
 
 /* ════════════════════════════════════════════════════════════════════════ */
@@ -57,6 +59,7 @@ static inline size_t e3d_port_dma_free(void) { return 0; }
 static inline void *e3d_port_ext_alloc(size_t n) { return malloc(n); }
 static inline void e3d_port_ext_free(void *p) { free(p); }
 static inline int e3d_port_chip_rev(void) { return -1; }
+static inline bool e3d_port_is_s31(void) { return false; }
 
 /* ════════════════════════════════════════════════════════════════════════ */
 #elif defined(ESP_PLATFORM) && !defined(E3D_PORT_PAPP)
@@ -107,6 +110,14 @@ static inline int e3d_port_chip_rev(void)
     esp_chip_info_t ci;
     esp_chip_info(&ci);
     return ci.revision;
+}
+static inline bool e3d_port_is_s31(void)
+{
+#if defined(CONFIG_IDF_TARGET_ESP32S31) && CONFIG_IDF_TARGET_ESP32S31
+    return true;
+#else
+    return false;
+#endif
 }
 
 typedef SemaphoreHandle_t e3d_port_sem;
@@ -202,6 +213,16 @@ static inline void e3d_port_ext_free(void *p) { papp_free(p); }
 /* launcher >= 0.33 (SYS v4). Weak, so the engine still links against an older SDK: -1, plain C */
 int papp_chip_rev(void) __attribute__((weak));
 static inline int e3d_port_chip_rev(void) { return papp_chip_rev ? papp_chip_rev() : -1; }
+static inline bool e3d_port_is_s31(void)
+{
+    const char *id = papp_board_id();
+    if (!id) return false;
+    for (const char *s = id; s[0] && s[1] && s[2]; s++) {
+        if ((s[0] == 's' || s[0] == 'S') && s[1] == '3' && s[2] == '1')
+            return true;
+    }
+    return false;
+}
 
 typedef papp_sem_t *e3d_port_sem;
 static inline e3d_port_sem e3d_port_sem_create(void) { return papp_sem_create(0, 1); }

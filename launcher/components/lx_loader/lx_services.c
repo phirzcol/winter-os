@@ -29,6 +29,12 @@
 #include "esp_chip_info.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "esp_psram.h"
+#include "soc/soc.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "soc/cache_reg.h"
+#endif
+#include "lx_common.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -135,7 +141,7 @@ static void *s_file_bufs[MAX_FILES];
  * The buffer must outlive the file: free it after fclose. NULL keeps the default. */
 void *lx_file_fast_io(FILE *f)
 {
-    void *buf = heap_caps_aligned_alloc(64, LX_FILE_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    void *buf = heap_caps_aligned_alloc(LX_CACHE_LINE, LX_FILE_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
     if (buf && setvbuf(f, buf, _IOFBF, LX_FILE_BUF_SIZE) != 0) {
         heap_caps_free(buf);
         buf = NULL;
@@ -254,6 +260,19 @@ static uint32_t mem_idf_caps(uint32_t caps, size_t size)
     return c;
 }
 
+/* Keep 48 KB of internal RAM free for the launcher (upstream 0.51.1 #161):
+ * fopen, SD DMA bounce buffers, Wi-Fi and its own tasks need it. Ordinary app
+ * allocations without PAPP_MEM_FAST spill to PSRAM below this floor; PAPP_MEM_FAST
+ * may still go below it. */
+#define APP_INTERNAL_FLOOR  (48 * 1024)
+
+static bool internal_low(size_t size)
+{
+    size_t need = size + APP_INTERNAL_FLOOR;
+    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < need ||
+           heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < need;
+}
+
 static void *mem_alloc(size_t size, uint32_t caps, size_t align)
 {
     SVC_ENTER();
@@ -265,13 +284,17 @@ static void *mem_alloc(size_t size, uint32_t caps, size_t align)
     }
     uint32_t c = mem_idf_caps(caps, size);
     if (caps & PAPP_MEM_DMA) {
-        if (align < 64) align = 64;
-        size = (size + 63) & ~(size_t)63;    /* PPA/DMA want whole cache lines */
+        if (align < LX_CACHE_LINE) align = LX_CACHE_LINE;
+        size = LX_CACHE_ROUND(size);            /* PPA/DMA want whole cache lines */
     }
+    bool no_pref = !(caps & (PAPP_MEM_FAST | PAPP_MEM_LARGE));
+    if (no_pref && (c & MALLOC_CAP_INTERNAL) && internal_low(size))
+        c ^= MALLOC_CAP_SPIRAM | MALLOC_CAP_INTERNAL;   /* keep the launcher's floor */
     void *p = align > 4 ? heap_caps_aligned_alloc(align, size, c) : heap_caps_malloc(size, c);
-    if (!p && !(caps & (PAPP_MEM_FAST | PAPP_MEM_LARGE))) {
+    if (!p && no_pref) {
         c ^= MALLOC_CAP_SPIRAM | MALLOC_CAP_INTERNAL;   /* no preference: try the other pool */
-        p = align > 4 ? heap_caps_aligned_alloc(align, size, c) : heap_caps_malloc(size, c);
+        if (!(c & MALLOC_CAP_INTERNAL) || !internal_low(size))
+            p = align > 4 ? heap_caps_aligned_alloc(align, size, c) : heap_caps_malloc(size, c);
     }
     track_add(p);
     SVC_LEAVE();
@@ -288,9 +311,10 @@ static void *mem_realloc(void *ptr, size_t size)
     if (lx_lpram_owns(ptr)) {                   /* stays in low-power RAM */
         p = lx_lpram_realloc(ptr, size);
     } else {
-        uint32_t c = MALLOC_CAP_8BIT | (size >= 1024 ? MALLOC_CAP_SPIRAM : 0);
+        bool to_psram = size >= 1024 || internal_low(size);
+        uint32_t c = MALLOC_CAP_8BIT | (to_psram ? MALLOC_CAP_SPIRAM : 0);
         p = heap_caps_realloc(ptr, size, c);
-        if (!p && size >= 1024) p = heap_caps_realloc(ptr, size, MALLOC_CAP_8BIT);
+        if (!p && to_psram && !internal_low(size)) p = heap_caps_realloc(ptr, size, MALLOC_CAP_8BIT);
     }
     if (p) track_add(p);
     else if (ptr && size) track_add(ptr);    /* realloc failed: old block still owned */
@@ -430,7 +454,8 @@ static void mem_code_free(void *code)
 
 static int mem_code_sync(void *code, size_t size)
 {
-    uintptr_t a = (uintptr_t)code & ~(uintptr_t)63, e = ((uintptr_t)code + size + 63) & ~(uintptr_t)63;
+    uintptr_t a = (uintptr_t)code & ~(uintptr_t)(LX_CACHE_LINE - 1);
+    uintptr_t e = ((uintptr_t)code + size + LX_CACHE_LINE - 1) & ~(uintptr_t)(LX_CACHE_LINE - 1);
     if (!code || !size) return PAPP_E_ARG;
     SVC_ENTER();
     int rc = PAPP_E_ARG;
@@ -457,6 +482,64 @@ static int mem_code_sync(void *code, size_t size)
     return rc;
 }
 
+/* L2 cache autoload (MEM v4, upstream 0.53 ABI). Hardware sections 1..3 are the app's slots 0..2. */
+#if CONFIG_IDF_TARGET_ESP32P4
+extern void s_cache_hal_init_ctx(void);
+#define L2AL_CTRL        (DR_REG_CACHE_BASE + 0x2b4)
+#define L2AL_ADDR(n)     (DR_REG_CACHE_BASE + 0x2b8 + 8 * (n))
+#define L2AL_SIZE(n)     (DR_REG_CACHE_BASE + 0x2bc + 8 * (n))
+#define L2AL_SCT_ENA(n)  (1u << (8 + (n)))
+#define L2AL_ENA         1u
+static portMUX_TYPE s_autoload_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void autoload_set(int sct, uintptr_t a, size_t n)
+{
+    portENTER_CRITICAL(&s_autoload_lock);
+    uint32_t ctrl = REG_READ(L2AL_CTRL) & ~L2AL_SCT_ENA(sct);
+    REG_WRITE(L2AL_CTRL, ctrl);
+    if (n) {
+        REG_WRITE(L2AL_ADDR(sct), (uint32_t)a);
+        REG_WRITE(L2AL_SIZE(sct), (uint32_t)n);
+        ctrl |= L2AL_SCT_ENA(sct);
+    }
+    if (ctrl & (L2AL_SCT_ENA(0) | L2AL_SCT_ENA(1) | L2AL_SCT_ENA(2) | L2AL_SCT_ENA(3))) ctrl |= L2AL_ENA;
+    else ctrl &= ~L2AL_ENA;
+    REG_WRITE(L2AL_CTRL, ctrl);
+    s_cache_hal_init_ctx();
+    portEXIT_CRITICAL(&s_autoload_lock);
+}
+
+static int mem_cache_autoload(int slot, const void *addr, size_t size)
+{
+    if (slot < 0 || slot >= PAPP_MEM_AUTOLOAD_SLOTS) return PAPP_E_ARG;
+    uintptr_t lo = SOC_EXTRAM_LOW, hi = SOC_EXTRAM_LOW + esp_psram_get_size();
+    uintptr_t a = 0, e = 0;
+    if (size) {
+        if (addr) { a = (uintptr_t)addr; e = a + size; }
+        else      { a = lo; e = hi; }
+        if (a < lo || e > hi || e <= a) return PAPP_E_ARG;
+        a &= ~(uintptr_t)(LX_CACHE_LINE - 1);
+        e = (e + LX_CACHE_LINE - 1) & ~(uintptr_t)(LX_CACHE_LINE - 1);
+    }
+    SVC_ENTER();
+    autoload_set(slot + 1, a, e - a);
+    ESP_LOGI(TAG, "L2 autoload slot %d: %s 0x%08x+%u (ctrl 0x%08" PRIx32 ")", slot, size ? "on" : "off",
+             (unsigned)a, (unsigned)(e - a), REG_READ(L2AL_CTRL));
+    SVC_LEAVE();
+    return PAPP_E_OK;
+}
+
+static void autoload_teardown(void)
+{
+    if (!(REG_READ(L2AL_CTRL) & (L2AL_SCT_ENA(1) | L2AL_SCT_ENA(2) | L2AL_SCT_ENA(3)))) return;
+    for (int s = 1; s <= PAPP_MEM_AUTOLOAD_SLOTS; s++) autoload_set(s, 0, 0);
+    ESP_LOGI(TAG, "L2 autoload off (ctrl 0x%08" PRIx32 ")", REG_READ(L2AL_CTRL));
+}
+#else
+static int mem_cache_autoload(int slot, const void *addr, size_t size) { return PAPP_E_UNSUPPORTED; }
+static void autoload_teardown(void) { }
+#endif
+
 static const papp_if_mem_t s_if_mem = {
     .hdr = { PAPP_IF_MEM, PAPP_IF_MEM_VER, sizeof(papp_if_mem_t) },
     .alloc     = mem_alloc,
@@ -466,6 +549,7 @@ static const papp_if_mem_t s_if_mem = {
     .code_alloc = mem_code_alloc,
     .code_free  = mem_code_free,
     .code_sync  = mem_code_sync,
+    .cache_autoload = mem_cache_autoload,
 };
 
 /* â”€â”€ Zipped ROMs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
@@ -979,6 +1063,7 @@ void lx_svc_end_run(uint32_t *leaked_allocs, uint32_t *leaked_bytes, uint32_t *l
 {
     uint32_t na = 0, nb = 0, nf = 0;
     lx_svc_irq_end_run();       /* first: no interrupt may run app code or touch its memory after this */
+    autoload_teardown();        /* turn off any L2 cache autoload slots the app enabled */
     lx_input_rumble_stop();     /* motors the app left running */
     for (uint32_t i = 0; i < s_ptr_cap; i++) {
         if (s_ptrs[i] > PTR_TOMB) {

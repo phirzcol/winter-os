@@ -27,6 +27,7 @@ CONFIG_FATFS_USE_FASTSEEK=y
 CONFIG_FATFS_VOLUME_COUNT=5
 # Volume labels (the USB drive's name on the home screen)
 CONFIG_FATFS_USE_LABEL=y
+CONFIG_VFS_MAX_COUNT=16
 
 # Wi-Fi through the ESP32-C6 companion (SDIO, slot 1; the SD card is slot 0)
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
@@ -100,3 +101,12 @@ CONFIG_ETH_DMA_TX_BUFFER_NUM=6
 # DNS servers per interface: a board that loses its Ethernet cable goes back to the Wi-Fi's DNS servers
 # (otherwise the router behind the cable stays the first one)
 CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y
+
+# L2 cache line size: keep 64B default for esp_hosted 2.12.13 SDIO PSRAM DMA compatibility
+# (esp_hosted 2.x TX buffers are 64B-aligned; 128B causes esp_cache_msync ESP_ERR_INVALID_ARG=258).
+CONFIG_CACHE_L2_CACHE_LINE_64B=y
+
+# Internal RAM (upstream 0.49+): ring buffer (non-ISR) and heap code in flash instead of IRAM (+10 KB SRAM).
+# FreeRTOS stays in IRAM to preserve v1.x PSRAM bandwidth.
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
