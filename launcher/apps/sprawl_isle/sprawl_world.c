@@ -5,6 +5,7 @@
 #include "sprawl_world.h"
 #include "sprawl_meshes.h"
 #include "sprawl_npcs.h"
+#include "sprawl_custom_map.h"
 #include "papp/papp.h"
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,7 @@ const sp_loot_def_t g_loot_defs[LOOT_COUNT] = {
     { "Dark Crest",    78,  true  },
     { "Mimic Ruby",    115, true  },
     { "Lancer Emblem", 175, true  },
+    { "Antidote Herb", 12,  false },
 };
 
 const char *sp_style_name(sp_mstyle_t s) {
@@ -89,7 +91,7 @@ static int rng_range(int lo, int hi) {
 }
 
 void sp_world_free_meshes(sp_game_t *g) {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < SP_MAX_CHUNKS; i++) {
         if (g->terrain_chunks[i]) { e3d_mesh_free(g->terrain_chunks[i]); g->terrain_chunks[i] = NULL; }
         if (g->mid_chunks[i])     { e3d_mesh_free(g->mid_chunks[i]);     g->mid_chunks[i] = NULL; }
         if (g->lod_chunks[i])     { e3d_mesh_free(g->lod_chunks[i]);     g->lod_chunks[i] = NULL; }
@@ -120,7 +122,8 @@ static bool tile_is_wall(uint8_t t) {
     return t >= TILE_WALL_STONE && t <= TILE_FENCE;
 }
 
-static uint8_t tile_to_tex(uint8_t t) {
+static uint8_t tile_to_tex(const sp_game_t *g, uint8_t t) {
+    bool is_grotto = (g && g->is_underground && g->map_theme == 1);
     switch (t) {
         case TILE_OCEAN:        return TEX_OCEAN;
         case TILE_SAND:         return TEX_SAND;
@@ -130,14 +133,15 @@ static uint8_t tile_to_tex(uint8_t t) {
         case TILE_FARM:         return TEX_FARM;
         case TILE_WOOD_FLOOR:   return TEX_WOOD_FLOOR;
         case TILE_FOREST_FLOOR: return TEX_FOREST_FLOOR;
-        case TILE_CAVE_FLOOR:   return TEX_CAVE_FLOOR;
+        case TILE_CAVE_FLOOR:   return is_grotto ? TEX_GROTTO_FLOOR : TEX_CAVE_FLOOR;
         case TILE_CASTLE_FLOOR: return TEX_CASTLE_FLOOR;
         case TILE_WALL_STONE:   return TEX_STONE_WALL;
         case TILE_WALL_WOOD:    return TEX_TIMBER_WALL;
         case TILE_WALL_FOREST:  return TEX_FOREST_FLOOR;
-        case TILE_WALL_CAVE:    return TEX_CAVE_WALL;
-        case TILE_WALL_CASTLE:  return TEX_CASTLE_WALL;
-        case TILE_FENCE:        return TEX_TIMBER_WALL;
+        case TILE_WALL_CAVE:    return is_grotto ? TEX_GROTTO_WALL : TEX_CAVE_WALL;
+        case TILE_WALL_CASTLE:  return (g && g->is_space_station) ? TEX_GNOME_HULL : TEX_CASTLE_WALL;
+        case TILE_FENCE:        return (g && g->is_space_station) ? TEX_SP_BRASS : TEX_TIMBER_WALL;
+        case TILE_SPARSE_PATH:  return TEX_SPARSE_PATH;
         default:                return TEX_GRASS;
     }
 }
@@ -155,21 +159,66 @@ static bool tile_is_flat_mergeable(const sp_game_t *g, int x, int z, uint8_t wan
            fabsf(h01 - want_h) < 0.02f && fabsf(h11 - want_h) < 0.02f;
 }
 
-/* Build chunked smooth-shaded terrain with GREEDY 3x3 FLAT-TILE MERGING (~75% fewer ground tris -> huge P4 FPS!) */
+#define SP_WATER_Y          (-0.25f)  /* Continuous flat ocean plane over descending terrain! */
+#define SP_WATER_WADE_MIN_Y (-1.05f)  /* Half-in / half-out wading depth cutoff (0.80m below surface) */
+
+/* Smooth coastal seabed shelf under the flat ocean plane so beaches & steep mountains intersect water cleanly! */
+static void prepare_coastal_seabed(sp_game_t *g) {
+    if (g->zone != ZONE_ISLAND || g->is_underground) return;
+    int W = g->map_w, H = g->map_h;
+    for (int z = 0; z < H; z++) {
+        for (int x = 0; x < W; x++) {
+            int idx = z * W + x;
+            if (g->tiles[idx] != TILE_OCEAN) continue;
+            int min_d = 3;
+            for (int dz = -2; dz <= 2; dz++) {
+                int nz = z + dz;
+                if (nz < 0 || nz >= H) continue;
+                for (int dx = -2; dx <= 2; dx++) {
+                    int nx = x + dx;
+                    if (nx < 0 || nx >= W) continue;
+                    if (g->tiles[nz * W + nx] != TILE_OCEAN) {
+                        int d = (abs(dx) > abs(dz)) ? abs(dx) : abs(dz);
+                        if (d < min_d) min_d = d;
+                    }
+                }
+            }
+            if (min_d == 1)      g->heights[idx] = -0.52f; /* Knee-deep surf shelf */
+            else if (min_d == 2) g->heights[idx] = -1.18f; /* Crosses half-in/half-out -1.05m cutoff */
+            else                 g->heights[idx] = -1.75f; /* Deep ocean floor */
+        }
+    }
+}
+
+/* Deterministic edge-matched rock relief for irregular cave/grotto walls!
+ * Corner offsets depend ONLY on shared world grid vertex (gx, gz) so ALL 4 sides match with ZERO cracks! */
+static void cave_pillar_offset(int gx, int gz, bool is_grotto, float *dx, float *dz) {
+    uint32_t h = (uint32_t)gx * 73856093u ^ (uint32_t)gz * 19349663u ^ (is_grotto ? 0x5A3Cu : 0xA519u);
+    h ^= h >> 13; h *= 1274126177u; h ^= h >> 16;
+    float amp = is_grotto ? 0.18f : 0.26f;
+    float fx = ((float)(h & 255u) / 127.5f) - 1.0f;
+    float fz = ((float)((h >> 8) & 255u) / 127.5f) - 1.0f;
+    *dx = fx * amp;
+    *dz = fz * amp;
+}
+
+/* Build chunked smooth-shaded terrain with GREEDY 2x2 FLAT-TILE MERGING, Seabed & Irregular Cave Walls! */
 static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int x_end, int z_end) {
     int W = g->map_w, H = g->map_h;
     int cw = x_end - x_start;
     uint8_t used[16 * 16];
     memset(used, 0, sizeof(used));
 
-    /* Pass 1: count exact merged quads + wall quads */
+    /* Pass 1: count exact merged quads + wall quads (irregular TILE_WALL_CAVE uses 4 sculpted quads/face!) */
     int total_quads = 0;
     for (int z = z_start; z < z_end; z++) {
         for (int x = x_start; x < x_end; x++) {
             int lidx = (z - z_start) * cw + (x - x_start);
             if (used[lidx]) continue;
             uint8_t t = g->tiles[z * W + x];
-            if (g->zone == ZONE_ISLAND && t == TILE_OCEAN) { used[lidx] = 1; continue; }
+            if (g->zone == ZONE_ISLAND && !g->is_underground && t == TILE_OCEAN && g->heights[z * W + x] <= -1.40f) {
+                used[lidx] = 1; continue;
+            }
             if (tile_is_wall(t)) {
                 used[lidx] = 1;
                 total_quads++;
@@ -177,15 +226,17 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
                 for (int k = 0; k < 4; k++) {
                     int nx = x + dx[k], nz = z + dz[k];
                     if (nx < 0 || nx >= W || nz < 0 || nz >= H || !tile_is_wall(g->tiles[nz * W + nx]))
-                        total_quads++;
+                        total_quads += (t == TILE_WALL_CAVE) ? 4 : 1;
                 }
             } else {
                 float h0 = g->heights[z * W + x];
                 int rw = 1, rh = 1;
-                if (tile_is_flat_mergeable(g, x, z, t, h0)) {
-                    while (rw < 3 && x + rw < x_end && !used[(z - z_start) * cw + (x + rw - x_start)] &&
+                /* Cap greedy merge at 2x2 overland (and 1x1 underground) so affine quads never warp/panel near feet! */
+                int max_m = g->is_underground ? 1 : 2;
+                if (max_m > 1 && tile_is_flat_mergeable(g, x, z, t, h0)) {
+                    while (rw < max_m && x + rw < x_end && !used[(z - z_start) * cw + (x + rw - x_start)] &&
                            tile_is_flat_mergeable(g, x + rw, z, t, h0)) rw++;
-                    while (rh < 3 && z + rh < z_end) {
+                    while (rh < max_m && z + rh < z_end) {
                         bool ok = true;
                         for (int kx = 0; kx < rw; kx++) {
                             if (used[(z + rh - z_start) * cw + (x + kx - x_start)] ||
@@ -215,16 +266,20 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
             int lidx = (z - z_start) * cw + (x - x_start);
             if (used[lidx]) continue;
             uint8_t t = g->tiles[z * W + x];
-            if (g->zone == ZONE_ISLAND && t == TILE_OCEAN) { used[lidx] = 1; continue; }
+            if (g->zone == ZONE_ISLAND && !g->is_underground && t == TILE_OCEAN && g->heights[z * W + x] <= -1.40f) {
+                used[lidx] = 1; continue;
+            }
 
-            uint8_t tex = tile_to_tex(t);
+            /* Underwater coastal seabed renders as sandy/rocky floor underneath the flat ocean water plane! */
+            uint8_t tex = (!g->is_underground && t == TILE_OCEAN) ? TEX_SAND : tile_to_tex(g, t);
             if (!tile_is_wall(t)) {
                 float h00 = g->heights[z * W + x];
                 int rw = 1, rh = 1;
-                if (tile_is_flat_mergeable(g, x, z, t, h00)) {
-                    while (rw < 3 && x + rw < x_end && !used[(z - z_start) * cw + (x + rw - x_start)] &&
+                int max_m = g->is_underground ? 1 : 2;
+                if (max_m > 1 && tile_is_flat_mergeable(g, x, z, t, h00)) {
+                    while (rw < max_m && x + rw < x_end && !used[(z - z_start) * cw + (x + rw - x_start)] &&
                            tile_is_flat_mergeable(g, x + rw, z, t, h00)) rw++;
-                    while (rh < 3 && z + rh < z_end) {
+                    while (rh < max_m && z + rh < z_end) {
                         bool ok = true;
                         for (int kx = 0; kx < rw; kx++) {
                             if (used[(z + rh - z_start) * cw + (x + kx - x_start)] ||
@@ -238,26 +293,49 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
                     for (int kx = 0; kx < rw; kx++)
                         used[(z + kz - z_start) * cw + (x + kx - x_start)] = 1;
 
+                /* Shallow wadeable grotto water stitched seamlessly at -0.10m (zero land-to-water gaps!) */
+                if (g->is_underground && t == TILE_OCEAN) h00 = -0.10f;
                 float x0 = x * SP_TILE_SIZE, x1 = (x + rw) * SP_TILE_SIZE;
                 float z0 = z * SP_TILE_SIZE, z1 = (z + rh) * SP_TILE_SIZE;
-                float h10 = (rw == 1 && x + 1 < W) ? g->heights[z * W + (x + 1)] : h00;
-                float h01 = (rh == 1 && z + 1 < H) ? g->heights[(z + 1) * W + x] : h00;
-                float h11 = (rw == 1 && rh == 1 && x + 1 < W && z + 1 < H) ? g->heights[(z + 1) * W + (x + 1)] : h00;
+                float h10 = h00, h01 = h00, h11 = h00;
+                if (rw == 1 && x + 1 < W) {
+                    uint8_t nt = g->tiles[z * W + (x + 1)];
+                    if (!tile_is_wall(nt)) h10 = (g->is_underground && nt == TILE_OCEAN) ? -0.10f : g->heights[z * W + (x + 1)];
+                }
+                if (rh == 1 && z + 1 < H) {
+                    uint8_t nt = g->tiles[(z + 1) * W + x];
+                    if (!tile_is_wall(nt)) h01 = (g->is_underground && nt == TILE_OCEAN) ? -0.10f : g->heights[(z + 1) * W + x];
+                }
+                if (rw == 1 && rh == 1 && x + 1 < W && z + 1 < H) {
+                    uint8_t nt = g->tiles[(z + 1) * W + (x + 1)];
+                    if (!tile_is_wall(nt)) h11 = (g->is_underground && nt == TILE_OCEAN) ? -0.10f : g->heights[(z + 1) * W + (x + 1)];
+                }
+
+                float dh_max = fabsf(h10 - h00);
+                float d2 = fabsf(h01 - h00); if (d2 > dh_max) dh_max = d2;
+                float d3 = fabsf(h11 - h00); if (d3 > dh_max) dh_max = d3;
+                float d4 = fabsf(h11 - h10); if (d4 > dh_max) dh_max = d4;
+                float d5 = fabsf(h11 - h01); if (d5 > dh_max) dh_max = d5;
+                bool is_cliff = (!g->is_underground && t != TILE_PATH && dh_max >= 1.55f);
 
                 int s00 = 232 + (int)(sinf(x * 0.45f) * cosf(z * 0.45f) * 18.0f);
                 int s10 = 232 + (int)(sinf((x + rw) * 0.45f) * cosf(z * 0.45f) * 18.0f);
                 int s01 = 232 + (int)(sinf(x * 0.45f) * cosf((z + rh) * 0.45f) * 18.0f);
                 int s11 = 232 + (int)(sinf((x + rw) * 0.45f) * cosf((z + rh) * 0.45f) * 18.0f);
+                if (is_cliff) { s00 = (s00 * 80) / 100; s10 = (s10 * 80) / 100; s01 = (s01 * 80) / 100; s11 = (s11 * 80) / 100; }
 
                 int v0 = vi++; m->pos[v0][0] = x0; m->pos[v0][1] = h00; m->pos[v0][2] = z0; vsh[v0] = (uint8_t)s00;
                 int v1 = vi++; m->pos[v1][0] = x1; m->pos[v1][1] = h10; m->pos[v1][2] = z0; vsh[v1] = (uint8_t)s10;
                 int v2 = vi++; m->pos[v2][0] = x1; m->pos[v2][1] = h11; m->pos[v2][2] = z1; vsh[v2] = (uint8_t)s11;
                 int v3 = vi++; m->pos[v3][0] = x0; m->pos[v3][1] = h01; m->pos[v3][2] = z1; vsh[v3] = (uint8_t)s01;
 
-                /* Alpine snow/rock tinting for tall 2x build-height peaks! */
+                /* Steep cliff rock-cut texture + Alpine snow/rock tinting for tall peaks! */
                 uint8_t cr = 255, cg = 255, cb = 255;
                 uint8_t use_tex = tex;
-                if (h00 > 13.5f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
+                if (is_cliff) {
+                    use_tex = (g->map_theme == 5) ? TEX_STONE_WALL : TEX_CAVE_WALL;
+                    cr = 172; cg = 166; cb = 176;
+                } else if (h00 > 13.5f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
                     use_tex = 0; cr = 236; cg = 240; cb = 248;
                 } else if (h00 > 9.0f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
                     use_tex = TEX_STONE_WALL; cr = 186; cg = 186; cb = 196;
@@ -280,8 +358,10 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
                 used[lidx] = 1;
                 float x0 = x * SP_TILE_SIZE, x1 = (x + 1) * SP_TILE_SIZE;
                 float z0 = z * SP_TILE_SIZE, z1 = (z + 1) * SP_TILE_SIZE;
-                float yb = g->heights[z * W + x];
-                float yt = yb + ((t == TILE_FENCE) ? 0.95f : (t == TILE_WALL_WOOD ? 3.2f : 3.8f));
+                /* Solid dungeon/interior walls anchor cleanly below pond floor (-0.55m -> 4.2m) so ZERO floating gap! */
+                float yb = (t == TILE_FENCE) ? g->heights[z * W + x] : (g->is_underground ? -0.55f : (g->heights[z * W + x] - 0.15f));
+                float yt = (t == TILE_FENCE) ? (yb + 0.95f) :
+                           (g->is_underground ? ((t == TILE_WALL_WOOD) ? 3.2f : 4.2f) : (g->heights[z * W + x] + (t == TILE_WALL_WOOD ? 3.2f : 3.8f)));
                 uint8_t tr = (t == TILE_WALL_FOREST) ? 140 : 235;
                 uint8_t tg = (t == TILE_WALL_FOREST) ? 170 : 235;
                 uint8_t tb = (t == TILE_WALL_FOREST) ? 135 : 240;
@@ -298,26 +378,90 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
                 t1->v[0] = v0; t1->v[1] = v2; t1->v[2] = v3; t1->r = tr; t1->g = tg; t1->b = tb; t1->tex = tex;
                 uv[ti][0] = 0; uv[ti][1] = 0; uv[ti][2] = 64; uv[ti][3] = 64; uv[ti][4] = 0; uv[ti][5] = 64; ti++;
 
-                /* Exposed wall sides (outward normal) */
+                /* Exposed wall sides (outward normal — irregular sculpted organic rock for TILE_WALL_CAVE!) */
                 int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+                bool is_grotto = (g->is_underground && g->map_theme == 1);
                 for (int k = 0; k < 4; k++) {
                     int nx = x + dx[k], nz = z + dz[k];
                     if (nx >= 0 && nx < W && nz >= 0 && nz < H && tile_is_wall(g->tiles[nz * W + nx])) continue;
                     float ax, az, bx, bz;
-                    if (k == 0)      { ax = x1; az = z0; bx = x1; bz = z1; }
-                    else if (k == 1) { ax = x0; az = z1; bx = x0; bz = z0; }
-                    else if (k == 2) { ax = x1; az = z1; bx = x0; bz = z1; }
-                    else             { ax = x0; az = z0; bx = x1; bz = z0; }
-                    int s0 = vi++; m->pos[s0][0] = ax; m->pos[s0][1] = yb; m->pos[s0][2] = az; vsh[s0] = 178;
-                    int s1 = vi++; m->pos[s1][0] = bx; m->pos[s1][1] = yb; m->pos[s1][2] = bz; vsh[s1] = 178;
-                    int s2 = vi++; m->pos[s2][0] = bx; m->pos[s2][1] = yt; m->pos[s2][2] = bz; vsh[s2] = 242;
-                    int s3 = vi++; m->pos[s3][0] = ax; m->pos[s3][1] = yt; m->pos[s3][2] = az; vsh[s3] = 242;
-                    e3d_tri *st0 = &m->tris[ti];
-                    st0->v[0] = s0; st0->v[1] = s1; st0->v[2] = s2; st0->r = tr; st0->g = tg; st0->b = tb; st0->tex = tex;
-                    uv[ti][0] = 0; uv[ti][1] = 64; uv[ti][2] = 64; uv[ti][3] = 64; uv[ti][4] = 64; uv[ti][5] = 0; ti++;
-                    e3d_tri *st1 = &m->tris[ti];
-                    st1->v[0] = s0; st1->v[1] = s2; st1->v[2] = s3; st1->r = tr; st1->g = tg; st1->b = tb; st1->tex = tex;
-                    uv[ti][0] = 0; uv[ti][1] = 64; uv[ti][2] = 64; uv[ti][3] = 0; uv[ti][4] = 0; uv[ti][5] = 0; ti++;
+                    int gax, gaz, gbx, gbz;
+                    if (k == 0)      { ax = x1; az = z0; bx = x1; bz = z1; gax = x + 1; gaz = z;     gbx = x + 1; gbz = z + 1; }
+                    else if (k == 1) { ax = x0; az = z1; bx = x0; bz = z0; gax = x;     gaz = z + 1; gbx = x;     gbz = z;     }
+                    else if (k == 2) { ax = x1; az = z1; bx = x0; bz = z1; gax = x + 1; gaz = z + 1; gbx = x;     gbz = z + 1; }
+                    else             { ax = x0; az = z0; bx = x1; bz = z0; gax = x;     gaz = z;     gbx = x + 1; gbz = z;     }
+                    if (t == TILE_WALL_CAVE) {
+                        /* Edge-matched 3x3 sculpted cave rock relief (4 rotated variants, matching edges on all 4 sides!):
+                         * - Merfolk Grotto: smooth rounded sea-carved arches & tidal hollows
+                         * - Spider Cave: jagged angular volcanic crags & overhangs */
+                        float pax, paz, pbx, pbz;
+                        cave_pillar_offset(gax, gaz, is_grotto, &pax, &paz);
+                        cave_pillar_offset(gbx, gbz, is_grotto, &pbx, &pbz);
+                        float nx_f = (float)dx[k], nz_f = (float)dz[k];
+                        int rot_var = (int)(((uint32_t)x * 7u + (uint32_t)z * 13u + (uint32_t)k) & 3u);
+                        static const float grotto_prof[4] = {  0.34f, -0.14f,  0.22f,  0.10f };
+                        static const float spider_prof[4] = {  0.46f, -0.22f,  0.34f, -0.10f };
+                        static const float y_bias[4]      = {  0.18f, -0.22f,  0.08f, -0.12f };
+                        float belly = is_grotto ? grotto_prof[rot_var] : spider_prof[rot_var];
+                        float ym = yb + (yt - yb) * 0.48f;
+                        float ymc = ym + (is_grotto ? y_bias[rot_var] * 0.6f : y_bias[rot_var]);
+                        float mx_b = (ax + bx) * 0.5f + nx_f * (belly * 0.35f);
+                        float mz_b = (az + bz) * 0.5f + nz_f * (belly * 0.35f);
+                        float mx_t = (ax + bx) * 0.5f + nx_f * (is_grotto ? 0.14f : 0.24f);
+                        float mz_t = (az + bz) * 0.5f + nz_f * (is_grotto ? 0.14f : 0.24f);
+                        float cx_m = (ax + bx) * 0.5f + (pax + pbx) * 0.25f + nx_f * belly;
+                        float cz_m = (az + bz) * 0.5f + (paz + pbz) * 0.25f + nz_f * belly;
+
+                        uint8_t sh_c = (belly > 0.15f) ? 248 : 162;
+                        uint8_t sh_b = is_grotto ? 160 : 168;
+                        uint8_t sh_m = 216;
+                        uint8_t sh_t = is_grotto ? 214 : 204;
+
+                        int gv[9];
+                        gv[0] = vi++; m->pos[gv[0]][0] = ax;       m->pos[gv[0]][1] = yb;  m->pos[gv[0]][2] = az;       vsh[gv[0]] = sh_b;
+                        gv[1] = vi++; m->pos[gv[1]][0] = mx_b;     m->pos[gv[1]][1] = yb;  m->pos[gv[1]][2] = mz_b;     vsh[gv[1]] = sh_b;
+                        gv[2] = vi++; m->pos[gv[2]][0] = bx;       m->pos[gv[2]][1] = yb;  m->pos[gv[2]][2] = bz;       vsh[gv[2]] = sh_b;
+                        gv[3] = vi++; m->pos[gv[3]][0] = ax + pax; m->pos[gv[3]][1] = ym;  m->pos[gv[3]][2] = az + paz; vsh[gv[3]] = sh_m;
+                        gv[4] = vi++; m->pos[gv[4]][0] = cx_m;     m->pos[gv[4]][1] = ymc; m->pos[gv[4]][2] = cz_m;     vsh[gv[4]] = sh_c;
+                        gv[5] = vi++; m->pos[gv[5]][0] = bx + pbx; m->pos[gv[5]][1] = ym;  m->pos[gv[5]][2] = bz + pbz; vsh[gv[5]] = sh_m;
+                        gv[6] = vi++; m->pos[gv[6]][0] = ax;       m->pos[gv[6]][1] = yt;  m->pos[gv[6]][2] = az;       vsh[gv[6]] = sh_t;
+                        gv[7] = vi++; m->pos[gv[7]][0] = mx_t;     m->pos[gv[7]][1] = yt;  m->pos[gv[7]][2] = mz_t;     vsh[gv[7]] = sh_t;
+                        gv[8] = vi++; m->pos[gv[8]][0] = bx;       m->pos[gv[8]][1] = yt;  m->pos[gv[8]][2] = bz;       vsh[gv[8]] = sh_t;
+
+                        static const uint8_t u_g[3] = { 0, 32, 64 };
+                        static const uint8_t v_g[3] = { 64, 32, 0 };
+                        for (int qr = 0; qr < 2; qr++) {
+                            for (int qc = 0; qc < 2; qc++) {
+                                int i00 = gv[qr * 3 + qc];
+                                int i10 = gv[qr * 3 + qc + 1];
+                                int i11 = gv[(qr + 1) * 3 + qc + 1];
+                                int i01 = gv[(qr + 1) * 3 + qc];
+                                e3d_tri *st0 = &m->tris[ti];
+                                st0->v[0] = i00; st0->v[1] = i10; st0->v[2] = i11;
+                                st0->r = tr; st0->g = tg; st0->b = tb; st0->tex = tex;
+                                uv[ti][0] = u_g[qc]; uv[ti][1] = v_g[qr];
+                                uv[ti][2] = u_g[qc + 1]; uv[ti][3] = v_g[qr];
+                                uv[ti][4] = u_g[qc + 1]; uv[ti][5] = v_g[qr + 1]; ti++;
+                                e3d_tri *st1 = &m->tris[ti];
+                                st1->v[0] = i00; st1->v[1] = i11; st1->v[2] = i01;
+                                st1->r = tr; st1->g = tg; st1->b = tb; st1->tex = tex;
+                                uv[ti][0] = u_g[qc]; uv[ti][1] = v_g[qr];
+                                uv[ti][2] = u_g[qc + 1]; uv[ti][3] = v_g[qr + 1];
+                                uv[ti][4] = u_g[qc]; uv[ti][5] = v_g[qr + 1]; ti++;
+                            }
+                        }
+                    } else {
+                        int s0 = vi++; m->pos[s0][0] = ax; m->pos[s0][1] = yb; m->pos[s0][2] = az; vsh[s0] = 178;
+                        int s1 = vi++; m->pos[s1][0] = bx; m->pos[s1][1] = yb; m->pos[s1][2] = bz; vsh[s1] = 178;
+                        int s2 = vi++; m->pos[s2][0] = bx; m->pos[s2][1] = yt; m->pos[s2][2] = bz; vsh[s2] = 242;
+                        int s3 = vi++; m->pos[s3][0] = ax; m->pos[s3][1] = yt; m->pos[s3][2] = az; vsh[s3] = 242;
+                        e3d_tri *st0 = &m->tris[ti];
+                        st0->v[0] = s0; st0->v[1] = s1; st0->v[2] = s2; st0->r = tr; st0->g = tg; st0->b = tb; st0->tex = tex;
+                        uv[ti][0] = 0; uv[ti][1] = 64; uv[ti][2] = 64; uv[ti][3] = 64; uv[ti][4] = 64; uv[ti][5] = 0; ti++;
+                        e3d_tri *st1 = &m->tris[ti];
+                        st1->v[0] = s0; st1->v[1] = s2; st1->v[2] = s3; st1->r = tr; st1->g = tg; st1->b = tb; st1->tex = tex;
+                        uv[ti][0] = 0; uv[ti][1] = 64; uv[ti][2] = 64; uv[ti][3] = 0; uv[ti][4] = 0; uv[ti][5] = 0; ti++;
+                    }
                 }
             }
         }
@@ -334,17 +478,34 @@ static void tile_macro_rgb(uint8_t t, float h, uint8_t theme, int *r, int *g, in
     if (h > 13.5f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) { *r = 228; *g = 234; *b = 244; return; }
     if (h > 9.0f  && (t == TILE_GRASS || t == TILE_WILD_GRASS)) { *r = 144; *g = 144; *b = 152; return; }
     switch (t) {
-        case TILE_SAND:         *r = 212; *g = 192; *b = 144; break;
-        case TILE_PATH:         *r = 172; *g = 158; *b = 132; break;
+        case TILE_SAND:
+            if (theme == 6) { *r = 92; *g = 94; *b = 64; } else { *r = 212; *g = 192; *b = 144; }
+            break;
+        case TILE_PATH:
+            if (theme == 6) { *r = 88; *g = 92; *b = 72; } else { *r = 172; *g = 158; *b = 132; }
+            break;
+        case TILE_SPARSE_PATH:
+            if (theme == 6) { *r = 76; *g = 84; *b = 58; } else { *r = 134; *g = 128; *b = 92; }
+            break;
         case TILE_FARM:         *r = 108; *g = 76;  *b = 48;  break;
-        case TILE_WILD_GRASS:   *r = 56;  *g = 112; *b = 64;  break;
+        case TILE_WILD_GRASS:
+            if (theme == 6) { *r = 44; *g = 68; *b = 42; } else { *r = 56; *g = 112; *b = 64; }
+            break;
         case TILE_FOREST_FLOOR: *r = 52;  *g = 104; *b = 54;  break;
-        case TILE_CAVE_FLOOR:   *r = 82;  *g = 86;  *b = 96;  break;
+        case TILE_CAVE_FLOOR:
+            if (theme == 1) { *r = 66; *g = 84; *b = 98; }
+            else            { *r = 82; *g = 86; *b = 96; }
+            break;
+        case TILE_WALL_CAVE:
+            if (theme == 1) { *r = 52; *g = 76; *b = 96; }
+            else            { *r = 66; *g = 64; *b = 76; }
+            break;
         case TILE_CASTLE_FLOOR: *r = 118; *g = 118; *b = 128; break;
         default:
             if (theme == 4)      { *r = 186; *g = 206; *b = 218; } /* Frosthold */
             else if (theme == 5) { *r = 196; *g = 172; *b = 114; } /* Sunstone */
             else if (theme == 2) { *r = 84;  *g = 108; *b = 66;  } /* Clockwork */
+            else if (theme == 6) { *r = 56;  *g = 78;  *b = 46;  } /* Swamp Decay */
             else                 { *r = 72;  *g = 134; *b = 60;  } /* Meadow */
             break;
     }
@@ -477,7 +638,7 @@ static e3d_mesh *build_mid_chunk(const sp_game_t *g, int x_start, int z_start, i
                 }
             }
             if (g->zone == ZONE_ISLAND && best_t == TILE_OCEAN) continue;
-            uint8_t tex = tile_to_tex(best_t);
+            uint8_t tex = tile_to_tex(g, best_t);
             uint8_t cr = 255, cg = 255, cb = 255;
             if (h_max > 13.5f && (best_t == TILE_GRASS || best_t == TILE_WILD_GRASS)) { tex = 0; cr = 236; cg = 240; cb = 248; }
             else if (h_max > 9.0f && (best_t == TILE_GRASS || best_t == TILE_WILD_GRASS)) { tex = TEX_STONE_WALL; }
@@ -540,6 +701,7 @@ void sp_world_recolor_lod(sp_game_t *g) {
 
 static void build_terrain_mesh(sp_game_t *g) {
     sp_world_free_meshes(g);
+    prepare_coastal_seabed(g);
     int W = g->map_w, H = g->map_h;
     int cw = (W > 24) ? 16 : W;
     int ch = (H > 24) ? 16 : H;
@@ -548,12 +710,12 @@ static void build_terrain_mesh(sp_game_t *g) {
         int ze = (zs + ch < H) ? (zs + ch) : H;
         for (int xs = 0; xs < W; xs += cw) {
             int xe = (xs + cw < W) ? (xs + cw) : W;
-            if (g->nchunks >= 64) break;
+            if (g->nchunks >= SP_MAX_CHUNKS) break;
             e3d_mesh *cm = build_terrain_chunk(g, xs, zs, xe, ze);
             if (cm) {
                 g->terrain_chunks[g->nchunks] = cm;
-                g->mid_chunks[g->nchunks]     = build_mid_chunk(g, xs, zs, xe, ze);
-                g->lod_chunks[g->nchunks]     = build_lod_chunk(g, xs, zs, xe, ze);
+                g->mid_chunks[g->nchunks]     = g->is_underground ? NULL : build_mid_chunk(g, xs, zs, xe, ze);
+                g->lod_chunks[g->nchunks]     = g->is_underground ? NULL : build_lod_chunk(g, xs, zs, xe, ze);
                 g->chunk_cx[g->nchunks] = (xs + xe) * 0.5f * SP_TILE_SIZE;
                 g->chunk_cz[g->nchunks] = (zs + ze) * 0.5f * SP_TILE_SIZE;
                 g->nchunks++;
@@ -561,41 +723,78 @@ static void build_terrain_mesh(sp_game_t *g) {
         }
     }
 
-    /* Compact 6x6 Ocean Mesh (72 tris instead of 512 -> huge FPS win + textured wave glints!) */
-    if (g->zone == ZONE_ISLAND) {
-        int seg = 6;
-        e3d_mesh *oc = e3d_mesh_create((seg + 1) * (seg + 1), seg * seg * 2);
-        uint8_t (*ouv)[6] = e3d_mesh_alloc_uv(oc);
+    /* Smart 16x16 Ocean Mesh with Under-Island Overdraw Culling (skip in underground caves & Space Station!) */
+    if (g->zone == ZONE_ISLAND && !g->is_underground && !g->is_space_station) {
+        const int seg = 16;
         float ox0 = -90.0f, oz0 = -90.0f, ox1 = W * SP_TILE_SIZE + 90.0f, oz1 = H * SP_TILE_SIZE + 90.0f;
-        int ovi = 0;
-        for (int j = 0; j <= seg; j++) {
-            float wz = oz0 + (oz1 - oz0) * ((float)j / seg);
-            for (int i = 0; i <= seg; i++) {
-                float wx = ox0 + (ox1 - ox0) * ((float)i / seg);
-                oc->pos[ovi][0] = wx; oc->pos[ovi][1] = -0.35f; oc->pos[ovi][2] = wz;
-                ovi++;
-            }
-        }
-        int oti = 0;
+        float cell_w = (ox1 - ox0) / (float)seg;
+        float cell_h = (oz1 - oz0) / (float)seg;
+        uint8_t keep[16 * 16];
+        int kept_quads = 0;
         for (int j = 0; j < seg; j++) {
+            float wz0 = oz0 + cell_h * (float)j;
+            float wz1 = wz0 + cell_h;
             for (int i = 0; i < seg; i++) {
-                int a = j * (seg + 1) + i;
-                int b = a + 1;
-                int c = a + (seg + 1) + 1;
-                int d = a + (seg + 1);
-                /* +Y upward normal! */
-                oc->tris[oti].v[0] = a; oc->tris[oti].v[1] = b; oc->tris[oti].v[2] = c;
-                oc->tris[oti].r = 255; oc->tris[oti].g = 255; oc->tris[oti].b = 255; oc->tris[oti].tex = TEX_OCEAN;
-                ouv[oti][0] = 0; ouv[oti][1] = 0; ouv[oti][2] = 240; ouv[oti][3] = 0; ouv[oti][4] = 240; ouv[oti][5] = 240;
-                oti++;
-                oc->tris[oti].v[0] = a; oc->tris[oti].v[1] = c; oc->tris[oti].v[2] = d;
-                oc->tris[oti].r = 255; oc->tris[oti].g = 255; oc->tris[oti].b = 255; oc->tris[oti].tex = TEX_OCEAN;
-                ouv[oti][0] = 0; ouv[oti][1] = 0; ouv[oti][2] = 240; ouv[oti][3] = 240; ouv[oti][4] = 0; ouv[oti][5] = 240;
-                oti++;
+                float wx0 = ox0 + cell_w * (float)i;
+                float wx1 = wx0 + cell_w;
+                bool visible_water = false;
+                if (wx0 < 0.0f || wz0 < 0.0f || wx1 > W * SP_TILE_SIZE || wz1 > H * SP_TILE_SIZE) {
+                    visible_water = true;
+                } else {
+                    int tx0 = (int)floorf(wx0 / SP_TILE_SIZE) - 1;
+                    int tx1 = (int)ceilf(wx1 / SP_TILE_SIZE) + 1;
+                    int tz0 = (int)floorf(wz0 / SP_TILE_SIZE) - 1;
+                    int tz1 = (int)ceilf(wz1 / SP_TILE_SIZE) + 1;
+                    if (tx0 < 0) tx0 = 0;
+                    if (tx1 >= W) tx1 = W - 1;
+                    if (tz0 < 0) tz0 = 0;
+                    if (tz1 >= H) tz1 = H - 1;
+                    for (int tz = tz0; tz <= tz1 && !visible_water; tz++) {
+                        for (int tx = tx0; tx <= tx1; tx++) {
+                            uint8_t t = g->tiles[tz * W + tx];
+                            if (t == TILE_OCEAN || t == TILE_SAND || g->heights[tz * W + tx] < 0.35f) {
+                                visible_water = true; break;
+                            }
+                        }
+                    }
+                }
+                keep[j * seg + i] = visible_water ? 1 : 0;
+                if (visible_water) kept_quads++;
             }
         }
-        e3d_mesh_finish(oc, 10.0f);
-        g->ocean_mesh = oc;
+        if (kept_quads > 0) {
+            e3d_mesh *oc = e3d_mesh_create((seg + 1) * (seg + 1), kept_quads * 2);
+            uint8_t (*ouv)[6] = e3d_mesh_alloc_uv(oc);
+            int ovi = 0;
+            for (int j = 0; j <= seg; j++) {
+                float wz = oz0 + cell_h * (float)j;
+                for (int i = 0; i <= seg; i++) {
+                    float wx = ox0 + cell_w * (float)i;
+                    oc->pos[ovi][0] = wx; oc->pos[ovi][1] = SP_WATER_Y; oc->pos[ovi][2] = wz;
+                    ovi++;
+                }
+            }
+            int oti = 0;
+            for (int j = 0; j < seg; j++) {
+                for (int i = 0; i < seg; i++) {
+                    if (!keep[j * seg + i]) continue;
+                    int a = j * (seg + 1) + i;
+                    int b = a + 1;
+                    int c = a + (seg + 1) + 1;
+                    int d = a + (seg + 1);
+                    oc->tris[oti].v[0] = a; oc->tris[oti].v[1] = b; oc->tris[oti].v[2] = c;
+                    oc->tris[oti].r = 255; oc->tris[oti].g = 255; oc->tris[oti].b = 255; oc->tris[oti].tex = TEX_OCEAN;
+                    ouv[oti][0] = 0; ouv[oti][1] = 0; ouv[oti][2] = 120; ouv[oti][3] = 0; ouv[oti][4] = 120; ouv[oti][5] = 120;
+                    oti++;
+                    oc->tris[oti].v[0] = a; oc->tris[oti].v[1] = c; oc->tris[oti].v[2] = d;
+                    oc->tris[oti].r = 255; oc->tris[oti].g = 255; oc->tris[oti].b = 255; oc->tris[oti].tex = TEX_OCEAN;
+                    ouv[oti][0] = 0; ouv[oti][1] = 0; ouv[oti][2] = 120; ouv[oti][3] = 120; ouv[oti][4] = 0; ouv[oti][5] = 120;
+                    oti++;
+                }
+            }
+            e3d_mesh_finish(oc, 10.0f);
+            g->ocean_mesh = oc;
+        }
     }
 }
 
@@ -643,6 +842,24 @@ static void spawn_enemy(sp_game_t *g, sp_enemy_kind_t k, float wx, float wz, boo
                 case EN_DK_XBOW:      e->max_hp = 72;  e->atk = 13; e->speed = 2.9f; break;
                 case EN_DK_CAPTAIN:   e->max_hp = 165; e->atk = 19; e->speed = 3.7f; break;
                 case EN_DREAD_LANCER: e->max_hp = 260; e->atk = 24; e->speed = 3.9f; break;
+                case EN_SPIDER:       e->max_hp = 44;  e->atk = 7;  e->speed = 3.1f; break;
+                case EN_SPIDER_MB:    e->max_hp = 155; e->atk = 15; e->speed = 3.3f; break;
+                case EN_SPIDER_BOSS:  e->max_hp = 275; e->atk = 21; e->speed = 3.5f; break;
+                case EN_MERMAN:       e->max_hp = 58;  e->atk = 10; e->speed = 3.2f; break;
+                case EN_MERWOMAN:     e->max_hp = 48;  e->atk = 9;  e->speed = 2.9f; break;
+                case EN_MERFOLK_MB:   e->max_hp = 165; e->atk = 16; e->speed = 3.4f; break;
+                case EN_MERFOLK_BOSS: e->max_hp = 290; e->atk = 22; e->speed = 3.5f; break;
+                case EN_VAMPIRE:      e->max_hp = 240; e->atk = 20; e->speed = 4.2f; break;
+                case EN_ZOMBIE:       e->max_hp = 68;  e->atk = 11; e->speed = 2.4f; break;
+                case EN_WEREWOLF:     e->max_hp = 92;  e->atk = 16; e->speed = 4.3f; break;
+                case EN_GOBLIN:       e->max_hp = 46;  e->atk = 9;  e->speed = 3.7f; break;
+                case EN_FERAL_ZOMBIE: e->max_hp = 62;  e->atk = 11; e->speed = 2.7f; break;
+                case EN_BIG_BAD:      e->max_hp = 520; e->atk = 28; e->speed = 4.1f; e->is_boss = true; break;
+            }
+            /* Giant Forest Map Boss boost for any non-intrinsic boss creature spawned with is_boss=true! */
+            if (is_boss && k != EN_DREAD_LANCER && k != EN_SPIDER_BOSS && k != EN_MERFOLK_BOSS && k != EN_VAMPIRE && k != EN_BIG_BAD) {
+                e->max_hp = (e->max_hp * 32) / 10;
+                e->atk    = (e->atk * 16) / 10;
             }
             if (!is_wild) {
                 e->max_hp = (e->max_hp * scale_hp) / 100;
@@ -665,6 +882,7 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
     g->zone = ZONE_ISLAND;
     g->zone_banner_t = 30.0f;
     g->is_custom_map = false;
+    g->is_underground = false;
     g->custom_map_file[0] = '\0';
     g->nportals = 0;
     sp_meshes_apply_theme(g->e3d, g->map_theme);
@@ -775,15 +993,15 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
     add_prop(g, PROP_CROP_PLOT, 136.0f, 38.0f, 0.0f, 0.0f, false);
     add_prop(g, PROP_CROP_PLOT, 144.0f, 38.0f, 0.0f, 0.0f, false);
 
-    /* Cozy Community & AI Resident Homes (Winter, Tessa, Nuro, Mute!) */
-    add_prop(g, PROP_COTTAGE,      158.0f, 42.0f, 210.0f, 2.8f, true); /* Winter's Pine-Ridge Watchhouse */
-    add_prop(g, PROP_CRYSTAL_LAMP, 154.5f, 45.2f,   0.0f, 0.45f, true); /* Winter's porch crystal lamp */
-    add_prop(g, PROP_COTTAGE,      158.0f, 76.0f, 150.0f, 2.8f, true); /* Tessa's Harbor Cottage */
-    add_prop(g, PROP_LANTERN,      154.5f, 73.2f,   0.0f, 0.35f, true); /* Tessa's porch lantern */
-    add_prop(g, PROP_TOWNHOME,     130.0f, 84.0f, 180.0f, 3.0f, true); /* Nuro's Lantern Loft */
-    add_prop(g, PROP_CRYSTAL_LAMP, 126.5f, 80.5f,   0.0f, 0.45f, true);
-    add_prop(g, PROP_COTTAGE,      100.0f, 42.0f, 330.0f, 2.8f, true); /* Mute's Quiet Grove Cabin */
-    add_prop(g, PROP_LANTERN,      103.2f, 45.2f,   0.0f, 0.35f, true);
+    /* Cozy Community & AI Resident Homes — All 3 Permanent Island Village House Styles! */
+    add_prop(g, PROP_COTTAGE,       158.0f, 42.0f, 210.0f, 2.8f, true); /* Style 1: Winter's Timber Cottage */
+    add_prop(g, PROP_CRYSTAL_LAMP,  154.5f, 45.2f,   0.0f, 0.45f, true);
+    add_prop(g, PROP_HOUSE_COASTAL, 158.0f, 76.0f, 150.0f, 3.0f, true); /* Style 2: Tessa's Coastal Villa */
+    add_prop(g, PROP_LANTERN,       154.5f, 73.2f,   0.0f, 0.35f, true);
+    add_prop(g, PROP_TOWNHOME,      130.0f, 84.0f, 180.0f, 3.0f, true); /* Nuro's Lantern Loft */
+    add_prop(g, PROP_CRYSTAL_LAMP,  126.5f, 80.5f,   0.0f, 0.45f, true);
+    add_prop(g, PROP_HOUSE_CHALET,  100.0f, 42.0f, 330.0f, 2.9f, true); /* Style 3: Mute's Stone & Cedar Chalet */
+    add_prop(g, PROP_LANTERN,       103.2f, 45.2f,   0.0f, 0.35f, true);
 
     /* Expanded AI Training Grounds (x=86..105, z=66..95):
      * Spectator Deck (north) + 5-Crate Slalom Course + 6 Target Dummies + 2 Berry Bushes + Campfire! */
@@ -890,54 +1108,231 @@ void sp_world_load_island(sp_game_t *g, float spawn_x, float spawn_z) {
         spawn_enemy(g, ek, wspots[i][0], wspots[i][1], false, true, 0);
     }
 
+    /* Blacksmith Forge / Works right along the southern village square! */
+    add_prop(g, PROP_FORGE, 128.0f, 76.0f, 180.0f, 3.3f, true);
+    sp_world_nudge_npcs_clear_of_pois(g);
+    g->tent_pitched = false;
+    g->in_tent = false;
+    g->tent_rest_t = 0.0f;
+    sp_npcs_bind_schedules(g);
+    memset(g->drops, 0, sizeof(g->drops)); /* Uncollected enemy loot clears on area re-entry! */
     g->px = spawn_x;
     g->pz = spawn_z;
     g->py = sp_world_height_at(g, g->px, g->pz);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
- * 2. ENTERABLE FOUR BUNKS INN (4 Beds — Enough for a Full 4-Player Party!)
+ * 2. ENTERABLE FURNISHED INTERIORS (Every Building Has a 3D Interior!)
+ *    Stone Fireplace, 4-Legged Chairs, Dining Table w/ Plates & Cups, Beds!
  * ══════════════════════════════════════════════════════════════════════════ */
-void sp_world_load_inn(sp_game_t *g) {
+void sp_world_load_interior(sp_game_t *g, sp_prop_kind_t bldg_kind, const char *title, uint32_t seed) {
     g->zone = ZONE_INN;
+    g->is_underground = false;
     g->zone_banner_t = 30.0f;
+    g->interior_kind = bldg_kind;
+    snprintf(g->interior_title, sizeof(g->interior_title), "%.39s", (title && title[0]) ? title : "Cozy Interior");
     g->map_w = SP_INN_W;
     g->map_h = SP_INN_H;
     g->nprops = 0;
+    g->tent_pitched = false;
+    g->in_tent = false;
+    g->tent_rest_t = 0.0f;
     memset(g->enemies, 0, sizeof(g->enemies));
     memset(g->projs, 0, sizeof(g->projs));
+    memset(g->drops, 0, sizeof(g->drops));
+
+    bool stone_room = (bldg_kind == PROP_GUILD_HALL || bldg_kind == PROP_GEN_SHOP ||
+                       bldg_kind == PROP_FORGE || bldg_kind == PROP_HOUSE_CHALET);
+    bool couple_home = (title && strchr(title, '&') != NULL);
 
     for (int z = 0; z < SP_INN_H; z++) {
         for (int x = 0; x < SP_INN_W; x++) {
             int idx = z * SP_INN_W + x;
             bool border = (x == 0 || x == SP_INN_W - 1 || z == 0 || z == SP_INN_H - 1);
             if (border && !(z == SP_INN_H - 1 && (x == 7 || x == 8))) {
-                g->tiles[idx] = TILE_WALL_WOOD;
+                g->tiles[idx] = stone_room ? TILE_WALL_STONE : TILE_WALL_WOOD;
             } else {
-                g->tiles[idx] = TILE_WOOD_FLOOR;
+                g->tiles[idx] = (bldg_kind == PROP_BARN) ? TILE_FARM :
+                                (bldg_kind == PROP_GUILD_HALL) ? TILE_CASTLE_FLOOR : TILE_WOOD_FLOOR;
             }
             g->heights[idx] = 0.0f;
         }
     }
     build_terrain_mesh(g);
 
-    /* 4 Cozy Beds along the back wall (Beds 1..4 for 4 players!) */
-    add_prop(g, PROP_BED,  6.0f,  6.0f, 0.0f, 1.0f, true);
-    add_prop(g, PROP_BED, 12.0f,  6.0f, 0.0f, 1.0f, true);
-    add_prop(g, PROP_BED, 20.0f,  6.0f, 0.0f, 1.0f, true);
-    add_prop(g, PROP_BED, 26.0f,  6.0f, 0.0f, 1.0f, true);
-
-    /* Common Room Coffee Table & Warm Lanterns */
-    add_prop(g, PROP_COFFEE_TABLE, 16.0f, 14.0f, 0.0f, 1.1f, true);
-    add_prop(g, PROP_LANTERN, 4.5f, 15.0f, 0.0f, 0.35f, true);
-    add_prop(g, PROP_LANTERN, 27.5f, 15.0f, 0.0f, 0.35f, true);
+    if (bldg_kind == PROP_INN_EXT) {
+        /* Four Bunks Inn: 4 Beds along back wall + Stone Fireplace + Dining Table & 4-Legged Chairs! */
+        add_prop(g, PROP_BED,          5.6f,  5.6f,   0.0f, 0.95f, true);
+        add_prop(g, PROP_BED,         10.6f,  5.6f,   0.0f, 0.95f, true);
+        add_prop(g, PROP_BED,         21.4f,  5.6f,   0.0f, 0.95f, true);
+        add_prop(g, PROP_BED,         26.4f,  5.6f,   0.0f, 0.95f, true);
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_DINING_TABLE,16.0f, 13.8f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_CHAIR,       13.4f, 13.8f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       18.6f, 13.8f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f, 11.4f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f, 16.2f, 180.0f, 0.45f, true);
+        add_prop(g, PROP_SHELF,        4.2f, 12.0f,  90.0f, 0.70f, true);
+        add_prop(g, PROP_CANDLE,       8.2f,  6.2f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_CANDLE,      23.8f,  6.2f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_LANTERN,      4.5f, 18.0f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,     27.5f, 18.0f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_COFFEE_SHOP) {
+        /* Cozy Roast Cafe: Stone Fireplace + 3 Dining/Coffee Tables + 6 4-Legged Chairs + Shelves & Candles! */
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_DINING_TABLE, 9.0f, 11.5f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_CHAIR,        6.6f, 11.5f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       11.4f, 11.5f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_DINING_TABLE,23.0f, 11.5f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_CHAIR,       20.6f, 11.5f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       25.4f, 11.5f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_COFFEE_TABLE,16.0f, 15.2f,   0.0f, 1.00f, true);
+        add_prop(g, PROP_CHAIR,       13.6f, 15.2f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       18.4f, 15.2f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_SHELF,        5.2f,  4.8f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       26.8f,  4.8f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_DOUBLE_BED,  26.2f, 17.5f, 270.0f, 1.15f, true); /* Back apartment sleeping nook! */
+        add_prop(g, PROP_CANDLE,       9.0f,  5.5f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_CANDLE,      23.0f,  5.5f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_LANTERN,      4.5f, 18.0f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_GEN_SHOP) {
+        /* General Shop & Trade Counter + Shelves + Fireplace + Living Quarters Double Bed! */
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_SHELF,        6.0f,  4.8f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       10.5f,  4.8f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       21.5f,  4.8f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       26.0f,  4.8f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_DINING_TABLE,16.0f, 11.2f,   0.0f, 1.15f, true); /* Main trade & tea counter! */
+        add_prop(g, PROP_CHAIR,       16.0f,  8.8f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_OBSTACLE_BOX, 5.4f, 11.5f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_OBSTACLE_BOX, 5.4f, 15.2f,   0.0f, 0.90f, true);
+        add_prop(g, couple_home ? PROP_DOUBLE_BED : PROP_BED, 25.5f, 14.8f, 270.0f, 1.10f, true);
+        add_prop(g, PROP_CANDLE,      13.6f, 11.2f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_LANTERN,      4.5f, 18.0f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,     27.5f, 18.0f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_GUILD_HALL) {
+        /* Grand Merchants' Guild Hall: Stone Fireplace, Council Banquet Table, 6 Chairs, Trophy Shelves! */
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_DINING_TABLE,16.0f, 12.2f,   0.0f, 1.20f, true);
+        add_prop(g, PROP_CHAIR,       13.4f, 11.4f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       13.4f, 13.4f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       18.6f, 11.4f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       18.6f, 13.4f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f,  9.6f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_SHELF,        4.8f,  6.0f,  90.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       27.2f,  6.0f, 270.0f, 0.70f, true);
+        add_prop(g, PROP_BED,         26.0f, 16.5f, 270.0f, 0.95f, true);
+        add_prop(g, PROP_CRYSTAL_LAMP, 5.2f, 16.5f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_LANTERN,      9.5f,  4.8f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,     22.5f,  4.8f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_BARN) {
+        /* Cozy Farm Barn: Hay Crates, Warm Lanterns, Workbench Table, Sheep & Chickens! */
+        add_prop(g, PROP_OBSTACLE_BOX, 5.8f,  5.6f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_OBSTACLE_BOX, 8.6f,  5.6f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_OBSTACLE_BOX,25.6f,  5.6f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_DINING_TABLE,16.0f,  7.0f,   0.0f, 1.10f, true);
+        add_prop(g, PROP_CHAIR,       13.4f,  7.0f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_ANIMAL_SHEEP, 9.5f, 13.2f,  45.0f, 0.50f, false);
+        add_prop(g, PROP_ANIMAL_SHEEP,22.5f, 12.8f, 225.0f, 0.50f, false);
+        add_prop(g, PROP_ANIMAL_CHICKEN,13.5f,15.5f, 110.0f, 0.30f, false);
+        add_prop(g, PROP_ANIMAL_CHICKEN,19.2f,15.0f, 290.0f, 0.30f, false);
+        add_prop(g, PROP_LANTERN,      4.8f, 17.5f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,     27.2f, 17.5f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_TORCH,       16.0f,  4.2f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_FORGE) {
+        /* Blacksmith Forge & Works:
+         * Roaring Stone Furnace + Anvil (Torg's +1 Upgrade Forge!) + Free 0G Starter Weapons & Wearables Barrels! */
+        add_prop(g, PROP_FIREPLACE,    16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_TORCH,         9.5f,  4.4f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_TORCH,        22.5f,  4.4f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_ANVIL,        16.0f, 10.6f,   0.0f, 0.85f, true); /* Talk to Torg / Upgrade +1! */
+        add_prop(g, PROP_BARREL_WEAP,   9.2f, 13.8f,   0.0f, 0.65f, true); /* Free Starter Weapons Barrel (0G)! */
+        add_prop(g, PROP_BARREL_ARMOR, 22.8f, 13.8f,   0.0f, 0.65f, true); /* Free Starter Wearables Barrel (0G)! */
+        add_prop(g, PROP_OBSTACLE_BOX,  5.2f,  6.8f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_SHELF,        26.4f,  6.8f, 270.0f, 0.70f, true);
+        add_prop(g, PROP_LANTERN,       4.8f, 17.8f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,      27.2f, 17.8f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_SHED) {
+        /* Training & Work Shed: Worktable w/ Cups, Practice Dummy, Storage Crates & Free Spare Torch! */
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_DINING_TABLE, 9.5f, 11.5f,   0.0f, 1.10f, true);
+        add_prop(g, PROP_CHAIR,        9.5f, 14.0f, 180.0f, 0.45f, true);
+        add_prop(g, PROP_DUMMY,       22.5f, 11.5f, 270.0f, 0.70f, true);
+        add_prop(g, PROP_OBSTACLE_BOX, 5.5f,  5.8f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_SHELF,       26.0f,  5.5f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_ITEM_TORCH,  11.8f, 11.5f,   0.0f, 0.00f, false); /* Free spare torch! */
+        add_prop(g, PROP_LANTERN,      4.8f, 17.8f,   0.0f, 0.35f, true);
+    } else if (bldg_kind == PROP_HOUSE_COASTAL) {
+        /* House Style 2 Prebuilt Interior — Sunlit Whitewashed Coastal Villa:
+         * Side hearth, sea-chart library, tea & dining nooks, coastal bed/double bed & glowing crystal lamp! */
+        add_prop(g, PROP_FIREPLACE,    6.8f,  4.4f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_SHELF,       16.0f,  4.4f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       20.4f,  4.4f,   0.0f, 0.70f, true);
+        add_prop(g, couple_home ? PROP_DOUBLE_BED : PROP_BED, 25.4f, 6.8f, 270.0f, 1.10f, true);
+        add_prop(g, PROP_CANDLE,      25.4f, 10.2f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_DINING_TABLE,10.5f, 12.8f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_CHAIR,        7.9f, 12.8f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       13.1f, 12.8f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       10.5f, 10.4f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_COFFEE_TABLE,22.2f, 14.5f,   0.0f, 1.00f, true);
+        add_prop(g, PROP_CHAIR,       19.8f, 14.5f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CRYSTAL_LAMP, 4.8f, 17.8f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_LANTERN,     27.2f, 17.8f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_CANDLE,      10.5f,  5.0f,   0.0f, 0.25f, false);
+    } else if (bldg_kind == PROP_HOUSE_CHALET) {
+        /* House Style 3 Prebuilt Interior — Stone-Base & Cedar Island Chalet Lodge:
+         * Roaring stone hearth flanked by torches, rustic lodge banquet table, pantry crates & sleeping corner! */
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_TORCH,       11.2f,  4.4f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_TORCH,       20.8f,  4.4f,   0.0f, 0.35f, true);
+        add_prop(g, couple_home ? PROP_DOUBLE_BED : PROP_BED, 6.4f, 8.2f, 90.0f, 1.10f, true);
+        add_prop(g, PROP_SHELF,       26.2f,  5.6f, 270.0f, 0.70f, true);
+        add_prop(g, PROP_OBSTACLE_BOX,25.8f, 10.5f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_OBSTACLE_BOX,25.8f, 14.0f,   0.0f, 0.90f, true);
+        add_prop(g, PROP_DINING_TABLE,16.0f, 12.6f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_CHAIR,       13.4f, 12.6f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       18.6f, 12.6f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f, 10.2f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f, 15.0f, 180.0f, 0.45f, true);
+        add_prop(g, PROP_CANDLE,       6.4f, 11.4f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_LANTERN,      4.8f, 17.8f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_LANTERN,     27.2f, 17.8f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_ITEM_TORCH,  23.2f,  6.2f,   0.0f, 0.00f, false);
+    } else {
+        /* House Style 1 Prebuilt Interior — Classic Half-Timber Cottage / Townhome:
+         * Stone Fireplace, Dining Table w/ Plates & Cups, 4-Legged Chairs, Double or Single Bed, Shelves, Candles! */
+        bool flip = ((seed & 1u) != 0);
+        float bed_x = flip ? 6.8f : 25.2f;
+        float shf_x = flip ? 25.8f : 5.6f;
+        add_prop(g, PROP_FIREPLACE,   16.0f,  4.2f,   0.0f, 1.15f, true);
+        add_prop(g, (couple_home || bldg_kind == PROP_TOWNHOME) ? PROP_DOUBLE_BED : PROP_BED,
+                 bed_x, 7.2f, 0.0f, 1.10f, true);
+        add_prop(g, PROP_SHELF,       shf_x,  5.2f,   0.0f, 0.70f, true);
+        add_prop(g, PROP_SHELF,       shf_x, 11.8f, flip ? 270.0f : 90.0f, 0.70f, true);
+        add_prop(g, PROP_DINING_TABLE,16.0f, 12.6f,   0.0f, 1.15f, true);
+        add_prop(g, PROP_CHAIR,       13.4f, 12.6f,  90.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       18.6f, 12.6f, 270.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f, 10.2f,   0.0f, 0.45f, true);
+        add_prop(g, PROP_CHAIR,       16.0f, 15.0f, 180.0f, 0.45f, true);
+        add_prop(g, PROP_CANDLE,      bed_x + (flip ? 2.6f : -2.6f), 6.2f, 0.0f, 0.25f, false);
+        add_prop(g, PROP_CANDLE,      13.6f,  5.0f,   0.0f, 0.25f, false);
+        add_prop(g, PROP_LANTERN,      4.8f, 17.8f,   0.0f, 0.35f, true);
+        add_prop(g, PROP_CRYSTAL_LAMP,27.2f, 17.8f,   0.0f, 0.45f, true);
+        if ((seed & 3u) == 0) add_prop(g, PROP_ANIMAL_CAT, 11.2f, 8.2f, 45.0f, 0.40f, false);
+    }
 
     g->px = 16.0f;
     g->pz = 20.0f;
     g->py = 0.0f;
     g->pyaw = 270.0f;
     g->cam_yaw = 270.0f;
-    sp_world_toast(g, "Four Bunks Inn - 4 Beds Ready! Walk to any bed to rest.");
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Entered %s! Rest by hearth/bed, or press [A] at South Door to exit.", g->interior_title);
+    sp_world_toast(g, msg);
+}
+
+void sp_world_load_inn(sp_game_t *g) {
+    sp_world_load_interior(g, PROP_INN_EXT, "Four Bunks Inn", 0);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -968,6 +1363,7 @@ static void carve_corridor(sp_game_t *g, int ax, int az, int bx, int bz, uint8_t
 
 void sp_world_load_mission(sp_game_t *g, sp_mstyle_t style, sp_mdiff_t diff, uint32_t seed) {
     g->zone = ZONE_MISSION;
+    g->is_underground = false;
     g->zone_banner_t = 30.0f;
     g->mission_style = style;
     g->mission_diff  = diff;
@@ -976,8 +1372,12 @@ void sp_world_load_mission(sp_game_t *g, sp_mstyle_t style, sp_mdiff_t diff, uin
     g->map_w = SP_MISS_W;
     g->map_h = SP_MISS_H;
     g->nprops = 0;
+    g->tent_pitched = false;
+    g->in_tent = false;
+    g->tent_rest_t = 0.0f;
     memset(g->enemies, 0, sizeof(g->enemies));
     memset(g->projs, 0, sizeof(g->projs));
+    memset(g->drops, 0, sizeof(g->drops));
 
     s_rng = seed ^ ((uint32_t)style * 0x9E3779B9u) ^ ((uint32_t)diff * 0x85EBCA6Bu) ^ 0x12345u;
 
@@ -1110,13 +1510,51 @@ void sp_world_load_mission(sp_game_t *g, sp_mstyle_t style, sp_mdiff_t diff, uin
     sp_world_toast(g, msg);
 }
 
-/* ── Height & Collision Queries ─────────────────────────────────────────── */
+/* ── Smooth Bilinear Height, Hard Steep-Cliff Slope & Water/POI Queries ─── */
+static float tile_corner_h(const sp_game_t *g, int x, int z) {
+    if (x < 0) x = 0; else if (x >= g->map_w) x = g->map_w - 1;
+    if (z < 0) z = 0; else if (z >= g->map_h) z = g->map_h - 1;
+    uint8_t t = g->tiles[z * g->map_w + x];
+    if (g->is_underground && t == TILE_OCEAN) return -0.10f;
+    return g->heights[z * g->map_w + x];
+}
+
 float sp_world_height_at(const sp_game_t *g, float wx, float wz) {
+    float fx = wx / SP_TILE_SIZE;
+    float fz = wz / SP_TILE_SIZE;
+    int tx = (int)floorf(fx);
+    int tz = (int)floorf(fz);
+    if (tx < 0) tx = 0; else if (tx >= g->map_w) tx = g->map_w - 1;
+    if (tz < 0) tz = 0; else if (tz >= g->map_h) tz = g->map_h - 1;
+    uint8_t t00 = g->tiles[tz * g->map_w + tx];
+    if (tile_is_wall(t00)) return g->heights[tz * g->map_w + tx];
+    float u = fx - (float)tx; if (u < 0.0f) u = 0.0f; else if (u > 1.0f) u = 1.0f;
+    float v = fz - (float)tz; if (v < 0.0f) v = 0.0f; else if (v > 1.0f) v = 1.0f;
+    float h00 = tile_corner_h(g, tx, tz);
+    float h10 = (tx + 1 < g->map_w && !tile_is_wall(g->tiles[tz * g->map_w + tx + 1])) ? tile_corner_h(g, tx + 1, tz) : h00;
+    float h01 = (tz + 1 < g->map_h && !tile_is_wall(g->tiles[(tz + 1) * g->map_w + tx])) ? tile_corner_h(g, tx, tz + 1) : h00;
+    float h11 = (tx + 1 < g->map_w && tz + 1 < g->map_h && !tile_is_wall(g->tiles[(tz + 1) * g->map_w + tx + 1]))
+                ? tile_corner_h(g, tx + 1, tz + 1) : h00;
+    float hx0 = h00 + (h10 - h00) * u;
+    float hx1 = h01 + (h11 - h01) * u;
+    return hx0 + (hx1 - hx0) * v;
+}
+
+float sp_world_slope_at(const sp_game_t *g, float wx, float wz) {
     int tx = (int)floorf(wx / SP_TILE_SIZE);
     int tz = (int)floorf(wz / SP_TILE_SIZE);
     if (tx < 0) tx = 0; else if (tx >= g->map_w) tx = g->map_w - 1;
     if (tz < 0) tz = 0; else if (tz >= g->map_h) tz = g->map_h - 1;
-    return g->heights[tz * g->map_w + tx];
+    float h00 = tile_corner_h(g, tx, tz);
+    float h10 = (tx + 1 < g->map_w) ? tile_corner_h(g, tx + 1, tz) : h00;
+    float h01 = (tz + 1 < g->map_h) ? tile_corner_h(g, tx, tz + 1) : h00;
+    float h11 = (tx + 1 < g->map_w && tz + 1 < g->map_h) ? tile_corner_h(g, tx + 1, tz + 1) : h00;
+    float dh = fabsf(h10 - h00);
+    float a = fabsf(h01 - h00); if (a > dh) dh = a;
+    float b = fabsf(h11 - h00); if (b > dh) dh = b;
+    float c = fabsf(h11 - h10); if (c > dh) dh = c;
+    float d = fabsf(h11 - h01); if (d > dh) dh = d;
+    return dh;
 }
 
 bool sp_world_is_walkable(const sp_game_t *g, float wx, float wz, float radius) {
@@ -1129,7 +1567,12 @@ bool sp_world_is_walkable(const sp_game_t *g, float wx, float wz, float radius) 
         int tz = (int)floorf(pts[i][1] / SP_TILE_SIZE);
         if (tx < 1 || tx >= g->map_w - 1 || tz < 1 || tz >= g->map_h - 1) return false;
         uint8_t t = g->tiles[tz * g->map_w + tx];
-        if (t == TILE_OCEAN || tile_is_wall(t)) return false;
+        if (tile_is_wall(t)) return false;
+        /* Overland flat ocean plane: walk smoothly down seabed into surf, STOP at half-in/half-out depth (-1.05m)! */
+        if (!g->is_underground && g->zone == ZONE_ISLAND) {
+            float sh = sp_world_height_at(g, pts[i][0], pts[i][1]);
+            if (sh < SP_WATER_WADE_MIN_Y) return false;
+        }
     }
     for (int i = 0; i < g->nprops; i++) {
         const sp_prop_t *p = &g->props[i];
@@ -1141,20 +1584,350 @@ bool sp_world_is_walkable(const sp_game_t *g, float wx, float wz, float radius) 
     return true;
 }
 
+/* Hard steep-cliff cutoff: blocks climbing up steep rocky cliffs while keeping roads & smoothed trails walkable! */
+bool sp_world_can_step(const sp_game_t *g, float from_x, float from_z, float to_x, float to_z, float radius) {
+    if (!sp_world_is_walkable(g, to_x, to_z, radius)) return false;
+    if (g->zone != ZONE_ISLAND || g->is_underground) return true;
+    int tx = (int)floorf(to_x / SP_TILE_SIZE);
+    int tz = (int)floorf(to_z / SP_TILE_SIZE);
+    if (tx < 0) tx = 0; else if (tx >= g->map_w) tx = g->map_w - 1;
+    if (tz < 0) tz = 0; else if (tz >= g->map_h) tz = g->map_h - 1;
+    uint8_t dst_t = g->tiles[tz * g->map_w + tx];
+    float h_from = sp_world_height_at(g, from_x, from_z);
+    float h_to   = sp_world_height_at(g, to_x, to_z);
+    float rise   = h_to - h_from;
+    float slp    = sp_world_slope_at(g, to_x, to_z);
+    float max_slp = (dst_t == TILE_PATH || dst_t == TILE_SPARSE_PATH) ? 2.25f : 1.85f;
+    /* Hard cut: cannot climb uphill onto a steep cliff or step up a sheer ledge! */
+    if (rise > 0.03f && slp > max_slp) return false;
+    if (rise > 0.68f) return false;
+    /* Extreme sheer cliff face (> 2.45m per tile) is a solid barrier from any direction */
+    if (dst_t != TILE_PATH && slp > 2.45f && rise > -0.15f) return false;
+    return true;
+}
+
+/* Exact front doorway world coordinates for every enterable building (front door faces local +Z!) */
+bool sp_world_building_door_pos(const sp_prop_t *p, float *out_x, float *out_z) {
+    if (!p) return false;
+    float hd = 0.0f;
+    switch (p->kind) {
+        case PROP_COFFEE_SHOP: hd = 2.6f; break;
+        case PROP_GEN_SHOP:    hd = 2.6f; break;
+        case PROP_INN_EXT:     hd = 3.1f; break;
+        case PROP_BARN:        hd = 2.7f; break;
+        case PROP_SHED:        hd = 1.7f; break;
+        case PROP_COTTAGE:       hd = 2.3f; break;
+        case PROP_HOUSE_COASTAL: hd = 3.0f; break;
+        case PROP_HOUSE_CHALET:  hd = 2.6f; break;
+        case PROP_TOWNHOME:      hd = 2.5f; break;
+        case PROP_GUILD_HALL:  hd = 3.4f; break;
+        case PROP_FORGE:       hd = 2.8f; break;
+        case PROP_TREE_APT:    hd = 4.6f; break;
+        default: return false;
+    }
+    float dist = hd + 1.05f; /* Doorstep spot right outside the wooden front door */
+    float rad = p->yaw * (3.1415926f / 180.0f);
+    if (out_x) *out_x = p->x - sinf(rad) * dist;
+    if (out_z) *out_z = p->z + cosf(rad) * dist;
+    return true;
+}
+
+/* Door & Sign POI Exclusion Zone: keeps NPCs cleanly away from doors, brass signs, kiosks & portals! */
+bool sp_world_is_door_or_sign_poi(const sp_game_t *g, float wx, float wz, float clearance) {
+    float c2 = clearance * clearance;
+    if (g->zone == ZONE_INN) {
+        float dx = wx - 16.0f, dz = wz - 20.6f;
+        if (dx * dx + dz * dz < c2) return true;
+    }
+    for (int i = 0; i < g->nprops; i++) {
+        const sp_prop_t *p = &g->props[i];
+        float px, pz;
+        if (sp_world_building_door_pos(p, &px, &pz)) {
+            float dx = wx - px, dz = wz - pz;
+            if (dx * dx + dz * dz < c2) return true;
+        } else if (p->kind == PROP_PLAQUE || p->kind == PROP_MSG_POST ||
+                   p->kind == PROP_KIOSK || p->kind == PROP_PORTAL || p->kind == PROP_CAVE_ENTRANCE) {
+            float dx = wx - p->x, dz = wz - p->z;
+            if (dx * dx + dz * dz < c2) return true;
+        }
+    }
+    for (int i = 0; i < g->nportals; i++) {
+        float dx = wx - g->portals[i].x, dz = wz - g->portals[i].z;
+        if (dx * dx + dz * dz < c2) return true;
+    }
+    return false;
+}
+
+void sp_world_nudge_npcs_clear_of_pois(sp_game_t *g) {
+    for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
+        sp_npc_t *n = &g->npcs[i];
+        if (n->zone != g->zone) continue;
+        if (!sp_world_is_door_or_sign_poi(g, n->home_x, n->home_z, 2.7f)) continue;
+        bool moved = false;
+        for (float r = 1.6f; r <= 5.6f && !moved; r += 1.0f) {
+            for (int a = 0; a < 12; a++) {
+                float ang = (float)a * (6.2831853f / 12.0f);
+                float cx = n->home_x + cosf(ang) * r;
+                float cz = n->home_z + sinf(ang) * r;
+                if (sp_world_is_walkable(g, cx, cz, 0.55f) && !sp_world_is_door_or_sign_poi(g, cx, cz, 2.7f)) {
+                    n->home_x = n->x = cx;
+                    n->home_z = n->z = cz;
+                    moved = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/* Desert biome detector (Sunstone Desert theme OR broad inland sand dunes -> Lamia reskin!) */
+bool sp_world_is_desert_at(const sp_game_t *g, float wx, float wz) {
+    if (g->is_underground) return false;
+    if (g->map_theme == 5) return true; /* Sunstone Desert Area Skin! */
+    int tx = (int)floorf(wx / SP_TILE_SIZE);
+    int tz = (int)floorf(wz / SP_TILE_SIZE);
+    if (tx < 2 || tx >= g->map_w - 2 || tz < 2 || tz >= g->map_h - 2) return false;
+    if (g->tiles[tz * g->map_w + tx] != TILE_SAND) return false;
+    /* Inland sand far from ocean = Desert; beach sand touching ocean = Coastal! */
+    for (int dz = -3; dz <= 3; dz++) {
+        for (int dx = -3; dx <= 3; dx++) {
+            int nx = tx + dx, nz = tz + dz;
+            if (nx >= 0 && nx < g->map_w && nz >= 0 && nz < g->map_h && g->tiles[nz * g->map_w + nx] == TILE_OCEAN)
+                return false;
+        }
+    }
+    return true;
+}
+
+/* Merfolk movement tile rule:
+ * - Underground cave/grotto: ALL non-wall water & land tiles are traversable!
+ * - Desert (Lamia snake-people): ALL walkable desert terrain!
+ * - Overland coastal/ponds: restricted to water ponds, shallow shore & offshore rocks! */
+bool sp_world_is_merfolk_tile(const sp_game_t *g, float wx, float wz) {
+    int tx = (int)floorf(wx / SP_TILE_SIZE);
+    int tz = (int)floorf(wz / SP_TILE_SIZE);
+    if (tx < 1 || tx >= g->map_w - 1 || tz < 1 || tz >= g->map_h - 1) return false;
+    uint8_t tl = g->tiles[tz * g->map_w + tx];
+    if (tile_is_wall(tl)) return false;
+    /* Solid prop check */
+    for (int i = 0; i < g->nprops; i++) {
+        const sp_prop_t *p = &g->props[i];
+        if (!p->solid || p->radius <= 0.0f) continue;
+        float dx = wx - p->x, dz = wz - p->z;
+        float rr = 0.65f + p->radius;
+        if (dx * dx + dz * dz < rr * rr) return false;
+    }
+    if (g->is_underground) return true; /* Merfolk roam BOTH water & cave floor in Merfolk Grotto! */
+    if (sp_world_is_desert_at(g, wx, wz)) return (tl != TILE_OCEAN); /* Desert Lamia roam dry desert! */
+    /* Overland Merfolk: water ponds, shore waterline, and offshore rocks! */
+    if (tl == TILE_OCEAN) return true;
+    for (int dz = -1; dz <= 1; dz++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int nx = tx + dx, nz = tz + dz;
+            if (nx >= 0 && nx < g->map_w && nz >= 0 && nz < g->map_h && g->tiles[nz * g->map_w + nx] == TILE_OCEAN)
+                return (tl == TILE_SAND);
+        }
+    }
+    return false;
+}
+
 /* ── Day/Night Cycle, Sky Gradient & Weather ────────────────────────────── */
 static int s_sky_top[3] = { 62, 138, 224 };
 static int s_sky_bot[3] = { 172, 214, 246 };
 
+static uint32_t sky_hash(uint32_t a, uint32_t b) {
+    uint32_t h = a * 374761393u + b * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
 void sp_world_sky_row(uint16_t *row, int y, int w, void *ctx) {
     const sp_game_t *g = (const sp_game_t *)ctx;
     int h = g->fb_h > 0 ? g->fb_h : 600;
-    float t = (float)y / (float)(h > 1 ? h - 1 : 1);
+    /* Deep Cosmic Aether Starfield Sky when aboard the Gnomish Space Station! */
+    if (g->is_space_station) {
+        float ny = (float)y / (float)(h > 1 ? h - 1 : 1);
+        /* Subtle Aether nebula glow band across the deep-space pitch-black void */
+        float nb = 1.0f - fabsf(ny - 0.44f) * 3.2f;
+        if (nb < 0.0f) nb = 0.0f;
+        int br = 4 + (int)(nb * 18.0f);
+        int bg = 5 + (int)(nb * 14.0f);
+        int bb = 14 + (int)(nb * 34.0f);
+        uint16_t bgc = sp_rgb565(br, bg, bb);
+        for (int x = 0; x < w; x++) row[x] = bgc;
+        /* Full 360-degree twinkling starfield (top AND bottom of viewport so looking down at Discworld is pure space!) */
+        int sy_cell = (y + (int)(g->cam_pitch * 5.2f)) >> 2;
+        int yaw_px  = (int)(g->cam_yaw * ((float)w / 76.0f));
+        int tw_tick = (int)(g->sim_time * 3.2f);
+        for (int x = 0; x < w; x += 3) {
+            int sx_cell = (x + yaw_px) >> 2;
+            uint32_t hv = sky_hash((uint32_t)(sx_cell + 8192), (uint32_t)(sy_cell + 8192));
+            if ((hv & 63u) == 0u) {
+                int tw = ((hv >> 8) + (uint32_t)tw_tick) & 7u;
+                int lv = (tw == 0) ? 145 : ((tw == 4) ? 195 : 248);
+                int ox = x + (int)((hv >> 12) & 2u);
+                int tint = (int)((hv >> 14) & 3u);
+                int sr = (tint == 1) ? (lv * 210 >> 8) : lv;
+                int sg = (tint == 2) ? (lv * 225 >> 8) : lv;
+                int sb = (tint == 3) ? (lv * 190 >> 8) : lv;
+                if (ox < w) row[ox] = sp_rgb565(sr, sg, sb);
+                if ((hv & 256u) && ox + 1 < w) row[ox + 1] = sp_rgb565(sr >> 1, sg >> 1, sb >> 1);
+            }
+        }
+        return;
+    }
+    float pitch_shift = g->cam_pitch * 0.011f;
+    float t = (float)y / (float)(h > 1 ? h - 1 : 1) + pitch_shift;
+    if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
-    int r = (int)(s_sky_top[0] + (s_sky_bot[0] - s_sky_top[0]) * t);
-    int gr = (int)(s_sky_top[1] + (s_sky_bot[1] - s_sky_top[1]) * t);
-    int b = (int)(s_sky_top[2] + (s_sky_bot[2] - s_sky_top[2]) * t);
-    uint16_t c = sp_rgb565(r, gr, b);
+    int br = (int)(s_sky_top[0] + (s_sky_bot[0] - s_sky_top[0]) * t);
+    int bg = (int)(s_sky_top[1] + (s_sky_bot[1] - s_sky_top[1]) * t);
+    int bb = (int)(s_sky_top[2] + (s_sky_bot[2] - s_sky_top[2]) * t);
+    uint16_t c = sp_rgb565(br, bg, bb);
     for (int x = 0; x < w; x++) row[x] = c;
+
+    /* Outdoor Sky Dome: Twinkling Stars, Drifting Clouds, Moving Golden Sun & Crescent Silver Moon! */
+    if (g->zone != ZONE_ISLAND || g->is_underground) return;
+    float horizon_y = (float)h * (0.56f - pitch_shift);
+    if ((float)y > horizon_y + 12.0f) return;
+
+    float sun_ang = (g->time_of_day - 6.0f) * (3.1415926f / 12.0f);
+    float sun_sin = sinf(sun_ang);
+    float fov_x = 76.0f, fov_y = 48.0f;
+
+    /* 1. Twinkling Night / Dusk Starfield (anchored to 3D sky dome yaw & pitch!) */
+    if (sun_sin < 0.10f && (float)y < horizon_y - 4.0f) {
+        int sy_cell = (y + (int)(g->cam_pitch * 5.2f)) >> 2;
+        int yaw_px  = (int)(g->cam_yaw * ((float)w / fov_x));
+        int tw_tick = (int)(g->sim_time * 3.0f);
+        float star_vis = (0.10f - sun_sin) * 2.2f;
+        if (star_vis > 1.0f) star_vis = 1.0f;
+        if (g->weather == WEATHER_FOGGY) star_vis *= 0.35f;
+        else if (g->weather == WEATHER_DRIZZLE) star_vis *= 0.55f;
+        int star_lvl = (int)(225.0f * star_vis);
+        if (star_lvl > 32) {
+            for (int x = 0; x < w; x += 4) {
+                int sx_cell = (x + yaw_px) >> 2;
+                uint32_t hv = sky_hash((uint32_t)(sx_cell + 4096), (uint32_t)(sy_cell + 4096));
+                if ((hv & 127u) == 0u) {
+                    int tw = ((hv >> 8) + (uint32_t)tw_tick) & 7u;
+                    int lv = star_lvl - (tw == 0 ? 70 : (tw == 4 ? 35 : 0));
+                    if (lv < 40) lv = 40;
+                    int sr = br + ((lv * 255) >> 8); if (sr > 255) sr = 255;
+                    int sg = bg + ((lv * 252) >> 8); if (sg > 255) sg = 255;
+                    int sb = bb + ((lv * 240) >> 8); if (sb > 255) sb = 255;
+                    int ox = x + (int)((hv >> 12) & 3u);
+                    if (ox < w) row[ox] = sp_rgb565(sr, sg, sb);
+                    if ((hv & 256u) && ox + 1 < w) row[ox + 1] = sp_rgb565((sr + br) >> 1, (sg + bg) >> 1, (sb + bb) >> 1);
+                }
+            }
+        }
+    }
+
+    /* 2. Soft Drifting Sky Clouds (2 parallax bands drifting gently across the dome!) */
+    if ((float)y < horizon_y - 2.0f) {
+        float ny = ((float)y / (horizon_y > 16.0f ? horizon_y : 16.0f));
+        if (ny > 0.06f && ny < 0.86f) {
+            int cr = (sun_sin > 0.15f) ? 248 : (sun_sin > -0.18f ? 246 : 74);
+            int cg = (sun_sin > 0.15f) ? 248 : (sun_sin > -0.18f ? 174 : 88);
+            int cb = (sun_sin > 0.15f) ? 252 : (sun_sin > -0.18f ? 142 : 122);
+            if (g->weather == WEATHER_DRIZZLE || g->weather == WEATHER_FOGGY) {
+                cr = (cr * 3 + 120) >> 2; cg = (cg * 3 + 126) >> 2; cb = (cb * 3 + 138) >> 2;
+            }
+            int cov = (g->weather == WEATHER_CLEAR) ? 148 : (g->weather == WEATHER_BREEZY ? 132 : 108);
+            int drift = (int)(g->sim_time * 5.0f) + (int)(g->cam_yaw * ((float)w / fov_x));
+            int cy_band = (int)(ny * 10.0f);
+            float cy_frac = ny * 10.0f - (float)cy_band;
+            float env = 1.0f - fabsf(cy_frac * 2.0f - 1.0f);
+            if (env > 0.12f) {
+                int env_i = (int)(env * 255.0f);
+                for (int x = 0; x < w; x += 2) {
+                    int wx = (x + drift) >> 4;
+                    int wx_f = (x + drift) & 15;
+                    int h0 = (int)(sky_hash((uint32_t)(wx + 2048), (uint32_t)(cy_band * 17 + 9)) & 255u);
+                    int h1 = (int)(sky_hash((uint32_t)(wx + 2049), (uint32_t)(cy_band * 17 + 9)) & 255u);
+                    int v = h0 + (((h1 - h0) * wx_f) >> 4);
+                    int d = ((v - cov) * env_i) >> 8;
+                    if (d > 8) {
+                        int a = d * 2; if (a > 195) a = 195;
+                        int nr = br + (((cr - br) * a) >> 8);
+                        int ng = bg + (((cg - bg) * a) >> 8);
+                        int nb = bb + (((cb - bb) * a) >> 8);
+                        uint16_t cc = sp_rgb565(nr, ng, nb);
+                        row[x] = cc;
+                        if (x + 1 < w) row[x + 1] = cc;
+                    }
+                }
+            }
+        }
+    }
+
+    /* 3. Moving Golden Sun & Glowing Crescent Silver Moon! */
+    float sun_az = fmodf(90.0f + (g->time_of_day - 6.0f) * 15.0f + 720.0f, 360.0f);
+    float sun_el = sun_sin * 42.0f;
+    if (sun_el > -6.0f) {
+        float da = sun_az - g->cam_yaw;
+        while (da >  180.0f) da -= 360.0f;
+        while (da < -180.0f) da += 360.0f;
+        if (fabsf(da) < 52.0f) {
+            int sx = (int)((float)w * (0.5f + da / fov_x));
+            int sy = (int)(horizon_y - (sun_el / fov_y) * (float)h);
+            int dy = y - sy;
+            int r_halo = (w >= 800) ? 34 : 24;
+            int r_core = (w >= 800) ? 14 : 10;
+            if (dy >= -r_halo && dy <= r_halo) {
+                int x0 = sx - r_halo; if (x0 < 0) x0 = 0;
+                int x1 = sx + r_halo; if (x1 >= w) x1 = w - 1;
+                int rh2 = r_halo * r_halo, rc2 = r_core * r_core;
+                for (int x = x0; x <= x1; x++) {
+                    int dx = x - sx, d2 = dx * dx + dy * dy;
+                    if (d2 <= rc2) {
+                        row[x] = sp_rgb565(255, 250, 206);
+                    } else if (d2 < rh2) {
+                        int f = ((rh2 - d2) * 165) / rh2;
+                        int nr = br + (((255 - br) * f) >> 8);
+                        int ng = bg + (((216 - bg) * f) >> 8);
+                        int nb = bb + (((112 - bb) * f) >> 8);
+                        row[x] = sp_rgb565(nr, ng, nb);
+                    }
+                }
+            }
+        }
+    }
+
+    float moon_az = fmodf(sun_az + 180.0f, 360.0f);
+    float moon_el = -sun_el;
+    if (moon_el > -5.0f) {
+        float da = moon_az - g->cam_yaw;
+        while (da >  180.0f) da -= 360.0f;
+        while (da < -180.0f) da += 360.0f;
+        if (fabsf(da) < 52.0f) {
+            int mx = (int)((float)w * (0.5f + da / fov_x));
+            int my = (int)(horizon_y - (moon_el / fov_y) * (float)h);
+            int dy = y - my;
+            int r_halo = (w >= 800) ? 26 : 18;
+            int r_core = (w >= 800) ? 12 : 9;
+            if (dy >= -r_halo && dy <= r_halo) {
+                int x0 = mx - r_halo; if (x0 < 0) x0 = 0;
+                int x1 = mx + r_halo; if (x1 >= w) x1 = w - 1;
+                int rh2 = r_halo * r_halo, rc2 = r_core * r_core;
+                for (int x = x0; x <= x1; x++) {
+                    int dx = x - mx, d2 = dx * dx + dy * dy;
+                    if (d2 <= rc2) {
+                        /* Subtle lunar sea craters & silver rim */
+                        int cr_d = (dx + 3) * (dx + 3) + (dy + 2) * (dy + 2);
+                        row[x] = (cr_d < 22) ? sp_rgb565(196, 206, 224) : sp_rgb565(238, 244, 255);
+                    } else if (d2 < rh2) {
+                        int f = ((rh2 - d2) * 120) / rh2;
+                        int nr = br + (((186 - br) * f) >> 8);
+                        int ng = bg + (((210 - bg) * f) >> 8);
+                        int nb = bb + (((252 - bb) * f) >> 8);
+                        row[x] = sp_rgb565(nr, ng, nb);
+                    }
+                }
+            }
+        }
+    }
 }
 
 void sp_world_update_env(sp_game_t *g, float dt) {
@@ -1165,24 +1938,28 @@ void sp_world_update_env(sp_game_t *g, float dt) {
         g->day_count++;
     }
 
-    /* Weather transitions naturally every ~75 seconds */
-    g->weather_timer -= dt;
-    if (g->weather_timer <= 0.0f) {
-        g->weather = (sp_weather_t)(rng_next() % WEATHER_COUNT);
-        g->weather_timer = 65.0f + (float)(rng_next() % 45);
+    /* Weather transitions naturally every ~75 seconds (Server/Host owns canonical weather for LAN Clients!) */
+    if (g->lan_role != LAN_CLIENT) {
+        g->weather_timer -= dt;
+        if (g->weather_timer <= 0.0f) {
+            g->weather = (sp_weather_t)(rng_next() % WEATHER_COUNT);
+            g->weather_timer = 65.0f + (float)(rng_next() % 45);
+        }
     }
 
     e3d_params *pm = e3d_params_get(g->e3d);
     e3d_light  *lt = e3d_light_get(g->e3d);
 
     if (g->zone == ZONE_INN) {
-        s_sky_top[0] = 38; s_sky_top[1] = 28; s_sky_top[2] = 22;
-        s_sky_bot[0] = 66; s_sky_bot[1] = 46; s_sky_bot[2] = 32;
-        pm->ambient = 0.56f; pm->diffuse = 0.62f;
-        pm->fog_density = 0.008f; pm->fog_rgb565 = sp_rgb565(56, 40, 28);
-        pm->dark_halo = false;
-        lt->pos[0] = 16.0f; lt->pos[1] = 12.0f; lt->pos[2] = 12.0f;
-        lt->r = 255; lt->g = 228; lt->b = 186;
+        /* Cozy fireplace & candle hearth pools with soft corner shadows for sneaking! */
+        s_sky_top[0] = 32; s_sky_top[1] = 22; s_sky_top[2] = 18;
+        s_sky_bot[0] = 56; s_sky_bot[1] = 38; s_sky_bot[2] = 26;
+        pm->ambient = 0.44f; pm->diffuse = 0.62f;
+        pm->fog_density = 0.008f; pm->fog_rgb565 = sp_rgb565(48, 34, 24);
+        pm->dark_halo = true;
+        pm->dark_min = 17;
+        lt->pos[0] = 16.0f; lt->pos[1] = 12.0f; lt->pos[2] = 10.0f;
+        lt->r = 255; lt->g = 224; lt->b = 176;
         return;
     }
 
@@ -1225,6 +2002,41 @@ void sp_world_update_env(sp_game_t *g, float dt) {
         return;
     }
 
+    /* Underground Custom Dungeon Maps (Merfolk Rocky Grotto vs Spider Lab Cave — 24/7 moody lighting!) */
+    if (g->is_underground) {
+        if (g->map_theme == 1) {
+            /* Seafoa North Merfolk Rocky Grotto: damp coastal teal-slate mist */
+            s_sky_top[0] = 8;  s_sky_top[1] = 20; s_sky_top[2] = 30;
+            s_sky_bot[0] = 18; s_sky_bot[1] = 40; s_sky_bot[2] = 56;
+            pm->ambient = 0.34f; pm->diffuse = 0.70f;
+            pm->fog_density = 0.017f; pm->fog_rgb565 = sp_rgb565(16, 36, 52);
+            pm->dark_halo = true; pm->dark_min = 10;
+            lt->r = 166; lt->g = 224; lt->b = 248;
+        } else {
+            /* Seafoa South Spider Labyrinth Cave: deep dry cavern rock */
+            s_sky_top[0] = 10; s_sky_top[1] = 10; s_sky_top[2] = 16;
+            s_sky_bot[0] = 22; s_sky_bot[1] = 22; s_sky_bot[2] = 30;
+            pm->ambient = 0.28f; pm->diffuse = 0.72f;
+            pm->fog_density = 0.020f; pm->fog_rgb565 = sp_rgb565(20, 20, 28);
+            pm->dark_halo = true; pm->dark_min = 9;
+            lt->r = 216; lt->g = 198; lt->b = 180;
+        }
+        lt->pos[0] = g->px + 8.0f; lt->pos[1] = 16.0f; lt->pos[2] = g->pz - 8.0f;
+        {
+            static const float br_tbl[5] = { 0.60f, 0.80f, 1.00f, 1.22f, 1.48f };
+            float br = br_tbl[g->brightness_lvl < 5 ? g->brightness_lvl : 2];
+            pm->ambient *= br; pm->diffuse *= br;
+            if (pm->ambient > 1.15f) pm->ambient = 1.15f;
+            if (pm->diffuse > 1.25f) pm->diffuse = 1.25f;
+            int dmin = (int)((float)pm->dark_min * br);
+            pm->dark_min = (dmin < 5) ? 5 : (dmin > 24 ? 24 : dmin);
+        }
+        if (g->fog_mode == 0) pm->fog_density = 0.0f;
+        else if (g->fog_mode == 1) pm->fog_density *= 1.50f;
+        else if (g->fog_mode == 3) pm->fog_density *= 0.65f;
+        return;
+    }
+
     /* Sprawl Isle outdoor Day/Night sky + lighting */
     float hr = g->time_of_day;
     float sun = sinf((hr - 6.0f) * (3.1415926f / 12.0f)); /* +1 at noon, -1 at midnight */
@@ -1242,23 +2054,26 @@ void sp_world_update_env(sp_game_t *g, float dt) {
         pm->dark_halo = false;
         lt->r = 255; lt->g = 248; lt->b = 228;
     } else if (sun > -0.18f) {
-        /* Golden Dawn / Dusk */
+        /* Golden Dawn / Dusk — street lamps & torches begin casting warm pools as evening settles! */
         s_sky_top[0] = 92;  s_sky_top[1] = 66;  s_sky_top[2] = 118;
         s_sky_bot[0] = 236; s_sky_bot[1] = 138; s_sky_bot[2] = 88;
         pm->ambient = 0.38f;
         pm->diffuse = 0.62f;
-        pm->dark_halo = false;
+        pm->dark_halo = (sun < 0.04f);
+        pm->dark_min = 22;
         lt->r = 255; lt->g = 192; lt->b = 132;
     } else {
         /* Crisp Starry Moonlit Night with gentle warm village lantern halos (NO green blowout!) */
-        s_sky_top[0] = 12; s_sky_top[1] = 20; s_sky_top[2] = 44;
-        s_sky_bot[0] = 26; s_sky_bot[1] = 40; s_sky_bot[2] = 74;
+        s_sky_top[0] = 10; s_sky_top[1] = 16; s_sky_top[2] = 36;
+        s_sky_bot[0] = 22; s_sky_bot[1] = 34; s_sky_bot[2] = 64;
         pm->ambient = 0.34f;
         pm->diffuse = 0.50f;
         pm->dark_halo = true;
-        pm->dark_min = 16; /* 50% moonlit baseline so night stays clean & readable */
+        pm->dark_min = 13; /* Refined moonlit shadow vs lantern contrast for stealth hiding! */
         lt->r = 186; lt->g = 204; lt->b = 246;
     }
+    /* Lights Out late at night (22:00..05:30) once villagers are asleep indoors! */
+    g->lights_out = (g->zone == ZONE_ISLAND && !g->is_underground && (hr >= 22.0f || hr < 5.5f));
 
     if (g->weather == WEATHER_DRIZZLE || g->weather == WEATHER_FOGGY) {
         s_sky_top[0] = (s_sky_top[0] * 7 + 110 * 3) / 10;
@@ -1296,6 +2111,44 @@ void sp_world_update_env(sp_game_t *g, float dt) {
     lt->pos[0] = g->px + 30.0f * cosf(hr * 0.26f);
     lt->pos[1] = 42.0f;
     lt->pos[2] = g->pz + 30.0f * sinf(hr * 0.26f);
+}
+
+void sp_world_weapon_label(const sp_game_t *g, char *out, size_t sz) {
+    static const char *const cls_w[CLASS_COUNT] = {
+        "Blade", "Staff", "Mace", "Broadsword", "Blaster", "Bow", "Wraps"
+    };
+    static const char *const tier_p[4] = { "Starter", "Iron", "Steel", "Lancer" };
+    int c = ((int)g->hero_class >= 0 && (int)g->hero_class < CLASS_COUNT) ? (int)g->hero_class : 0;
+    int t = (g->weapon_tier >= 0 && g->weapon_tier < 4) ? g->weapon_tier : 0;
+    if (g->has_katana && g->equip_katana) {
+        static const char *const k_tier[4] = { "Katana", "Tempered Katana", "Master Katana", "Imperial Katana" };
+        if (g->weapon_plus > 0) snprintf(out, sz, "%s +%d", k_tier[t], g->weapon_plus);
+        else                    snprintf(out, sz, "%s", k_tier[t]);
+        return;
+    }
+    if (g->weapon_plus > 0) {
+        snprintf(out, sz, "%s %s +%d", tier_p[t], cls_w[c], g->weapon_plus);
+    } else if (t == 0 && g->has_starter_weap) {
+        snprintf(out, sz, "Starter %s (0G)", cls_w[c]);
+    } else if (t == 0 && !g->has_starter_weap && g->weapon_plus == 0) {
+        snprintf(out, sz, "Bare Hands");
+    } else {
+        snprintf(out, sz, "%s %s", tier_p[t], cls_w[c]);
+    }
+}
+
+void sp_world_armor_label(const sp_game_t *g, char *out, size_t sz) {
+    static const char *const tier_a[4] = { "Starter Tunic", "Leather Vest", "Chain Mail", "Sunplate" };
+    int t = (g->armor_tier >= 0 && g->armor_tier < 4) ? g->armor_tier : 0;
+    if (g->armor_plus > 0) {
+        snprintf(out, sz, "%s +%d", tier_a[t], g->armor_plus);
+    } else if (t == 0 && g->has_starter_armor) {
+        snprintf(out, sz, "Starter Tunic (0G)");
+    } else if (t == 0 && !g->has_starter_armor && g->armor_plus == 0) {
+        snprintf(out, sz, "Traveler Cloth");
+    } else {
+        snprintf(out, sz, "%s", tier_a[t]);
+    }
 }
 
 /* ── Persistent Adventurer Save / Continue (/sd/apps/sprawl_isle_save.bin) ─ */
@@ -1341,31 +2194,61 @@ typedef struct {
     float    px, pz, pyaw, cam_yaw;
     int      hp, max_hp, gold, coffee, potions;
     int      weapon_tier, armor_tier;
-    int      loot[LOOT_COUNT];
+    int      loot[10];
     int      missions_cleared[MSTYLE_COUNT][MDIFF_COUNT];
     float    time_of_day;
     int      day_count;
     int      render_scale;
     int      aa_mode;
     uint8_t  show_fps;
-    uint8_t  pad1[3];
+    uint8_t  first_person;
+    uint8_t  pad1[2];
     int      level;
     int      xp;
     int      xp_next;
     int      monsters_slain;
+    /* v4 tail fields (keeps v2/v3 offsets 100% unchanged!) */
+    int      antidote_herbs;
+    uint8_t  has_antidote_skill;
+    uint8_t  herb_quest_state;
+    uint8_t  torches;
+    uint8_t  torches_saved;
+    /* v5 tail fields: Controller layout preset + custom button bindings! */
+    uint8_t  ctrl_preset;
+    uint8_t  brightness_lvl;
+    uint8_t  audio_mode;
+    uint8_t  audio_vol;
+    uint32_t ctrl_bind[ACT_COUNT];
+    /* v8 tail fields: Forge +1 upgrade levels & salvaged equipment pieces! */
+    int      weapon_plus;
+    int      armor_plus;
+    int      equip_weap_pieces;
+    int      equip_armor_pieces;
+    uint8_t  has_starter_weap;
+    uint8_t  has_starter_armor;
+    uint8_t  has_katana;
+    uint8_t  equip_katana;
+    /* v9 tail fields: Perspone-SMO v1.0 Body 1/2, Start City, Main Storyline, Radial Dungeons, Big Bad & Map! */
+    uint8_t  body_type;
+    uint8_t  start_city;
+    uint8_t  story_stage;
+    uint8_t  big_bad_clears;
+    uint8_t  radial_done_mask;
+    uint8_t  active_goal;
+    char     saved_map[48];
 } sp_save_data_t;
 
 bool sp_world_save_game(const sp_game_t *g) {
     sp_save_data_t d;
     memset(&d, 0, sizeof(d));
     d.magic = SP_SAVE_MAGIC;
-    d.version = 3;
+    d.version = 9;
     snprintf(d.player_name, sizeof(d.player_name), "%s", g->player_name);
     d.zone = (uint8_t)(g->zone == ZONE_MISSION ? ZONE_ISLAND : g->zone);
     d.hero_class = (uint8_t)g->hero_class;
     d.weather = (uint8_t)g->weather;
-    d.px = (g->zone == ZONE_MISSION) ? 132.0f : g->px;
-    d.pz = (g->zone == ZONE_MISSION) ? 60.0f  : g->pz;
+    d.px = (g->zone == ZONE_MISSION) ? 96.0f : g->px;
+    d.pz = (g->zone == ZONE_MISSION) ? 67.5f : g->pz;
     d.pyaw = g->pyaw;
     d.cam_yaw = g->cam_yaw;
     d.hp = g->hp; d.max_hp = g->max_hp;
@@ -1378,10 +2261,36 @@ bool sp_world_save_game(const sp_game_t *g) {
     d.render_scale = g->render_scale;
     d.aa_mode = g->aa_mode;
     d.show_fps = g->show_fps ? 1 : 0;
+    d.first_person = g->first_person ? 1 : 0;
     d.level = g->level > 0 ? g->level : 1;
     d.xp = g->xp;
     d.xp_next = g->xp_next >= 50 ? g->xp_next : 100;
     d.monsters_slain = g->monsters_slain;
+    d.antidote_herbs = g->loot[LOOT_ANTIDOTE_HERB];
+    d.has_antidote_skill = g->has_antidote_skill ? 1 : 0;
+    d.herb_quest_state = g->herb_quest_state;
+    d.torches = (uint8_t)(g->torches < 0 ? 0 : (g->torches > 99 ? 99 : g->torches));
+    d.torches_saved = 1;
+    d.ctrl_preset = g->ctrl_preset;
+    d.brightness_lvl = g->brightness_lvl;
+    d.audio_mode = g->audio_mode;
+    d.audio_vol = (uint8_t)(g->audio_vol < 0 ? 0 : (g->audio_vol > 100 ? 100 : g->audio_vol));
+    memcpy(d.ctrl_bind, g->ctrl_bind, sizeof(d.ctrl_bind));
+    d.weapon_plus = g->weapon_plus;
+    d.armor_plus = g->armor_plus;
+    d.equip_weap_pieces = g->equip_weap_pieces;
+    d.equip_armor_pieces = g->equip_armor_pieces;
+    d.has_starter_weap = g->has_starter_weap ? 1 : 0;
+    d.has_starter_armor = g->has_starter_armor ? 1 : 0;
+    d.has_katana = g->has_katana ? 1 : 0;
+    d.equip_katana = g->equip_katana ? 1 : 0;
+    d.body_type = g->body_type;
+    d.start_city = g->start_city;
+    d.story_stage = g->story_stage;
+    d.big_bad_clears = g->big_bad_clears;
+    d.radial_done_mask = g->radial_done_mask;
+    d.active_goal = g->active_goal;
+    snprintf(d.saved_map, sizeof(d.saved_map), "%.47s", g->is_custom_map ? g->custom_map_file : "");
 
     FILE *f = fopen(SP_SAVE_PATH, "wb");
     if (!f) return false;
@@ -1399,7 +2308,15 @@ bool sp_world_load_save(sp_game_t *g) {
     size_t nr = fread(&d, 1, sizeof(d), f);
     fclose(f);
     size_t v2_sz = offsetof(sp_save_data_t, level);
-    if (d.magic != SP_SAVE_MAGIC || !((d.version == 2 && nr >= v2_sz) || (d.version == 3 && nr == sizeof(d)))) return false;
+    size_t v3_sz = offsetof(sp_save_data_t, antidote_herbs);
+    size_t v4_sz = offsetof(sp_save_data_t, ctrl_preset);
+    size_t v7_sz = offsetof(sp_save_data_t, weapon_plus);
+    size_t v8_sz = offsetof(sp_save_data_t, body_type);
+    if (d.magic != SP_SAVE_MAGIC ||
+        !((d.version == 2 && nr >= v2_sz) || (d.version == 3 && nr >= v3_sz) ||
+          (d.version == 4 && nr >= v4_sz) || ((d.version >= 5 && d.version <= 7) && nr >= v7_sz) ||
+          (d.version == 8 && nr >= v8_sz) || (d.version == 9 && nr == sizeof(d))))
+        return false;
 
     if (d.player_name[0]) snprintf(g->player_name, sizeof(g->player_name), "%.14s", d.player_name);
     g->hero_class = (d.hero_class < CLASS_COUNT) ? (sp_class_t)d.hero_class : CLASS_FIGHTER;
@@ -1409,23 +2326,71 @@ bool sp_world_load_save(sp_game_t *g) {
     if (g->hp > g->max_hp) g->hp = g->max_hp;
     g->gold = d.gold; g->coffee = d.coffee; g->potions = d.potions;
     g->weapon_tier = d.weapon_tier; g->armor_tier = d.armor_tier;
-    memcpy(g->loot, d.loot, sizeof(g->loot));
+    memcpy(g->loot, d.loot, sizeof(d.loot));
+    g->loot[LOOT_ANTIDOTE_HERB] = (d.version >= 4 && d.antidote_herbs > 0) ? d.antidote_herbs : 0;
+    g->has_antidote_skill = (d.version >= 4 && d.has_antidote_skill != 0);
+    g->herb_quest_state = (d.version >= 4) ? d.herb_quest_state : 0;
+    g->torches = (d.version >= 4 && d.torches_saved) ? (int)d.torches : 3;
+    if (d.version >= 5) {
+        g->ctrl_preset = (d.ctrl_preset <= 2) ? d.ctrl_preset : 0;
+        if (d.brightness_lvl < 5) g->brightness_lvl = d.brightness_lvl;
+        if (d.audio_mode < 4) g->audio_mode = d.audio_mode;
+        if (d.audio_vol <= 100) g->audio_vol = (int)d.audio_vol;
+        if (d.version >= 7) {
+            bool valid_bind = false;
+            for (int i = 0; i < ACT_COUNT; i++) if (d.ctrl_bind[i] != 0) valid_bind = true;
+            if (valid_bind) memcpy(g->ctrl_bind, d.ctrl_bind, sizeof(g->ctrl_bind));
+        }
+    }
+    if (d.version >= 8) {
+        g->weapon_plus = d.weapon_plus > 0 ? d.weapon_plus : 0;
+        g->armor_plus  = d.armor_plus  > 0 ? d.armor_plus  : 0;
+        g->equip_weap_pieces  = d.equip_weap_pieces  > 0 ? d.equip_weap_pieces  : 0;
+        g->equip_armor_pieces = d.equip_armor_pieces > 0 ? d.equip_armor_pieces : 0;
+        g->has_starter_weap   = (d.has_starter_weap != 0);
+        g->has_starter_armor  = (d.has_starter_armor != 0);
+        g->has_katana         = (d.has_katana != 0);
+        g->equip_katana       = (d.has_katana != 0 && d.equip_katana != 0);
+    } else {
+        g->has_starter_weap = true;
+        g->has_starter_armor = true;
+    }
+    if (d.version >= 9) {
+        g->body_type        = d.body_type ? 1 : 0;
+        g->start_city       = d.start_city < 8 ? d.start_city : 0;
+        g->story_stage      = d.story_stage <= 7 ? d.story_stage : 0;
+        g->big_bad_clears   = d.big_bad_clears;
+        g->radial_done_mask = d.radial_done_mask;
+        g->active_goal      = d.active_goal <= 7 ? d.active_goal : 0;
+        if (d.saved_map[0]) {
+            snprintf(g->custom_map_file, sizeof(g->custom_map_file), "%.47s", d.saved_map);
+            g->is_custom_map = true;
+        }
+    }
     memcpy(g->missions_cleared, d.missions_cleared, sizeof(g->missions_cleared));
     g->time_of_day = (d.time_of_day >= 0.0f && d.time_of_day < 24.0f) ? d.time_of_day : 10.5f;
     g->day_count = d.day_count >= 1 ? d.day_count : 1;
     if (d.render_scale >= 50 && d.render_scale <= 100) g->render_scale = d.render_scale;
     g->aa_mode = d.aa_mode ? 1 : 0;
     g->show_fps = (d.show_fps != 0);
+    g->first_person = (d.version >= 6) ? (d.first_person != 0) : true; /* First-Person default! */
     g->level = (d.version >= 3 && d.level >= 1) ? d.level : 1;
     g->xp = (d.version >= 3 && d.xp >= 0) ? d.xp : 0;
     g->xp_next = (d.version >= 3 && d.xp_next >= 50) ? d.xp_next : (100 + (g->level - 1) * 45);
     g->monsters_slain = (d.version >= 3 && d.monsters_slain >= 0) ? d.monsters_slain : 0;
 
     if (d.zone == ZONE_INN) {
+        FILE *probe = fopen("/sd/maps/western_archipelago.spmap", "rb");
+        if (probe) {
+            fclose(probe);
+            g->is_custom_map = true;
+            snprintf(g->custom_map_file, sizeof(g->custom_map_file), "western_archipelago.spmap");
+            g->return_x = 84.0f; g->return_z = 69.5f;
+        }
         sp_world_load_inn(g);
         g->px = d.px; g->pz = d.pz; g->py = 0.0f;
     } else {
-        sp_world_load_island(g, d.px, d.pz);
+        sp_cmap_load_home(g, d.px, d.pz, true);
     }
     g->pyaw = d.pyaw;
     g->cam_yaw = d.cam_yaw;

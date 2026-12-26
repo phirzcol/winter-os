@@ -53,7 +53,7 @@ esp_err_t esp_lcd_new_panel_hx8394(const esp_lcd_panel_io_handle_t io,
 #define HX8394_720_1280_PANEL_DPI_CONFIG_RGB565()        \
     {                                                    \
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,     \
-        .dpi_clock_freq_mhz = 58,                        \
+        .dpi_clock_freq_mhz = 48,                        \
         .virtual_channel = 0,                            \
         .in_color_format = LCD_COLOR_FMT_RGB565,         \
         .out_color_format = LCD_COLOR_FMT_RGB565,        \
@@ -73,7 +73,7 @@ esp_err_t esp_lcd_new_panel_hx8394(const esp_lcd_panel_io_handle_t io,
 #define HX8394_720_1280_PANEL_DPI_CONFIG_RGB565()        \
     {                                                    \
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,     \
-        .dpi_clock_freq_mhz = 58,                        \
+        .dpi_clock_freq_mhz = 48,                        \
         .virtual_channel = 0,                            \
         .pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565,   \
         .num_fbs = 2,                                    \

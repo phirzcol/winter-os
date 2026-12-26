@@ -6,8 +6,10 @@
 #include "sprawl_types.h"
 
 void sp_npcs_init(sp_game_t *g);
+void sp_npcs_bind_schedules(sp_game_t *g);
 void sp_npcs_update(sp_game_t *g, float dt);
 int  sp_npcs_find_nearest(const sp_game_t *g, float max_dist);
+bool sp_npc_provoke_at(sp_game_t *g, float hx, float hz, float max_r);
 void sp_npc_open_chat(sp_game_t *g, int npc_idx);
 void sp_npc_offer_coffee(sp_game_t *g, int npc_idx);
 void sp_npc_reply_topic(sp_game_t *g, int npc_idx, int topic_idx);

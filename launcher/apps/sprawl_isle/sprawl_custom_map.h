@@ -66,5 +66,16 @@ typedef struct __attribute__((packed)) {
 
 void sp_cmap_scan_dir(sp_game_t *g);
 bool sp_cmap_load_file(sp_game_t *g, const char *filename, float override_x, float override_z, bool use_override);
+void sp_cmap_load_home(sp_game_t *g, float ox, float oz, bool use_override);
 void sp_cmap_check_region_edges(sp_game_t *g, float dt);
 bool sp_cmap_try_pickup_and_building_act(sp_game_t *g);
+bool sp_ferry_is_portal(const sp_portal_t *pt);
+void sp_ferry_update(sp_game_t *g, float dt);
+void sp_ferry_skip(sp_game_t *g);
+void sp_train_init_for_map(sp_game_t *g, bool from_arrival);
+void sp_train_update(sp_game_t *g, float dt);
+bool sp_train_try_board(sp_game_t *g);
+void sp_rocket_init_for_map(sp_game_t *g, bool start_reassembly);
+void sp_rocket_update(sp_game_t *g, float dt);
+bool sp_rocket_try_board(sp_game_t *g);
+bool sp_rocket_return_from_station(sp_game_t *g);

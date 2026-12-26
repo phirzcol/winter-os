@@ -50,5 +50,9 @@ NUL
 
 # Local Sprawl Isle runtime saves & AI memories (personal per-device state)
 launcher/apps/sprawl_isle/ai_memories/
+launcher/apps/sprawl_isle/world_state.json
+launcher/apps/sprawl_isle/world_state.json.tmp
+launcher/apps/sprawl_isle/telegram_config.json
+launcher/apps/sprawl_isle/telegram_config.json.tmp
 pc_tools/pc_launcher/pc_sd/apps/sprawl_player_name.txt
 pc_tools/pc_launcher/pc_sd/apps/sprawl_isle_save.bin

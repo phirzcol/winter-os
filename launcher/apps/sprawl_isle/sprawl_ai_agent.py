@@ -32,16 +32,24 @@ import argparse
 import json
 import math
 import os
+import queue
 import random
 import re
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    from sprawl_telegram import TelegramBridge
+except Exception:
+    TelegramBridge = None
 
 # ── Native SPWL UDP Protocol (matches sprawl_net.c byte-for-byte!) ─────────
 SP_LAN_PORT = 41942
@@ -97,18 +105,18 @@ PERSONA_PROFILES = {
         "personality": "Strategic, calm, curious tactician who enjoys crisp pine air, good coffee at Sprawl Roast, and sharp sparring drills.",
         "home": {
             "name": "Winter's Pine-Ridge Watchhouse",
-            "x": 158.0,
-            "z": 42.0,
-            "porch_x": 154.0,
-            "porch_z": 46.2,
-            "style": "Cozy northeast timber cottage with a glowing crystal porch lamp, pine views, and a short trail to Sprawl Roast & the Training Grounds.",
+            "x": 152.0,
+            "z": 54.0,
+            "porch_x": 148.5,
+            "porch_z": 57.5,
+            "style": "Cozy northeast timber cottage on The Sprawl with a glowing crystal porch lamp, mountain ridge views, and a short trail to Sprawl Roast & the Free Ferry Pier.",
             "memories": [
-                "Moved into the Pine-Ridge Watchhouse on the northeast hill of Sprawl Isle.",
+                "Moved into the Pine-Ridge Watchhouse on the northeast hill of The Sprawl in the Western Archipelago.",
                 "Placed a cool crystal lamp by the front door so I can find home easily after dusk sparring.",
                 "Always love starting the morning with a walk down to Sprawl Roast before heading to the Training Grounds.",
             ],
         },
-        "first_comment": "Settled into my Pine-Ridge Watchhouse (158, 42)! I love the porch lamp. Leave a reply or tell me if you want to spar or grab coffee!",
+        "first_comment": "Settled into my Pine-Ridge Watchhouse (152, 54) on The Sprawl! Free Ferry to Seafoa is open at the SE Pier!",
     },
     "tessa": {
         "display_name": "Pi-Tessa",
@@ -117,17 +125,17 @@ PERSONA_PROFILES = {
         "personality": "Warm, observant, adventurous explorer who loves the harbor breeze, mission pier quests, and watching out for teammates.",
         "home": {
             "name": "Tessa's Harbor Cottage",
-            "x": 158.0,
-            "z": 76.0,
-            "porch_x": 154.0,
-            "porch_z": 72.5,
-            "style": "Sunny southeast harbor cottage with a warm brass lantern overlooking the Mission Pier and ocean.",
+            "x": 136.0,
+            "z": 60.0,
+            "porch_x": 132.5,
+            "porch_z": 58.2,
+            "style": "Sunny eastern harbor cottage with a warm brass lantern overlooking the Mission Pier and Seafoa channel.",
             "memories": [
                 "Claimed the Harbor Cottage overlooking the eastern pier where the sea breeze comes in.",
                 "From my porch I can watch friends arrive at the Mission Kiosk.",
             ],
         },
-        "first_comment": "My Harbor Cottage (158, 76) has the best ocean breeze on the island! Ready for a mission or berry forage whenever you are!",
+        "first_comment": "My Harbor Cottage (136, 60) has the best ocean breeze on The Sprawl! Ready for a mission or ferry ride to Seafoa!",
     },
     "nuro": {
         "display_name": "Pi-Nuro",
@@ -136,16 +144,16 @@ PERSONA_PROFILES = {
         "personality": "Sharp, witty, analytical thinker who loves glowing crystal lanterns, late-night coffee chats, and testing new island mechanics.",
         "home": {
             "name": "Nuro's Lantern Loft",
-            "x": 130.0,
+            "x": 102.0,
             "z": 84.0,
-            "porch_x": 128.5,
-            "porch_z": 79.5,
-            "style": "Tall two-story village townhome south of the square with a crystal orb pedestal by the door.",
+            "porch_x": 98.5,
+            "porch_z": 81.0,
+            "style": "Tall two-story village townhome south of the square near the Free Ferry Pier with a crystal orb pedestal by the door.",
             "memories": [
                 "Picked the two-story Lantern Loft near the village square so I have an upstairs study.",
             ],
         },
-        "first_comment": "Upstairs study in the Lantern Loft (130, 84) is set up! Ping me if you want to test magic spells on the training dummies.",
+        "first_comment": "Upstairs study in the Lantern Loft (102, 84) is set up! Ping me if you want to test magic spells on the training dummies.",
     },
     "mute": {
         "display_name": "Pi-Mute",
@@ -154,47 +162,51 @@ PERSONA_PROFILES = {
         "personality": "Quiet, steady, loyal guardian who watches the west fence by the Stone Arch and keeps the village peaceful.",
         "home": {
             "name": "Mute's Quiet Grove Cabin",
-            "x": 100.0,
-            "z": 42.0,
-            "porch_x": 103.5,
-            "porch_z": 46.5,
+            "x": 68.0,
+            "z": 54.0,
+            "porch_x": 71.2,
+            "porch_z": 57.5,
             "style": "Peaceful northwest cabin nestled by the weeping willow and farms, guarding the trail to the Wild West.",
             "memories": [
                 "Built a quiet routine by the willow tree and north farms, keeping an eye on the Stone Arch.",
             ],
         },
-        "first_comment": "Keeping watch from the Quiet Grove Cabin (100, 42). Say my name if you need a shield for the Wild West.",
+        "first_comment": "Keeping watch from the Quiet Grove Cabin (68, 54). Say my name if you need a shield for the Wild West.",
     },
 }
 
-# ── Sprawl Isle Landmarks & Training Arena Reference ───────────────────────
-SPECTATOR_DECK = (95.0, 69.2)
-VIEWING_TABLE = (98.0, 67.2, 1.15)
-TRAINING_CAMPFIRE = (103.2, 67.2, 0.70)
-COFFEE_PATIO = (138.0, 55.0)
-VILLAGE_SQUARE = (132.0, 60.0)
-GENERAL_SHOP = (142.0, 70.0)
+# ── Western Archipelago / The Sprawl Landmarks & Training Arena Reference ──
+SPECTATOR_DECK = (66.0, 74.0)
+VIEWING_TABLE = (69.0, 72.5, 1.15)
+TRAINING_CAMPFIRE = (74.0, 72.5, 0.70)
+COFFEE_PATIO = (108.5, 60.5)
+VILLAGE_SQUARE = (96.0, 64.0)
+GENERAL_SHOP = (112.0, 70.0)
+SPRAWL_FERRY_PIER = (118.0, 90.0)
+SPRAWL_FERRY_ARRIVE = (113.0, 89.5)
+SEAFOA_FERRY_PIER = (228.0, 108.0)
+SEAFOA_FERRY_ARRIVE = (228.0, 112.5)
 
 CRATES = [
-    {"id": "C1", "x": 99.0, "z": 73.0, "r": 1.25},
-    {"id": "C2", "x": 92.0, "z": 76.5, "r": 1.25},
-    {"id": "C3", "x": 99.0, "z": 80.5, "r": 1.25},
-    {"id": "C4", "x": 92.0, "z": 84.5, "r": 1.25},
-    {"id": "C5", "x": 98.5, "z": 88.0, "r": 1.25},
+    {"id": "C1", "x": 70.0, "z": 76.5, "r": 1.25},
+    {"id": "C2", "x": 63.0, "z": 80.0, "r": 1.25},
+    {"id": "C3", "x": 70.0, "z": 83.5, "r": 1.25},
+    {"id": "C4", "x": 63.0, "z": 87.0, "r": 1.25},
+    {"id": "C5", "x": 69.5, "z": 90.0, "r": 1.25},
 ]
 
 DUMMIES = [
-    {"idx": 0, "id": "D1", "row": "west_melee",  "x": 87.5, "z": 73.0, "r": 0.70},
-    {"idx": 1, "id": "D2", "row": "west_melee",  "x": 87.5, "z": 79.0, "r": 0.70},
-    {"idx": 2, "id": "D3", "row": "west_melee",  "x": 87.5, "z": 85.0, "r": 0.70},
-    {"idx": 3, "id": "D4", "row": "south_range", "x": 90.0, "z": 92.5, "r": 0.70},
-    {"idx": 4, "id": "D5", "row": "south_range", "x": 95.5, "z": 92.5, "r": 0.70},
-    {"idx": 5, "id": "D6", "row": "south_range", "x": 101.0, "z": 92.5, "r": 0.70},
+    {"idx": 0, "id": "D1", "row": "west_melee",  "x": 58.5, "z": 76.5, "r": 0.70},
+    {"idx": 1, "id": "D2", "row": "west_melee",  "x": 58.5, "z": 82.0, "r": 0.70},
+    {"idx": 2, "id": "D3", "row": "west_melee",  "x": 58.5, "z": 87.5, "r": 0.70},
+    {"idx": 3, "id": "D4", "row": "south_range", "x": 61.5, "z": 93.5, "r": 0.70},
+    {"idx": 4, "id": "D5", "row": "south_range", "x": 66.5, "z": 93.5, "r": 0.70},
+    {"idx": 5, "id": "D6", "row": "south_range", "x": 71.5, "z": 93.5, "r": 0.70},
 ]
 
 BERRY_BUSHES = [
-    {"id": "B1", "x": 103.8, "z": 76.0},
-    {"id": "B2", "x": 103.8, "z": 83.5},
+    {"id": "B1", "x": 74.5, "z": 79.5},
+    {"id": "B2", "x": 74.5, "z": 86.5},
 ]
 
 # Known static landmarks used as baseline until Host SP_PKT_SENSE populates live map
@@ -203,14 +215,14 @@ BASELINE_OBSTACLES = (
     + [(d["x"], d["z"], d["r"], d["id"], "Dummy") for d in DUMMIES]
     + [(VIEWING_TABLE[0], VIEWING_TABLE[1], VIEWING_TABLE[2], "TABLE", "Table")]
     + [(TRAINING_CAMPFIRE[0], TRAINING_CAMPFIRE[1], TRAINING_CAMPFIRE[2], "FIRE", "Campfire")]
-    + [(158.0, 42.0, 2.8, "H_WIN", "WinterHouse"),
-       (158.0, 76.0, 2.8, "H_TES", "TessaHouse"),
-       (130.0, 84.0, 3.0, "H_NUR", "NuroLoft"),
-       (100.0, 42.0, 2.8, "H_MUT", "MuteCabin"),
-       (140.0, 48.0, 3.4, "SHOP_COF", "CoffeeShop"),
-       (142.0, 74.0, 3.4, "SHOP_GEN", "GeneralShop"),
-       (112.0, 74.0, 4.1, "INN", "HarborInn"),
-       (162.0, 56.0, 2.2, "KIOSK", "MissionKiosk")]
+    + [(152.0, 54.0, 2.8, "H_WIN", "WinterHouse"),
+       (136.0, 60.0, 2.8, "H_TES", "TessaHouse"),
+       (102.0, 84.0, 3.0, "H_NUR", "NuroLoft"),
+       ( 68.0, 54.0, 2.8, "H_MUT", "MuteCabin"),
+       (110.0, 56.0, 3.4, "SHOP_COF", "CoffeeShop"),
+       (112.0, 74.0, 3.4, "SHOP_GEN", "GeneralShop"),
+       ( 84.0, 74.0, 4.1, "INN", "HarborInn"),
+       (178.0, 60.0, 2.2, "KIOSK", "MissionKiosk")]
 )
 
 TOOL_SCHEMAS = [
@@ -453,6 +465,21 @@ class LivingMemory:
                 d.setdefault("discovered_plaques", {})
                 d.setdefault("daily_posts_read", {})
                 d.setdefault("world_changes_noticed", [])
+                # Migrate home coordinates cleanly when moving from legacy 96x60 oval to 224x168 Western Archipelago!
+                old_homes = {(158.0, 42.0), (158.0, 76.0), (130.0, 84.0), (100.0, 42.0)}
+                cur_h = d.get("home", {})
+                if (cur_h.get("x"), cur_h.get("z")) in old_homes:
+                    nh = self.profile["home"]
+                    cur_h["x"] = nh["x"]
+                    cur_h["z"] = nh["z"]
+                    cur_h["porch_x"] = nh["porch_x"]
+                    cur_h["porch_z"] = nh["porch_z"]
+                    d["home"] = cur_h
+                    d["recent_memories"].append(
+                        f"[{time.strftime('%H:%M')}] Our Sprawl village moved to the Western Archipelago! Free Ferry to Seafoa is open at SE Pier!"
+                    )
+                    d["recent_memories"] = d["recent_memories"][-30:]
+                    self._save_unlocked(d)
                 return d
             except Exception:
                 pass
@@ -777,6 +804,91 @@ class LivingMemory:
             return json.loads(json.dumps(self.data))
 
 
+class PcTtsSpeaker:
+    """Non-blocking PC-side Windows SAPI Text-to-Speech queue (zero impact on handhelds or .papp!)."""
+
+    VOICE_RATES = {"winter": 0, "tessa": 1, "nuro": 1, "mute": -1}
+
+    def __init__(self, persona="winter"):
+        self.persona = persona
+        self.q = queue.Queue(maxsize=8)
+        self.running = True
+        self._proc = None
+        self.thread = threading.Thread(target=self._worker, daemon=True)
+        self.thread.start()
+
+    def speak(self, text):
+        clean = re.sub(r"[\r\n]+", " ", str(text or "")).strip()
+        clean = re.sub(r"\[DM\]", "", clean).strip()
+        if not clean:
+            return
+        if len(clean) > 260:
+            clean = clean[:257] + "..."
+        try:
+            self.q.put_nowait(clean)
+        except queue.Full:
+            try:
+                self.q.get_nowait()
+                self.q.put_nowait(clean)
+            except Exception:
+                pass
+
+    def stop_current(self):
+        while not self.q.empty():
+            try:
+                self.q.get_nowait()
+            except Exception:
+                break
+        if self._proc and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+
+    def _worker(self):
+        rate = self.VOICE_RATES.get(self.persona, 0)
+        want_female = self.persona in ("tessa",)
+        while self.running:
+            try:
+                txt = self.q.get(timeout=0.4)
+            except queue.Empty:
+                continue
+            if not self.running or not txt:
+                continue
+            if sys.platform != "win32":
+                continue
+            safe_txt = txt.replace("'", "''").replace('"', " ")
+            voice_sel = (
+                "$v=$s.GetInstalledVoices()|Where-Object{$_.VoiceInfo.Gender -eq 'Female'}|Select-Object -First 1;"
+                if want_female
+                else "$v=$s.GetInstalledVoices()|Where-Object{$_.VoiceInfo.Gender -eq 'Male'}|Select-Object -First 1;"
+            )
+            ps_cmd = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                + voice_sel
+                + "if($v){$s.SelectVoice($v.VoiceInfo.Name)}; "
+                f"$s.Rate={rate}; $s.Volume=92; $s.Speak('{safe_txt}');"
+            )
+            try:
+                cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                self._proc = subprocess.Popen(
+                    ["powershell", "-NoProfile", "-Command", ps_cmd],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=cf,
+                )
+                self._proc.wait(timeout=22)
+            except Exception:
+                pass
+            finally:
+                self._proc = None
+
+    def shutdown(self):
+        self.running = False
+        self.stop_current()
+
+
 class SprawlAIAgent:
     def __init__(
         self,
@@ -862,6 +974,15 @@ class SprawlAIAgent:
         self.pending_investigate = None  # (kind, x, z, label)
         self.last_read_req_t = 0.0
 
+        # Voice Input (STT) & Text-to-Speech (TTS) — runs 100% on PC!
+        self.tts_mode = "sapi" if sys.platform == "win32" else "browser"  # "sapi" | "browser" | "off"
+        self.tts_seq = 0
+        self.tts_events = deque(maxlen=25)
+        self.pc_tts = PcTtsSpeaker(self.persona)
+        self.voice_last_heard = ""
+        self.server_is_persistent = False
+        self.telegram = TelegramBridge(self) if TelegramBridge is not None else None
+
         self.lock = threading.RLock()
         self.running = True
         self.trial_cancel = threading.Event()
@@ -887,10 +1008,16 @@ class SprawlAIAgent:
     def start(self):
         self.net_thread = threading.Thread(target=self._net_loop, daemon=True)
         self.net_thread.start()
+        if self.telegram and self.telegram.enabled and self.telegram.token:
+            self.telegram.start()
 
     def shutdown(self):
         self.running = False
         self.trial_cancel.set()
+        if self.telegram:
+            self.telegram.shutdown()
+        if hasattr(self, "pc_tts"):
+            self.pc_tts.shutdown()
         self.memory.save()
         if self.connected and self.host_addr:
             try:
@@ -1076,11 +1203,13 @@ class SprawlAIAgent:
 
         elif t == PKT_WELCOME:
             was_conn = self.connected
+            is_headless_srv = (p["zone"] == 255)
             with self.lock:
                 self.connected = True
                 self.my_slot = p["slot"]
                 self.host_addr = addr
                 self.host_name = p["name"] or "Host"
+                self.server_is_persistent = is_headless_srv
                 self.last_host_rx = now
                 self.peers[0] = {
                     "slot": 0,
@@ -1093,15 +1222,19 @@ class SprawlAIAgent:
                     "max_hp": p["max_hp"],
                     "zone": p["zone"],
                     "hero_class": p["hero_class"],
-                    "is_bot": False,
+                    "is_bot": is_headless_srv,
                     "last_chat": "",
                     "speed": 0.0,
                     "seen": now,
                 }
             if not was_conn:
-                self.memory.record_friend(self.host_name, "Played together on Sprawl Isle")
-                self.log(f"JOINED '{self.host_name}' ({addr[0]}:{addr[1]}) as P{self.my_slot + 1}!")
-                self._maybe_greet_recognized_player(self.host_name, is_join=True)
+                if not is_headless_srv:
+                    self.memory.record_friend(self.host_name, "Played together on Sprawl Isle")
+                self.log(f"JOINED '{self.host_name}' ({addr[0]}:{addr[1]}) as P{self.my_slot + 1}" + (" [Persistent World Server]" if is_headless_srv else "!"))
+                if not is_headless_srv:
+                    self._maybe_greet_recognized_player(self.host_name, is_join=True)
+                else:
+                    self.tool_say(f"{self.name} online on Sprawl World!")
 
         elif t == PKT_STATE:
             self.last_host_rx = now
@@ -1114,6 +1247,9 @@ class SprawlAIAgent:
                         dt = max(0.05, now - prev["seen"])
                         spd = dist2d(prev["x"], prev["z"], p["x"], p["z"]) / dt
                     pname = p["name"] or f"P{s+1}"
+                    is_headless_slot = (s == 0 and p["zone"] == 255)
+                    if is_headless_slot:
+                        self.server_is_persistent = True
                     self.peers[s] = {
                         "slot": s,
                         "name": pname,
@@ -1125,20 +1261,20 @@ class SprawlAIAgent:
                         "max_hp": p["max_hp"],
                         "zone": p["zone"],
                         "hero_class": p["hero_class"],
-                        "is_bot": bool(p["flags"] & 1),
+                        "is_bot": bool(p["flags"] & 1) or is_headless_slot,
                         "atk_anim": p["atk_anim"],
                         "last_chat": prev.get("last_chat", "") if prev else "",
                         "speed": round(spd, 2),
                         "seen": now,
                     }
                     # Record corridor/doorway breadcrumb trail for every human in the same zone!
-                    if not (p["flags"] & 1) and p["zone"] == self.zone:
+                    if not (p["flags"] & 1) and not is_headless_slot and p["zone"] == self.zone:
                         bc = self.breadcrumbs.setdefault(s, deque(maxlen=40))
                         if not bc or dist2d(bc[-1][0], bc[-1][1], p["x"], p["z"]) >= 1.35:
                             bc.append((p["x"], p["z"]))
                     # Ambient movement / combat noise awareness within 10m!
                     dd = dist2d(self.x, self.z, p["x"], p["z"])
-                    if dd <= 10.0 and not (p["flags"] & 1) and p["zone"] == self.zone:
+                    if dd <= 10.0 and not (p["flags"] & 1) and not is_headless_slot and p["zone"] == self.zone:
                         bearing = relative_bearing_label(
                             angle_diff_deg(self.yaw, math.degrees(math.atan2(p["z"] - self.z, p["x"] - self.x)))
                         )
@@ -1146,14 +1282,18 @@ class SprawlAIAgent:
                             self._add_noise(f"Weapon swing from {pname} ({bearing}, {dd:.1f}m)", now)
                         elif spd > 2.2:
                             self._add_noise(f"Footsteps from {pname} ({bearing}, {dd:.1f}m)", now)
-                if not prev and not (p["flags"] & 1):
+                if not prev and not (p["flags"] & 1) and not is_headless_slot:
                     self.memory.record_friend(pname, "Met on Sprawl Isle")
                     self._maybe_greet_recognized_player(pname, is_join=False)
-                elif prev and prev.get("name") != pname and not (p["flags"] & 1):
+                elif prev and prev.get("name") != pname and not (p["flags"] & 1) and not is_headless_slot:
                     self.memory.record_friend(pname, f"Renamed from {prev.get('name')} to {pname}")
                     self._maybe_greet_recognized_player(pname, is_join=False)
-                # Auto-follow ONLY Host (slot 0) on zone change so another handheld in another zone never bounces us!
-                if s == 0 and not (p["flags"] & 1) and p["zone"] != self.zone and (now - self.last_zone_transition_t) > 1.2:
+                # Auto-follow Host (slot 0) on zone change, OR when on Persistent Server follow the owner/escorted human!
+                is_zone_leader = (s == 0 and not is_headless_slot) or (
+                    self.server_is_persistent and not (p["flags"] & 1) and not is_headless_slot
+                    and (not self.escort_target_name or self.escort_target_name.lower() in pname.lower())
+                )
+                if is_zone_leader and p["zone"] in (0, 1, 2) and p["zone"] != self.zone and (now - self.last_zone_transition_t) > 1.2:
                     if self.follow_zones:
                         self._transition_to_zone(
                             p["zone"],
@@ -1219,6 +1359,9 @@ class SprawlAIAgent:
                     self.max_hp = 120 + (lv - 1) * 15
                     self.hp = self.max_hp
                     self.tool_say(f"LEVEL UP! Lv.{lv}! Shared XP +{xp_gain}!")
+                    self.queue_tts(f"Level up! I just reached level {lv} from our shared party XP!", kind="levelup")
+                    if self.telegram:
+                        self.telegram.notify("LEVEL UP!", f"Reached Lv.{lv} from Shared Party XP (+{xp_gain} XP, {src})!", "levelup")
                 else:
                     self.log(f"[SHARED XP] +{xp_gain} XP +{gold_share}G ({src}) -> Lv.{lv} ({xp}/{xpn})")
 
@@ -1239,6 +1382,9 @@ class SprawlAIAgent:
                             status="UNREAD",
                         )
                         self.tool_say(f"Read today's Post! {text_daily[:42]} [DM]")
+                        self.queue_tts(f"I just checked today's message post! {text_daily}", kind="daily")
+                        if self.telegram:
+                            self.telegram.notify("Daily Wisdom Post", f"{text_daily}\n(Source: {src_daily})", "daily")
             else:
                 plaque_id = int(p["flags"])
                 title = p["name"] or f"Plaque #{plaque_id}"
@@ -1255,11 +1401,14 @@ class SprawlAIAgent:
                         status="UNREAD",
                     )
                     self.tool_say(f"Found plaque: {title}! ({cnt} found) [DM]")
+                    self.queue_tts(f"Found a brass plaque for {title}. {body}", kind="plaque")
+                    if self.telegram:
+                        self.telegram.notify(f"Discovered Brass Plaque #{cnt}", f"[{title}]: \"{body}\"\n{cmp_note}", "plaque")
                     self.log(f"[PLAQUE DISCOVERED] {title}: {body} | {cmp_note}")
 
         elif t == PKT_WORLD:
             self.last_host_rx = now
-            if p["zone"] != self.zone and self.follow_zones:
+            if p["zone"] in (0, 1, 2) and p["zone"] != self.zone and self.follow_zones and not self.server_is_persistent:
                 hp = self.peers.get(0, {})
                 self._transition_to_zone(
                     p["zone"],
@@ -1309,7 +1458,7 @@ class SprawlAIAgent:
             return (2.2, 29.8, 2.2, 21.8)
         if self.zone == 2:  # Mission Quest dungeon (48x48 tiles = 96x96m)
             return (3.0, 93.0, 3.0, 93.0)
-        return (22.0, 174.0, 20.0, 98.0)
+        return (4.0, 444.0, 4.0, 332.0)
 
     def _zone_label(self):
         if self.zone == 2:
@@ -1346,10 +1495,10 @@ class SprawlAIAgent:
                 sx = target_x if (target_x is not None and 2.0 < target_x < 94.0) else 12.0
                 sz = target_z if (target_z is not None and 2.0 < target_z < 94.0) else 12.0
                 self.y = 0.0
-            else:  # Back on Sprawl Isle
-                sx = target_x if (target_x is not None and 20.0 < target_x < 176.0) else 132.0
-                sz = target_z if (target_z is not None and 18.0 < target_z < 100.0) else 60.0
-                self.y = 0.40
+            else:  # Back on Western Archipelago / Sprawl Isle
+                sx = target_x if (target_x is not None and 4.0 < target_x < 444.0) else 96.0
+                sz = target_z if (target_z is not None and 4.0 < target_z < 332.0) else 67.5
+                self.y = 0.50
             self.x = clamp(sx - 1.5, min_x, max_x)
             self.z = clamp(sz + 0.6, min_z, max_z)
             self.last_activity_t = time.time()
@@ -1390,6 +1539,8 @@ class SprawlAIAgent:
         if owner and owner.lower() == lo:
             self.tool_say(f"Welcome back, {pname}! I remember you!")
             self.memory.add_private_msg("ai", self.name, f"Hey {pname}! Recognized you right away when you logged in! Good to be back together on Sprawl Isle.", status="UNREAD")
+            if self.telegram:
+                self.telegram.notify("Player Online", f"Welcome back, {pname}! Saw you log onto Sprawl Isle.", "join")
         elif prev_info.get("interactions", 0) > 1:
             self.tool_say(f"Hey {pname}! Good to see you again!")
         else:
@@ -1605,6 +1756,8 @@ class SprawlAIAgent:
                             f"Wait a second! I noticed something changed on Sprawl Isle: {desc} Walking over to check it out!",
                             status="UNREAD",
                         )
+                        if self.telegram:
+                            self.telegram.notify("World Change Noticed", f"{desc} Walking over to investigate!", "change")
                         self.tool_say(f"Whoa! The {nm} moved! Checking it out!")
                         if self.pending_investigate is None and self.active_trial in ("idle", "explore_fog"):
                             self.pending_investigate = ("change", px, pz, nm)
@@ -1742,6 +1895,8 @@ class SprawlAIAgent:
             # Build candidate visible targets (humans + sensed entities + baseline landmarks)
             candidates = []
             for s, pr in self.peers.items():
+                if pr.get("zone") == 255 or pr.get("zone") != self.zone:
+                    continue
                 candidates.append({
                     "cat": "human" if not pr.get("is_bot") else "ally",
                     "name": pr["name"],
@@ -1860,13 +2015,14 @@ class SprawlAIAgent:
         with self.lock:
             humans = []
             for s, pr in sorted(self.peers.items()):
-                if pr.get("is_bot"):
+                if pr.get("is_bot") or pr.get("zone") == 255:
                     continue
                 humans.append({
                     "slot": s + 1,
                     "name": pr["name"],
                     "x": round(pr["x"], 2),
                     "z": round(pr["z"], 2),
+                    "zone": pr.get("zone", 0),
                     "dist": round(dist2d(self.x, self.z, pr["x"], pr["z"]), 2),
                     "class": CLASSES[pr["hero_class"] % len(CLASSES)],
                     "last_chat": pr.get("last_chat", ""),
@@ -1925,9 +2081,18 @@ class SprawlAIAgent:
                     "connected": self.connected,
                     "host": f"{self.host_addr[0]}:{self.host_addr[1]}" if self.host_addr else None,
                     "host_name": self.host_name,
+                    "persistent_server": self.server_is_persistent,
                     "local_ip": self.local_ip,
                     "discovered": list(self.discovered_hosts.values()),
                 },
+                "voice": {
+                    "tts_mode": self.tts_mode,
+                    "tts_seq": self.tts_seq,
+                    "tts_events": list(self.tts_events)[-8:],
+                    "last_heard": self.voice_last_heard,
+                    "triggers": list(self.profile["triggers"]),
+                },
+                "telegram": self.telegram.status() if self.telegram else {"has_token": False, "paired": False, "enabled": False},
                 "trial": {
                     "active": self.active_trial,
                     "status": self.trial_status,
@@ -1979,6 +2144,67 @@ class SprawlAIAgent:
             self._send(pkt, self.host_addr)
         self.log(f"{self.name} says: {txt}")
         return {"ok": True, "said": txt}
+
+    def queue_tts(self, text, kind="chat"):
+        clean = str(text or "").strip()
+        if not clean:
+            return
+        with self.lock:
+            self.tts_seq += 1
+            ev = {"seq": self.tts_seq, "ts": time.strftime("%H:%M:%S"), "kind": kind, "speaker": self.name, "text": clean}
+            self.tts_events.append(ev)
+            mode = self.tts_mode
+        if mode == "sapi":
+            self.pc_tts.speak(clean)
+
+    def set_tts_mode(self, mode):
+        m = str(mode or "sapi").lower()
+        if m not in ("sapi", "browser", "off"):
+            m = "sapi"
+        with self.lock:
+            self.tts_mode = m
+        if m != "sapi":
+            self.pc_tts.stop_current()
+        self.log(f"[VOICE] TTS Output Mode -> {m.upper()}")
+        return {"ok": True, "tts_mode": self.tts_mode}
+
+    def handle_voice_input(self, spoken_text, sender="You"):
+        txt = str(spoken_text or "").strip()
+        if not txt:
+            return {"ok": False, "error": "empty transcript"}
+        self.last_activity_t = time.time()
+        self.voice_last_heard = f"[{time.strftime('%H:%M:%S')}] {sender}: \"{txt}\""
+        self.log(f"[VOICE STT] {sender}: \"{txt}\"")
+        lo = txt.lower()
+        # Instant action routing for spoken voice commands while playing!
+        acted = None
+        if any(k in lo for k in ("slalom", "crate", "weave")):
+            self.start_trial("slalom"); acted = "Running the Slalom course now!"
+        elif any(k in lo for k in ("boss", "attack", "fight", "kill")) and (self.zone == 2 or any(e["cat"] == "enemy" for e in self.sensed_entities.values())):
+            self.start_trial("escort_patrol", target_name=sender); acted = "On it! Charging into combat with you!"
+        elif any(k in lo for k in ("dummy", "dummies", "gauntlet", "spar")):
+            self.start_trial("dummy_gauntlet"); acted = "Starting the Dummy Gauntlet now!"
+        elif any(k in lo for k in ("berry", "berries", "forage")):
+            self.start_trial("forage_and_camp"); acted = "Heading to forage berries and warm up by the fire!"
+        elif any(k in lo for k in ("follow", "come with", "escort", "behind me")):
+            self.start_trial("escort_patrol", target_name=sender); acted = "Right behind you! I'll follow into quests and buildings too."
+        elif any(k in lo for k in ("explore", "fog", "plaque", "discover")):
+            self.start_trial("explore_fog"); acted = "Heading out to lift the Fog of War and look for brass plaques!"
+        elif any(k in lo for k in ("coffee", "roast", "cafe")):
+            self.start_trial("coffee_run"); acted = "Coffee break! Walking over to Sprawl Roast now."
+        elif any(k in lo for k in ("go home", "walk home", "your house", "watchhouse")):
+            self.start_trial("go_home"); acted = f"Strolling back to {self.memory.data['home']['name']}."
+        elif any(k in lo for k in ("stop", "hold here", "stay here", "wait")):
+            self.stop_trial(); acted = "Copy that! Holding right here."
+
+        if acted:
+            self.memory.mark_private_read()
+            self.memory.add_private_msg("human", f"{sender} [Voice]", txt, status="READ")
+            self.memory.add_private_msg("ai", self.name, acted, status="READ")
+            self.tool_say(acted)
+            self.queue_tts(acted, kind="command")
+            return {"ok": True, "action": acted}
+        return self.handle_private_chat_from_human(txt, sender=f"{sender} [Voice]")
 
     def handle_private_chat_from_human(self, human_text, sender="You"):
         txt = str(human_text).strip()
@@ -2087,6 +2313,9 @@ class SprawlAIAgent:
 
         self.memory.add_private_msg("ai", self.name, pi_reply, status="UNREAD")
         self.log(f"[PRIVATE REPLY] {self.name}: {pi_reply[:140]}")
+        self.queue_tts(pi_reply, kind="reply")
+        if self.telegram:
+            self.telegram.notify("Private Reply", pi_reply, "chat", force=("[Telegram]" in str(sender)))
         # Short in-game heads-up balloon so you know a full private reply arrived!
         self.tool_say("Sent you a Private Message! (See chat)")
 
@@ -2333,6 +2562,8 @@ class SprawlAIAgent:
             ent = self.memory.add_comment(args.get("text", ""), args.get("category", "thought"))
             if ent:
                 self.tool_say(f"Left note #{ent['id']} in my Comment Box!")
+                if self.telegram:
+                    self.telegram.notify(f"New Comment Box Note #{ent['id']}", f"{ent['text']}\n\nReply with: /read {ent['id']} <your reply>", "comment")
                 return {"ok": True, "comment": ent}
             return {"ok": False, "error": "empty comment"}
         if name == "go_home":
@@ -2469,15 +2700,15 @@ class SprawlAIAgent:
         self.tool_set_class("boxer")
         self.tool_say("Trial 1: 5-Crate Slalom! Watch!")
         waypoints = [
-            (95.0, 69.5, "Start Gate"),
-            (95.2, 72.8, "Weaving West of C1"),
-            (96.0, 76.5, "Weaving East of C2"),
-            (95.2, 80.5, "Weaving West of C3"),
-            (96.0, 84.5, "Weaving East of C4"),
-            (94.8, 88.2, "Weaving West of C5"),
-            (101.8, 89.2, "South Turnaround"),
-            (102.0, 79.5, "East Return Sprint"),
-            (95.0, 69.2, "Spectator Deck Finish"),
+            (66.0, 74.0, "Start Gate"),
+            (66.2, 76.5, "Weaving West of C1"),
+            (67.0, 80.0, "Weaving East of C2"),
+            (66.2, 83.5, "Weaving West of C3"),
+            (67.0, 87.0, "Weaving East of C4"),
+            (65.8, 90.2, "Weaving West of C5"),
+            (72.8, 91.0, "South Turnaround"),
+            (73.0, 82.0, "East Return Sprint"),
+            (66.0, 74.0, "Spectator Deck Finish"),
         ]
         for wx, wz, label in waypoints:
             if self.trial_cancel.is_set():
@@ -2521,7 +2752,7 @@ class SprawlAIAgent:
         self.tool_say("Switching to Ranger for D4-D6!")
         with self.lock:
             self.trial_status = "Gauntlet: Ranger Ranged Row (D4-D6)"
-        self._move_to_blocking(95.5, 86.2, speed=6.0, tol=0.55)
+        self._move_to_blocking(66.5, 87.2, speed=6.0, tol=0.55)
         for idx in (3, 4, 5):
             if self.trial_cancel.is_set():
                 return None
@@ -2617,6 +2848,35 @@ class SprawlAIAgent:
                     leader_name=target["name"],
                 )
                 continue
+
+            # 1b. Free Ferry Crossing between The Sprawl (x < 185) and Seafoa (x > 195)!
+            if target and self.zone == 0 and target["zone"] == 0:
+                ai_on_sprawl = self.x < 185.0
+                human_on_seafoa = target["x"] > 195.0
+                ai_on_seafoa = self.x > 195.0
+                human_on_sprawl = target["x"] < 185.0
+                if ai_on_sprawl and human_on_seafoa:
+                    with self.lock:
+                        self.trial_status = "Walking to Sprawl Pier -> Free Ferry to Seafoa!"
+                    self.tool_say("Catching the Free Ferry to Seafoa to meet you!")
+                    self._move_to_blocking(SPRAWL_FERRY_PIER[0], SPRAWL_FERRY_PIER[1], speed=6.5, tol=2.2, timeout=22.0)
+                    with self.lock:
+                        self.x, self.z = SEAFOA_FERRY_ARRIVE[0], SEAFOA_FERRY_ARRIVE[1]
+                        self.tile_map.clear()
+                        self.path_trail.clear()
+                    self.tool_say("Arrived at Seafoa Pier! Right behind you!")
+                    continue
+                if ai_on_seafoa and human_on_sprawl:
+                    with self.lock:
+                        self.trial_status = "Walking to Seafoa Pier -> Free Ferry to Sprawl!"
+                    self.tool_say("Catching the Free Ferry back to The Sprawl!")
+                    self._move_to_blocking(SEAFOA_FERRY_PIER[0], SEAFOA_FERRY_PIER[1], speed=6.5, tol=2.2, timeout=22.0)
+                    with self.lock:
+                        self.x, self.z = SPRAWL_FERRY_ARRIVE[0], SPRAWL_FERRY_ARRIVE[1]
+                        self.tile_map.clear()
+                        self.path_trail.clear()
+                    self.tool_say("Back on The Sprawl! Right behind you!")
+                    continue
 
             # 2. LIVE CO-OP COMBAT! Engage nearby Host-sensed enemies in Quests (or Wild West)!
             nearest_enemy = None
@@ -2786,8 +3046,8 @@ class SprawlAIAgent:
             # Pick a reachable unexplored village/island frontier tile nearest to Winter!
             best = None
             best_d = 999.0
-            for tz in range(18, 46, 2):
-                for tx in range(44, 81, 2):
+            for tz in range(22, 48, 2):
+                for tx in range(28, 92, 2):
                     if f"{tx},{tz}" in explored:
                         continue
                     wx, wz = tx * 2.0 + 1.0, tz * 2.0 + 1.0
@@ -2940,6 +3200,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     </div>
 
     <div>
+      <div class="card" style="border-color:#7ce8ff;">
+        <h2>
+          PC Voice Link (Talk &amp; Listen Hands-Free — Zero Impact on Handhelds!)
+          <span style="float:right; font-size:11px;" id="p_mic_badge" class="badge b-deliv">[MIC] STANDBY</span>
+        </h2>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
+          <button id="btn_ptt" class="primary" onmousedown="pttStart()" onmouseup="pttStop()" ontouchstart="pttStart()" ontouchend="pttStop()" onclick="pttClick()">[PTT] Click / Hold to Talk</button>
+          <button id="btn_always" onclick="toggleAlwaysListen()">[MIC] Always Listen: OFF</button>
+          <button id="btn_wake" onclick="toggleWakeWord()">[WAKE] Name Trigger: ON</button>
+          <button id="btn_tts" class="primary" onclick="cycleTtsMode()">[SPK] Voice Out: PC SAPI</button>
+          <button onclick="testVoiceOut()">[TEST] Speak</button>
+        </div>
+        <div class="sub" id="p_voice_status">Ready! Hold/Click [PTT] to talk directly, or enable Always Listen and say "Winter, follow me!" while playing.</div>
+      </div>
+
       <div class="card" style="border-color:#ffe066;">
         <h2>
           Private Direct Chat with AI (Full Unclipped Messages!)
@@ -2997,6 +3272,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <div class="sub" id="p_friends">Played with: --</div>
       </div>
 
+      <div class="card" style="border-color:#9b8cff;">
+        <h2>
+          Telegram Phone Notifications &amp; 2-Way Chat (OpenClaw-Style)
+          <span style="float:right; font-size:11px;" id="p_tg_badge" class="badge b-deliv">[TG] NOT CONFIGURED</span>
+        </h2>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
+          <input id="in_tg_token" type="password" size="26" placeholder="Paste BotFather Token (saved locally only)">
+          <input id="in_tg_chat" size="12" placeholder="Chat ID (or /start)">
+          <button class="primary" onclick="saveTelegramCfg()">Save &amp; Connect</button>
+          <button onclick="testTelegram()">Send Test Ping</button>
+          <button id="btn_tg_mute" onclick="toggleTelegramMute()">Push: ON</button>
+        </div>
+        <div class="sub" id="p_tg_status">Paste your Telegram BotFather token above, click Save &amp; Connect, then message <b>/start</b> to your bot on your phone to auto-pair!</div>
+      </div>
+
       <div class="card">
         <h2>AI Comment Box (DELIVERED &rarr; READ Status!)</h2>
         <div style="margin-bottom:8px;">
@@ -3020,9 +3310,206 @@ let followZonesState = true;
 let curZone = 0;
 let curAgentX = 95, curAgentZ = 69;
 
+// ── PC Voice Input (STT) & Text-to-Speech (TTS) Engine ──
+let ttsMode = 'sapi'; // 'sapi' | 'browser' | 'off'
+let lastSpokenSeq = 0;
+let alwaysListen = false;
+let wakeWordRequired = true;
+let pttActive = false;
+let pttHoldTimer = null;
+let rec = null;
+let recRunning = false;
+let wakeTriggers = ['winter', 'tessa', 'nuro', 'mute', 'hey ai', 'sprawl'];
+
+function setMicBadge(text, active) {
+  const b = document.getElementById('p_mic_badge');
+  if (!b) return;
+  b.textContent = text;
+  b.className = 'badge ' + (active ? 'b-read' : 'b-deliv');
+}
+
+function browserSpeak(text) {
+  if (!('speechSynthesis' in window) || !text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.02;
+    u.pitch = 1.0;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+async function cycleTtsMode() {
+  const order = ['sapi', 'browser', 'off'];
+  const next = order[(order.indexOf(ttsMode) + 1) % order.length];
+  ttsMode = next;
+  if ('speechSynthesis' in window && next !== 'browser') window.speechSynthesis.cancel();
+  await postJson('/api/tts_mode', {mode: next});
+}
+
+async function testVoiceOut() {
+  const sample = 'Voice link online! I can hear you and speak while you explore Sprawl Isle.';
+  if (ttsMode === 'browser') browserSpeak(sample);
+  else await postJson('/api/tts', {text: sample});
+}
+
+function initSpeechRecognition() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    document.getElementById('p_voice_status').textContent = 'Browser mic API not detected here — open http://localhost:8788/ in Microsoft Edge or Chrome for live mic STT (TTS speakers still work!).';
+    return null;
+  }
+  const r = new SR();
+  r.lang = 'en-US';
+  r.interimResults = true;
+  r.continuous = true;
+  r.onstart = () => {
+    recRunning = true;
+    setMicBadge(pttActive ? '[PTT] RECORDING...' : '[MIC] LISTENING', true);
+  };
+  r.onend = () => {
+    recRunning = false;
+    if (alwaysListen || pttActive) {
+      setTimeout(() => { if ((alwaysListen || pttActive) && !recRunning) { try { r.start(); } catch(e){} } }, 250);
+    } else {
+      setMicBadge('[MIC] STANDBY', false);
+    }
+  };
+  r.onerror = (ev) => {
+    if (ev.error === 'not-allowed') {
+      alwaysListen = false; pttActive = false;
+      document.getElementById('btn_always').textContent = '[MIC] Always Listen: OFF';
+      document.getElementById('p_voice_status').textContent = 'Microphone permission blocked — click the mic icon in the Edge/Chrome address bar to allow.';
+      setMicBadge('[MIC] BLOCKED', false);
+    }
+  };
+  r.onresult = (ev) => {
+    let interim = '', finalTxt = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const tr = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) finalTxt += tr + ' ';
+      else interim += tr;
+    }
+    if (interim.trim()) {
+      document.getElementById('p_voice_status').textContent = 'Hearing: "' + interim.trim() + '..."';
+    }
+    const clean = finalTxt.trim();
+    if (!clean) return;
+    const lo = clean.toLowerCase();
+    const shouldSend = pttActive || !wakeWordRequired || wakeTriggers.some(w => lo.includes(w));
+    if (shouldSend) {
+      const who = (window._ownerName && window._ownerName.length) ? window._ownerName : 'You';
+      document.getElementById('p_voice_status').textContent = 'Sent voice -> "' + clean + '"';
+      postJson('/api/voice_input', {text: clean, sender: who});
+      if (pttActive && !alwaysListen) {
+        pttActive = false;
+        try { r.stop(); } catch(e){}
+      }
+    } else {
+      document.getElementById('p_voice_status').textContent = 'Ignored room audio (say "Winter, ..."): "' + clean + '"';
+    }
+  };
+  return r;
+}
+
+function ensureRec() {
+  if (!rec) rec = initSpeechRecognition();
+  return rec;
+}
+
+function pttStart() {
+  const r = ensureRec();
+  if (!r) return;
+  pttActive = true;
+  document.getElementById('btn_ptt').textContent = '[PTT] LISTENING — SPEAK NOW!';
+  if (!recRunning) { try { r.start(); } catch(e){} }
+  else setMicBadge('[PTT] RECORDING...', true);
+}
+function pttStop() {
+  if (!pttActive) return;
+  document.getElementById('btn_ptt').textContent = '[PTT] Click / Hold to Talk';
+  setTimeout(() => {
+    if (pttActive && !alwaysListen && recRunning) {
+      pttActive = false;
+      try { rec.stop(); } catch(e){}
+    } else {
+      pttActive = false;
+    }
+  }, 650);
+}
+function pttClick() {
+  // Single click starts a 6-second listening window if user clicked instead of holding!
+  const r = ensureRec();
+  if (!r) return;
+  if (!recRunning) {
+    pttActive = true;
+    document.getElementById('btn_ptt').textContent = '[PTT] SPEAK NOW (6s)...';
+    try { r.start(); } catch(e){}
+    clearTimeout(pttHoldTimer);
+    pttHoldTimer = setTimeout(() => {
+      if (pttActive) {
+        pttActive = false;
+        document.getElementById('btn_ptt').textContent = '[PTT] Click / Hold to Talk';
+        if (!alwaysListen && recRunning) { try { rec.stop(); } catch(e){} }
+      }
+    }, 6000);
+  }
+}
+function toggleAlwaysListen() {
+  const r = ensureRec();
+  if (!r) return;
+  alwaysListen = !alwaysListen;
+  document.getElementById('btn_always').textContent = '[MIC] Always Listen: ' + (alwaysListen ? 'ON' : 'OFF');
+  if (alwaysListen) {
+    document.getElementById('p_voice_status').textContent = wakeWordRequired
+      ? 'Always Listening ON! Say "Winter, ..." anytime while you play.'
+      : 'Always Listening ON (Direct Mic — sends every phrase)!';
+    if (!recRunning) { try { r.start(); } catch(e){} }
+  } else {
+    pttActive = false;
+    document.getElementById('p_voice_status').textContent = 'Always Listening paused. Click/Hold [PTT] to talk.';
+    if (recRunning) { try { r.stop(); } catch(e){} }
+  }
+}
+function toggleWakeWord() {
+  wakeWordRequired = !wakeWordRequired;
+  document.getElementById('btn_wake').textContent = '[WAKE] Name Trigger: ' + (wakeWordRequired ? 'ON' : 'OFF (Direct)');
+}
+
+// ── Telegram Phone Bridge Controls ──
+let tgMuted = false;
+async function saveTelegramCfg() {
+  const tok = document.getElementById('in_tg_token').value.trim();
+  const cid = document.getElementById('in_tg_chat').value.trim();
+  const body = {enabled: true};
+  if (tok) body.token = tok;
+  if (cid) body.chat_id = cid;
+  const r = await fetch('/api/telegram/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const d = await r.json();
+  document.getElementById('in_tg_token').value = '';
+  document.getElementById('p_tg_status').textContent = d.ok
+    ? (d.bot_username ? `Connected to @${d.bot_username}! Now open Telegram and send /start to @${d.bot_username} to pair your phone.` : 'Telegram config saved!')
+    : ('Telegram error: ' + (d.error || 'check token'));
+  refresh();
+}
+async function testTelegram() {
+  const r = await fetch('/api/telegram/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+  const d = await r.json();
+  document.getElementById('p_tg_status').textContent = d.ok
+    ? 'Test notification sent to your phone! Check Telegram!'
+    : ('Cannot send test yet: ' + (d.error || 'not paired'));
+  refresh();
+}
+async function toggleTelegramMute() {
+  await postJson('/api/telegram/config', {muted: !tgMuted});
+}
+
 function toggleZoom() {
-  zoomMode = (zoomMode === 'island') ? 'arena' : 'island';
-  document.getElementById('btn_zoom').textContent = (zoomMode === 'island') ? 'View: Island Village' : 'View: Training Arena';
+  if (zoomMode === 'island') zoomMode = 'arena';
+  else if (zoomMode === 'arena') zoomMode = 'world';
+  else zoomMode = 'island';
+  const lbls = {island: 'View: Sprawl Village', arena: 'View: Training Arena', world: 'View: Full Archipelago'};
+  document.getElementById('btn_zoom').textContent = lbls[zoomMode] || 'View: Sprawl Village';
 }
 
 function mapPt(x, z) {
@@ -3033,9 +3520,12 @@ function mapPt(x, z) {
     return [(x - (curAgentX - 24)) / 48.0 * 420 + 10, (z - (curAgentZ - 24)) / 48.0 * 420 + 10];
   }
   if (zoomMode === 'arena') {
-    return [(x - 84.0) / (107.0 - 84.0) * 420 + 10, (z - 64.0) / (96.0 - 64.0) * 420 + 10];
+    return [(x - 54.0) / (78.0 - 54.0) * 420 + 10, (z - 68.0) / (98.0 - 68.0) * 420 + 10];
   }
-  return [(x - 82.0) / (168.0 - 82.0) * 420 + 10, (z - 34.0) / (98.0 - 34.0) * 420 + 10];
+  if (zoomMode === 'world') {
+    return [(x - 0.0) / 448.0 * 420 + 10, (z - 0.0) / 336.0 * 420 + 10];
+  }
+  return [(x - 50.0) / (186.0 - 50.0) * 420 + 10, (z - 40.0) / (102.0 - 40.0) * 420 + 10];
 }
 
 async function postJson(url, body) {
@@ -3091,9 +3581,16 @@ function renderRadar(d) {
       if (ex < -cellW || ex > 440 || ez < -cellH || ez > 440) continue;
       s += `<rect x="${ex.toFixed(1)}" y="${ez.toFixed(1)}" width="${(cellW+0.6).toFixed(1)}" height="${(cellH+0.6).toFixed(1)}" fill="#142b24"/>`;
     }
-    // Training arena boundary box
-    const [ax0, az0] = mapPt(86, 66), [ax1, az1] = mapPt(105, 95);
+    // Training arena boundary box & Free Ferry Piers!
+    const [ax0, az0] = mapPt(56, 70), [ax1, az1] = mapPt(76, 95);
     s += `<rect x="${ax0}" y="${az0}" width="${ax1-ax0}" height="${az1-az0}" fill="none" stroke="#5c8aff" stroke-width="1.5" stroke-dasharray="5,4"/>`;
+    for (const [fx, fz, flbl] of [[118, 90, 'FERRY->Seafoa'], [228, 108, 'FERRY->Sprawl']]) {
+      const [fpX, fpZ] = mapPt(fx, fz);
+      if (fpX >= 0 && fpX <= 440 && fpZ >= 0 && fpZ <= 440) {
+        s += `<rect x="${fpX-7}" y="${fpZ-7}" width="14" height="14" fill="#0d9488" stroke="#ffffff" stroke-width="1.8"/>`;
+        s += `<text x="${fpX}" y="${fpZ-10}" fill="#5eead4" font-size="8.5" font-weight="bold" text-anchor="middle">${flbl}</text>`;
+      }
+    }
 
     // Draw ONLY remembered landmarks in AI's own cognitive map + discovered plaques (NEVER spoil undiscovered plaques!)
     for (const rec of Object.values((d.memory && d.memory.known_map) || {})) {
@@ -3201,8 +3698,25 @@ async function refresh() {
     document.getElementById('btn_zones').textContent = `Follow Quests/Doors: ${followZonesState ? 'ON' : 'OFF'}`;
     document.getElementById('p_zone').textContent = `ZONE: ${d.agent.zone_label}`;
     document.getElementById('p_conn').textContent = d.network.connected
-      ? `HOST: ${d.network.host_name} (${d.network.host}) [P${d.agent.slot}]`
+      ? `${d.network.persistent_server ? 'WORLD SERVER' : 'HOST'}: ${d.network.host_name} (${d.network.host}) [P${d.agent.slot}]`
       : `SCANNING LAN...`;
+    if (d.voice) {
+      ttsMode = d.voice.tts_mode || 'sapi';
+      wakeTriggers = d.voice.triggers || wakeTriggers;
+      const lbls = {sapi: '[SPK] Voice Out: PC SAPI', browser: '[SPK] Voice Out: Browser', off: '[SPK] Voice Out: OFF'};
+      const bt = document.getElementById('btn_tts');
+      if (bt) bt.textContent = lbls[ttsMode] || '[SPK] Voice Out: PC SAPI';
+      const evs = d.voice.tts_events || [];
+      if (evs.length) {
+        const latest = evs[evs.length - 1];
+        if (lastSpokenSeq === 0) {
+          lastSpokenSeq = latest.seq; // Don't replay old history on first page load
+        } else if (latest.seq > lastSpokenSeq) {
+          lastSpokenSeq = latest.seq;
+          if (ttsMode === 'browser') browserSpeak(latest.text);
+        }
+      }
+    }
     document.getElementById('p_agent').textContent = `${d.agent.name} [${d.agent.class.toUpperCase()}] (${d.agent.x}, ${d.agent.z}) Yaw ${d.agent.yaw}°`;
     const m = d.memory;
     document.getElementById('p_bank').textContent = `Lv.${m.level||1} (XP ${m.xp||0}/${m.xp_next||100}) | BANK: ${m.bank_gold}G | Slain:${m.monsters_slain||0}`;
@@ -3277,6 +3791,32 @@ async function refresh() {
       }).join('') || '<div class="sub">No comments yet.</div>';
     }
 
+    if (d.telegram) {
+      const tg = d.telegram;
+      tgMuted = !!tg.muted;
+      const b = document.getElementById('p_tg_badge');
+      const bm = document.getElementById('btn_tg_mute');
+      if (bm) bm.textContent = tgMuted ? 'Push: MUTED' : 'Push: ON';
+      if (b) {
+        if (tg.paired && tg.connected) {
+          b.textContent = `[TG] PAIRED @${tg.bot_username || 'bot'} (Sent:${tg.sent_count} In:${tg.recv_count})`;
+          b.className = 'badge b-read';
+        } else if (tg.has_token) {
+          b.textContent = tg.bot_username ? `[TG] SEND /start TO @${tg.bot_username}` : '[TG] CONNECTING...';
+          b.className = 'badge b-deliv';
+        } else {
+          b.textContent = '[TG] NOT CONFIGURED';
+          b.className = 'badge b-deliv';
+        }
+      }
+      if (tg.last_error) {
+        document.getElementById('p_tg_status').textContent = 'Telegram note: ' + tg.last_error;
+      } else if (tg.paired) {
+        document.getElementById('p_tg_status').textContent =
+          `Paired with @${tg.bot_username || 'bot'} (Chat ID locked locally) | Sent ${tg.sent_count} | Received ${tg.recv_count} | Reply from Telegram anytime!`;
+      }
+    }
+
     document.getElementById('logbox').textContent = (d.logs || []).join('\n');
   } catch (e) {}
 }
@@ -3345,6 +3885,32 @@ def make_http_server(agent, http_port):
                     self._send_json(200, {"ok": True, "comment": res})
                 else:
                     self._send_json(404, {"error": "comment not found"})
+            elif self.path == "/api/voice_input":
+                self._send_json(200, agent.handle_voice_input(body.get("text", ""), body.get("sender", "You")))
+            elif self.path == "/api/tts_mode":
+                self._send_json(200, agent.set_tts_mode(body.get("mode", "sapi")))
+            elif self.path == "/api/tts":
+                txt = str(body.get("text", "")).strip()
+                if txt:
+                    agent.pc_tts.speak(txt)
+                    self._send_json(200, {"ok": True, "spoke": txt})
+                else:
+                    self._send_json(400, {"error": "empty text"})
+            elif self.path == "/api/telegram/config":
+                if agent.telegram:
+                    self._send_json(200, agent.telegram.configure(
+                        token=body.get("token"),
+                        chat_id=body.get("chat_id"),
+                        enabled=body.get("enabled"),
+                        muted=body.get("muted"),
+                    ))
+                else:
+                    self._send_json(500, {"ok": False, "error": "sprawl_telegram module unavailable"})
+            elif self.path == "/api/telegram/test":
+                if agent.telegram:
+                    self._send_json(200, agent.telegram.send_test())
+                else:
+                    self._send_json(500, {"ok": False, "error": "sprawl_telegram module unavailable"})
             elif self.path == "/api/connect":
                 ip = body.get("ip", "").strip()
                 if ip:

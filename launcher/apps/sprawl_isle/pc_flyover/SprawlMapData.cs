@@ -10,6 +10,14 @@ namespace SprawlFlyover
         Small = 0,  // 64 x 48
         Medium = 1, // 96 x 60
         Large = 2,  // 128 x 80
+        Huge = 3,   // 224 x 168 (Western Archipelago!)
+    }
+
+    public enum EditorMode
+    {
+        Outdoor = 0,
+        Dungeon = 1,
+        Interior = 2,
     }
 
     public static class SpTile
@@ -21,7 +29,18 @@ namespace SprawlFlyover
         public const byte PATH = 4;
         public const byte FARM = 5;
         public const byte WOOD_FLOOR = 6;
+        public const byte FOREST_FLOOR = 7;
+        public const byte CAVE_FLOOR = 8;
+        public const byte CASTLE_FLOOR = 9;
+        public const byte WALL_STONE = 10;
+        public const byte WALL_WOOD = 11;
+        public const byte WALL_FOREST = 12;
+        public const byte WALL_CAVE = 13;
+        public const byte WALL_CASTLE = 14;
         public const byte FENCE = 15;
+        public const byte SPARSE_PATH = 16;
+
+        public static bool IsWall(byte t) { return t >= WALL_STONE && t <= WALL_CASTLE; }
     }
 
     public static class SpProp
@@ -30,6 +49,9 @@ namespace SprawlFlyover
         public const byte PINE = 1;
         public const byte BUSH = 2;
         public const byte ROCK = 3;
+        public const byte STALAGMITE = 4;
+        public const byte CRYSTAL = 5;
+        public const byte PILLAR = 6;
         public const byte LANTERN = 7;
         public const byte COFFEE_SHOP = 8;
         public const byte GEN_SHOP = 9;
@@ -42,6 +64,7 @@ namespace SprawlFlyover
         public const byte CROP_PLOT = 16;
         public const byte DUMMY = 17;
         public const byte OBSTACLE_BOX = 18;
+        public const byte BED = 19;
         public const byte PORTAL = 20;
         public const byte ARCH = 21;
         public const byte TOWNHOME = 22;
@@ -59,6 +82,55 @@ namespace SprawlFlyover
         public const byte ANIMAL_SHEEP = 34;
         public const byte ANIMAL_CHICKEN = 35;
         public const byte ANIMAL_DEER = 36;
+        public const byte PLAQUE = 37;
+        public const byte MSG_POST = 38;
+        public const byte CAVE_ENTRANCE = 39;
+        public const byte HERB = 40;
+        public const byte TORCH = 41;
+        public const byte CANDLE = 42;
+        public const byte ITEM_TORCH = 43;
+        public const byte SPIDER_WEB = 49;
+        public const byte FORGE = 50;
+        public const byte HOUSE_COASTAL = 54;
+        public const byte HOUSE_CHALET = 55;
+        public const byte TENT = 56;
+        public const byte THRONE = 57;
+        public const byte COFFIN = 58;
+        public const byte CAGE = 59;
+        public const byte TORTURE_RACK = 60;
+        public const byte STAIRS = 61;
+        public const byte WOLF = 62;
+        public const byte FERRY_BOAT = 63;
+        public const byte DOCK = 64;
+        public const byte CASTLE_WALL = 65;
+        public const byte CASTLE_TOWER = 66;
+        public const byte CASTLE_KEEP = 67;
+        public const byte CASTLE_GATE = 68;
+        public const byte STEAMPUNK_ENTRY = 69;
+        public const byte TICKET_BOOTH = 70;
+        public const byte BENCH = 71;
+        public const byte RAIL_TRACK = 72;
+        public const byte SP_CLOCK_TOWER = 73;
+        public const byte SP_GEAR_MONUMENT = 74;
+        public const byte SP_STEAM_PIPE = 75;
+        public const byte SP_BOILER_TANK = 76;
+        public const byte ONSEN_POOL = 77;
+        public const byte ONSEN_TORII = 78;
+        public const byte HORSE = 79;
+        public const byte MED_BANNER = 80;
+        public const byte MED_WELL = 81;
+        public const byte TREE_APT = 82;
+        public const byte OBELISK = 83;
+        public const byte PYRAMID = 84;
+        public const byte LAUNCHPAD = 85;
+        public const byte ROCKET = 86;
+        public const byte AIRLOCK = 87;
+        public const byte BRIDGE = 88;
+        public const byte ANIMAL_BIRD = 89;
+        public const byte ANIMAL_BAT = 90;
+        public const byte TOMBSTONE = 91;
+        public const byte ANIMAL_CRAB = 92;
+        public const byte ANIMAL_SEAGULL = 93;
     }
 
     public sealed class PortalRec
@@ -115,7 +187,7 @@ namespace SprawlFlyover
         public const ushort VERSION = 2;       // v2 backwards-compatible with v1 (adds optional nportals table)
         public const float TILE_SIZE = 2.0f;
         public const float MIN_BUILD_H = -4.0f;
-        public const float MAX_BUILD_H = 20.0f; // 2x build height!
+        public const float MAX_BUILD_H = 30.0f; // +10m expanded alpine build height!
         public const int LOCK_STRIP = 3; // 3-tile non-editable seamless border strip once expanded!
 
         public const byte LOCK_N = 1 << 0;
@@ -215,6 +287,10 @@ namespace SprawlFlyover
                 case SpProp.WILLOW_TREE: return "Weeping Willow";
                 case SpProp.BUSH: return "Bush";
                 case SpProp.ROCK: return "Boulder";
+                case SpProp.STALAGMITE: return "Stalagmite";
+                case SpProp.CRYSTAL: return "Cave Crystal";
+                case SpProp.PILLAR: return "Stone Pillar";
+                case SpProp.BED: return "Cozy Bed";
                 case SpProp.LANTERN: return "Street Lantern";
                 case SpProp.CAMPFIRE: return "Campfire Brazier";
                 case SpProp.CRYSTAL_LAMP: return "Crystal Orb Lamp";
@@ -225,7 +301,11 @@ namespace SprawlFlyover
                 case SpProp.BARN: return "Red Farm Barn";
                 case SpProp.SHED: return "Work Shed";
                 case SpProp.KIOSK: return "Mission Kiosk";
-                case SpProp.COTTAGE: return "Cottage";
+                case SpProp.COTTAGE: return "House 1: Timber Cottage";
+                case SpProp.HOUSE_COASTAL: return "House 2: Coastal Villa";
+                case SpProp.HOUSE_CHALET: return "House 3: Stone & Cedar Chalet";
+                case SpProp.FORGE: return "Torg's Forge & Works";
+                case SpProp.SPIDER_WEB: return "Cuttable Spider Web";
                 case SpProp.TOWNHOME: return "2-Story Townhome";
                 case SpProp.GUILD_HALL: return "Guild / Municipal Hall";
                 case SpProp.COFFEE_TABLE: return "Coffee Patio Table";
@@ -238,19 +318,24 @@ namespace SprawlFlyover
                 case SpProp.ANIMAL_SHEEP: return "Fluffy Sheep";
                 case SpProp.ANIMAL_CHICKEN: return "Island Chicken";
                 case SpProp.ANIMAL_DEER: return "Forest Deer";
+                case SpProp.CAVE_ENTRANCE: return "Cave Entrance";
+                case SpProp.HERB: return "Antidote Herb";
+                case SpProp.TORCH: return "Iron Torch (Animated)";
+                case SpProp.CANDLE: return "Brass Candles (Animated)";
                 default: return "Prop #" + kind;
             }
         }
 
-        public static readonly string[] RoleNames = { "Barista", "Merchant", "Guild Rep", "Innkeeper", "Farmer", "Practice Master", "Villager", "Guard" };
+        public static readonly string[] RoleNames = { "Barista", "Merchant", "Guild Rep", "Innkeeper", "Farmer", "Practice Master", "Villager", "Guard", "Herbalist", "Mayor" };
         public static readonly string[] ModelNames = { "Fighter", "Archmage", "Priest", "Paladin", "Gadgeteer", "Ranger", "Mina (Apron)", "Bram (Cap)", "Rowan (Coat)", "Tessa (Robe)", "Kael (Bulky)", "Gideon (Vest)" };
         public static readonly string[] PersonalityNames = { "Warm & Chatty", "Grumpy Veteran", "Curious Scholar", "Cheerful Merchant", "Mysterious Rumormonger" };
-        public static readonly string[] ActionNames = { "None", "Open Shop", "Offer Coffee", "Launch Missions", "Full Heal", "Inn Rest & Save" };
+        public static readonly string[] ActionNames = { "None", "Open Shop", "Offer Coffee", "Launch Missions", "Full Heal", "Inn Rest & Save", "Herbalist Antidote Quest" };
 
         public static void SizeDims(MapSizePreset preset, out int w, out int h)
         {
             if (preset == MapSizePreset.Small) { w = 64; h = 48; }
             else if (preset == MapSizePreset.Large) { w = 128; h = 80; }
+            else if (preset == MapSizePreset.Huge) { w = 224; h = 168; }
             else { w = 96; h = 60; }
         }
 
@@ -305,6 +390,83 @@ namespace SprawlFlyover
                     else { m.Tiles[idx] = SpTile.GRASS; m.Heights[idx] = 0.40f; }
                 }
             }
+            return m;
+        }
+
+        public EditorMode DetectEditorMode()
+        {
+            int caveCnt = 0, woodCnt = 0;
+            if (Tiles != null)
+            {
+                for (int i = 0; i < Tiles.Length; i++)
+                {
+                    byte t = Tiles[i];
+                    if (t == SpTile.WALL_CAVE || t == SpTile.CAVE_FLOOR || t == SpTile.WALL_CASTLE || t == SpTile.CASTLE_FLOOR) caveCnt++;
+                    else if (t == SpTile.WOOD_FLOOR || t == SpTile.WALL_WOOD) woodCnt++;
+                }
+            }
+            if (caveCnt >= 80) return EditorMode.Dungeon;
+            if (woodCnt >= 40) return EditorMode.Interior;
+            return EditorMode.Outdoor;
+        }
+
+        // ── Create Underground Dungeon / Cave / Rocky Grotto Starter Map ──────
+        public static SpMapData CreateDungeon(MapSizePreset preset, string name, bool rockyGrotto)
+        {
+            var m = new SpMapData();
+            m.SizePreset = preset;
+            SizeDims(preset, out m.MapW, out m.MapH);
+            m.Tiles = new byte[m.MapW * m.MapH];
+            m.Heights = new float[m.MapW * m.MapH];
+            m.MapName = string.IsNullOrEmpty(name) ? (rockyGrotto ? "New Rocky Grotto" : "New Cave Dungeon") : name;
+            m.ThemeId = rockyGrotto ? (byte)1 : (byte)2; // 1 = Rocky Grotto, 2 = Dark Cave
+            m.IsReadOnly = false;
+            for (int i = 0; i < m.Tiles.Length; i++) { m.Tiles[i] = SpTile.WALL_CAVE; m.Heights[i] = 3.8f; }
+            int cx = m.MapW / 2, cz = m.MapH / 2;
+            for (int z = cz - 5; z <= cz + 5; z++)
+                for (int x = cx - 6; x <= cx + 6; x++)
+                    if (x >= 2 && x < m.MapW - 2 && z >= 2 && z < m.MapH - 2)
+                    { m.Tiles[z * m.MapW + x] = SpTile.CAVE_FLOOR; m.Heights[z * m.MapW + x] = 0.12f; }
+            if (rockyGrotto)
+            {
+                for (int z = cz - 2; z <= cz + 2; z++)
+                    for (int x = cx - 2; x <= cx + 2; x++)
+                    { m.Tiles[z * m.MapW + x] = SpTile.OCEAN; m.Heights[z * m.MapW + x] = -0.50f; }
+            }
+            m.SpawnX = (cx - 4) * TILE_SIZE;
+            m.SpawnZ = cz * TILE_SIZE;
+            m.Props.Add(new PropRec { Kind = SpProp.PORTAL, X = m.SpawnX - 2f, Y = 0.12f, Z = m.SpawnZ, Yaw = 90f, Radius = 0f, Solid = false });
+            m.Portals.Add(new PortalRec { Label = "Exit Dungeon", TargetMap = "western_archipelago.spmap", X = m.SpawnX - 2f, Z = m.SpawnZ, DstX = 96f, DstZ = 67.5f });
+            m.Props.Add(new PropRec { Kind = SpProp.TORCH, X = (cx - 4) * TILE_SIZE, Y = 0.12f, Z = (cz - 4) * TILE_SIZE, Radius = 0.35f, Solid = true });
+            m.Props.Add(new PropRec { Kind = SpProp.TORCH, X = (cx + 4) * TILE_SIZE, Y = 0.12f, Z = (cz + 4) * TILE_SIZE, Radius = 0.35f, Solid = true });
+            return m;
+        }
+
+        // ── Create Cozy Walled House / Inn Interior Starter Map ───────────────
+        public static SpMapData CreateInterior(MapSizePreset preset, string name)
+        {
+            var m = new SpMapData();
+            m.SizePreset = MapSizePreset.Small;
+            m.MapW = 32; m.MapH = 24;
+            m.Tiles = new byte[m.MapW * m.MapH];
+            m.Heights = new float[m.MapW * m.MapH];
+            m.MapName = string.IsNullOrEmpty(name) ? "New House Interior" : name;
+            m.ThemeId = 0;
+            m.IsReadOnly = false;
+            for (int i = 0; i < m.Tiles.Length; i++) { m.Tiles[i] = SpTile.WALL_WOOD; m.Heights[i] = 3.2f; }
+            for (int z = 4; z <= 19; z++)
+                for (int x = 5; x <= 26; x++)
+                { m.Tiles[z * m.MapW + x] = SpTile.WOOD_FLOOR; m.Heights[z * m.MapW + x] = 0.0f; }
+            m.SpawnX = 16f * TILE_SIZE;
+            m.SpawnZ = 17f * TILE_SIZE;
+            m.Props.Add(new PropRec { Kind = SpProp.PORTAL, X = 16f * TILE_SIZE, Y = 0f, Z = 18.5f * TILE_SIZE, Yaw = 0f, Radius = 0f, Solid = false });
+            m.Portals.Add(new PortalRec { Label = "Exit Door", TargetMap = "western_archipelago.spmap", X = 16f * TILE_SIZE, Z = 18.5f * TILE_SIZE, DstX = 96f, DstZ = 67.5f });
+            m.Props.Add(new PropRec { Kind = SpProp.BED, X = 10f * TILE_SIZE, Y = 0f, Z = 6f * TILE_SIZE, Yaw = 0f, Radius = 1.0f, Solid = true });
+            m.Props.Add(new PropRec { Kind = SpProp.BED, X = 22f * TILE_SIZE, Y = 0f, Z = 6f * TILE_SIZE, Yaw = 0f, Radius = 1.0f, Solid = true });
+            m.Props.Add(new PropRec { Kind = SpProp.COFFEE_TABLE, X = 16f * TILE_SIZE, Y = 0f, Z = 12f * TILE_SIZE, Yaw = 0f, Radius = 1.1f, Solid = true });
+            m.Props.Add(new PropRec { Kind = SpProp.CANDLE, X = 12f * TILE_SIZE, Y = 0f, Z = 6.2f * TILE_SIZE, Radius = 0.3f, Solid = false });
+            m.Props.Add(new PropRec { Kind = SpProp.LANTERN, X = 7.5f * TILE_SIZE, Y = 0f, Z = 16f * TILE_SIZE, Radius = 0.35f, Solid = true });
+            m.Props.Add(new PropRec { Kind = SpProp.LANTERN, X = 24.5f * TILE_SIZE, Y = 0f, Z = 16f * TILE_SIZE, Radius = 0.35f, Solid = true });
             return m;
         }
 
@@ -759,8 +921,8 @@ namespace SprawlFlyover
                 bw.Write((ushort)MapH);
                 bw.Write((byte)SizePreset);
                 bw.Write(EdgeLockMask);
-                int np = Math.Min(Props.Count, 240);
-                int nn = Math.Min(Npcs.Count, 15);
+                int np = Math.Min(Props.Count, 2400);
+                int nn = Math.Min(Npcs.Count, 48);
                 int ns = Math.Min(Spawns.Count, 36);
                 int npt = Math.Min(Portals.Count, 12);
                 bw.Write((ushort)np);

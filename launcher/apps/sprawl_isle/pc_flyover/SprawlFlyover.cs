@@ -164,6 +164,7 @@ namespace SprawlFlyover
             int[,] tGrass  = { {74,136,62},   {78,146,72},   {82,108,64},   {56,142,72},   {186,206,218}, {196,172,114} };
             int[,] tPath   = { {176,162,136}, {204,196,174}, {112,114,124}, {146,152,116}, {142,152,168}, {208,176,126} };
 
+            bool isGrotto = (m.ThemeId == 1);
             for (int z = 0; z < H; z++)
             {
                 for (int x = 0; x < W; x++)
@@ -175,16 +176,59 @@ namespace SprawlFlyover
 
                     float x0 = x * T, x1 = (x + 1) * T, z0 = z * T, z1 = (z + 1) * T;
                     float h00 = m.Heights[z * W + x];
-                    float h10 = (x + 1 < W) ? m.Heights[z * W + (x + 1)] : h00;
-                    float h01 = (z + 1 < H) ? m.Heights[(z + 1) * W + x] : h00;
-                    float h11 = (x + 1 < W && z + 1 < H) ? m.Heights[(z + 1) * W + (x + 1)] : h00;
-
                     int shade = (int)(Math.Sin(x * 0.45) * Math.Cos(z * 0.45) * 9.0);
+
+                    if (SpTile.IsWall(t))
+                    {
+                        float yt = (t == SpTile.WALL_WOOD) ? 3.2f : 3.8f;
+                        int wr, wg, wb;
+                        if (t == SpTile.WALL_CAVE)
+                        {
+                            if (isGrotto) { wr = 52 + shade / 2; wg = 78 + shade / 2; wb = 98 + shade / 2; } // Wet coastal Rocky Grotto!
+                            else          { wr = 66 + shade / 2; wg = 64 + shade / 2; wb = 76 + shade / 2; } // Dark Lab Cave!
+                        }
+                        else if (t == SpTile.WALL_WOOD)   { wr = 128 + shade / 2; wg = 86 + shade / 2; wb = 50; }
+                        else if (t == SpTile.WALL_CASTLE) { wr = 96 + shade / 2;  wg = 100 + shade / 2; wb = 116 + shade / 2; }
+                        else                              { wr = 124 + shade / 2; wg = 120 + shade / 2; wb = 116 + shade / 2; }
+                        if (inRect) { wr = (wr + 255) / 2; wg = (wg + 224) / 2; wb = (wb + 64) / 2; }
+                        // Wall Top
+                        AddQuad(new Vec3(x0, yt, z0), new Vec3(x0, yt, z1), new Vec3(x1, yt, z1), new Vec3(x1, yt, z0), wr, wg, wb);
+                        // Exposed Wall Sides next to non-wall tiles!
+                        float yb = -0.35f;
+                        int sr = (wr * 82) / 100, sg = (wg * 82) / 100, sb = (wb * 82) / 100;
+                        if (x + 1 >= W || !SpTile.IsWall(m.Tiles[z * W + (x + 1)]))
+                            AddQuad(new Vec3(x1, yb, z0), new Vec3(x1, yt, z0), new Vec3(x1, yt, z1), new Vec3(x1, yb, z1), sr, sg, sb);
+                        if (x - 1 < 0 || !SpTile.IsWall(m.Tiles[z * W + (x - 1)]))
+                            AddQuad(new Vec3(x0, yb, z1), new Vec3(x0, yt, z1), new Vec3(x0, yt, z0), new Vec3(x0, yb, z0), sr, sg, sb);
+                        if (z + 1 >= H || !SpTile.IsWall(m.Tiles[(z + 1) * W + x]))
+                            AddQuad(new Vec3(x1, yb, z1), new Vec3(x1, yt, z1), new Vec3(x0, yt, z1), new Vec3(x0, yb, z1), (sr * 92) / 100, (sg * 92) / 100, (sb * 92) / 100);
+                        if (z - 1 < 0 || !SpTile.IsWall(m.Tiles[(z - 1) * W + x]))
+                            AddQuad(new Vec3(x0, yb, z0), new Vec3(x0, yt, z0), new Vec3(x1, yt, z0), new Vec3(x1, yb, z0), (sr * 92) / 100, (sg * 92) / 100, (sb * 92) / 100);
+                        continue;
+                    }
+
+                    float h10 = (x + 1 < W && !SpTile.IsWall(m.Tiles[z * W + (x + 1)])) ? m.Heights[z * W + (x + 1)] : h00;
+                    float h01 = (z + 1 < H && !SpTile.IsWall(m.Tiles[(z + 1) * W + x])) ? m.Heights[(z + 1) * W + x] : h00;
+                    float h11 = (x + 1 < W && z + 1 < H && !SpTile.IsWall(m.Tiles[(z + 1) * W + (x + 1)])) ? m.Heights[(z + 1) * W + (x + 1)] : h00;
+
                     int r, g, bl;
                     if (t == SpTile.OCEAN) { r = 24; g = 104; bl = 182; h00 = h10 = h01 = h11 = -0.25f; }
                     else if (t == SpTile.SAND) { r = 216 + shade; g = 196 + shade; bl = 148; }
-                    else if (t == SpTile.WILD_GRASS) { r = 56 + shade; g = 114 + shade; bl = 64; }
+                    else if (t == SpTile.WOOD_FLOOR) { r = 148 + shade / 2; g = 102 + shade / 2; bl = 60; }
+                    else if (t == SpTile.CAVE_FLOOR)
+                    {
+                        if (isGrotto) { r = 68 + shade / 2; g = 88 + shade / 2; bl = 104 + shade / 2; }
+                        else          { r = 82 + shade / 2; g = 86 + shade / 2; bl = 96 + shade / 2; }
+                    }
+                    else if (t == SpTile.CASTLE_FLOOR) { r = 118 + shade / 2; g = 118 + shade / 2; bl = 128 + shade / 2; }
+                    else if (t == SpTile.WILD_GRASS)
+                    {
+                        if (h00 > 12.5f) { r = 74 + shade / 2; g = 70 + shade / 2; bl = 78; }
+                        else if (h00 > 7.5f) { r = 98 + shade; g = 96 + shade; bl = 102; }
+                        else { r = 56 + shade; g = 114 + shade; bl = 64; }
+                    }
                     else if (t == SpTile.PATH) { r = tPath[th, 0] + shade / 2; g = tPath[th, 1] + shade / 2; bl = tPath[th, 2] + shade / 2; }
+                    else if (t == SpTile.SPARSE_PATH) { r = 132 + shade / 2; g = 114 + shade / 2; bl = 86 + shade / 2; }
                     else if (t == SpTile.FARM) { r = 108 + shade / 2; g = 76 + shade / 2; bl = 48; }
                     else
                     {
@@ -274,7 +318,153 @@ namespace SprawlFlyover
                         AddBuilding(wx, y, wz, yaw, 3.8f, 2.6f, 3.4f, tWall[th, 0], tWall[th, 1], tWall[th, 2], tRoofBr[th, 0], tRoofBr[th, 1], tRoofBr[th, 2], false, false);
                         break;
                     case SpProp.COTTAGE:
-                        AddBuilding(wx, y, wz, yaw, 5.2f, 3.0f, 4.6f, tWall[th, 0], tWall[th, 1], tWall[th, 2], tRoofG[th, 0], tRoofG[th, 1], tRoofG[th, 2], false, true);
+                        AddBuilding(wx, y, wz, yaw, 5.2f, 3.0f, 4.6f, 214, 208, 194, 74, 118, 86, false, true);
+                        break;
+                    case SpProp.HOUSE_COASTAL:
+                        // House Style 2: Whitewashed Coastal Villa w/ Front Porch & Ocean-Blue Roof!
+                        AddBox(wx, y, wz, yaw, -3.05f, 0, -2.55f, 3.05f, 0.42f, 3.45f, 134, 138, 144);
+                        AddBuilding(wx, y, wz, yaw, 5.7f, 3.35f, 4.6f, 236, 238, 234, 62, 138, 196, false, true);
+                        AddBox(wx, y, wz, yaw, -3.15f, 2.85f, 2.25f, 3.15f, 3.15f, 3.65f, 58, 128, 186);
+                        break;
+                    case SpProp.HOUSE_CHALET:
+                        // House Style 3: Stone-Base Cedar Chalet w/ Terracotta Roof & Dormer!
+                        AddBox(wx, y, wz, yaw, -2.85f, 0, -2.55f, 2.85f, 2.15f, 2.55f, 140, 136, 132);
+                        AddBox(wx, y, wz, yaw, -3.0f, 2.15f, -2.68f, 3.0f, 3.55f, 2.68f, 154, 106, 62);
+                        AddRoof(wx, y, wz, yaw, -3.4f, 3.48f, -3.05f, 3.4f, 6.25f, 3.05f, 186, 94, 58);
+                        AddBox(wx, y, wz, yaw, -3.55f, 0, -0.85f, -2.75f, 6.65f, 0.55f, 124, 120, 122);
+                        break;
+                    case SpProp.FORGE:
+                        // Torg's Forge & Works (Stone Furnace + Tall Chimney + Anvil Sign!)
+                        AddBuilding(wx, y, wz, yaw, 7.0f, 3.7f, 5.6f, 134, 128, 126, 72, 76, 86, false, false);
+                        AddBox(wx, y, wz, yaw, -4.4f, 0, -1.6f, -3.4f, 6.8f, 1.4f, 92, 90, 96);
+                        AddBox(wx, y, wz, yaw, -4.5f, 0.7f, -0.7f, -4.3f, 1.8f, 0.7f, 255, 136, 44, true);
+                        Landmarks.Add(new Landmark { Label = "FORGE & WORKS", X = wx, Y = y + 6.5f, Z = wz, Color = Color.FromArgb(255, 186, 88) });
+                        break;
+                    case SpProp.SPIDER_WEB:
+                        AddBox(wx, y, wz, yaw, -3.6f, 0.1f, -0.06f, 3.6f, 3.1f, 0.06f, 228, 236, 246);
+                        break;
+                    case SpProp.STEAMPUNK_ENTRY:
+                        AddBox(wx, y, wz, yaw, -3.4f, 0, -2.8f, 3.4f, 4.1f, 1.6f, 74, 72, 70);
+                        AddBox(wx, y, wz, yaw, -3.55f, 4.0f, -2.9f, 3.55f, 4.9f, 1.8f, 76, 126, 108);
+                        AddBox(wx, y, wz, yaw, -2.1f, 0, 1.45f, 2.1f, 3.8f, 1.85f, 212, 162, 62);
+                        AddBox(wx, y, wz, yaw, -2.5f, 4.4f, -1.4f, -1.9f, 6.6f, -0.8f, 198, 148, 56);
+                        AddBox(wx, y, wz, yaw,  1.9f, 4.4f, -1.4f,  2.5f, 6.3f, -0.8f, 198, 148, 56);
+                        Landmarks.Add(new Landmark { Label = "STEAMPUNK RAIL", X = wx, Y = y + 6.8f, Z = wz, Color = Color.FromArgb(255, 214, 92) });
+                        break;
+                    case SpProp.TICKET_BOOTH:
+                        AddBox(wx, y, wz, yaw, -1.65f, 0, -1.25f, 1.65f, 2.75f, 1.25f, 104, 60, 36);
+                        AddBox(wx, y, wz, yaw, -1.95f, 2.72f, -1.45f, 1.95f, 3.25f, 1.62f, 76, 126, 108);
+                        break;
+                    case SpProp.BENCH:
+                        AddBox(wx, y, wz, yaw, -1.48f, 0.42f, -0.35f, 1.48f, 0.56f, 0.38f, 148, 98, 54);
+                        AddBox(wx, y, wz, yaw, -1.48f, 0.56f, -0.40f, 1.48f, 1.08f, -0.24f, 132, 84, 46);
+                        break;
+                    case SpProp.RAIL_TRACK:
+                        AddBox(wx, y, wz, yaw, -3.0f, 0.02f, -1.35f, 3.0f, 0.16f, 1.35f, 74, 58, 44);
+                        AddBox(wx, y, wz, yaw, -3.0f, 0.16f, -0.92f, 3.0f, 0.28f, -0.76f, 174, 180, 192);
+                        AddBox(wx, y, wz, yaw, -3.0f, 0.16f,  0.76f, 3.0f, 0.28f,  0.92f, 174, 180, 192);
+                        break;
+                    case SpProp.CASTLE_WALL:
+                        AddBox(wx, y, wz, yaw, -3.1f, 0, -0.92f, 3.1f, 4.75f, 0.92f, 112, 112, 124);
+                        AddBox(wx, y, wz, yaw, -3.1f, 4.75f, -1.05f, 3.1f, 5.45f, 1.05f, 94, 96, 108);
+                        break;
+                    case SpProp.CASTLE_TOWER:
+                        AddBox(wx, y, wz, yaw, -2.85f, 0, -2.85f, 2.85f, 7.2f, 2.85f, 112, 112, 124);
+                        AddBox(wx, y, wz, yaw, -3.05f, 7.2f, -3.05f, 3.05f, 8.0f, 3.05f, 92, 94, 106);
+                        break;
+                    case SpProp.CASTLE_KEEP:
+                        AddBox(wx, y, wz, yaw, -6.2f, 0, -5.2f, 6.2f, 6.6f, 5.2f, 104, 104, 118);
+                        AddBox(wx, y, wz, yaw, -4.1f, 6.6f, -3.2f, 4.1f, 11.4f, 3.2f, 86, 88, 104);
+                        Landmarks.Add(new Landmark { Label = "CASTLE KEEP", X = wx, Y = y + 12.5f, Z = wz, Color = Color.FromArgb(228, 92, 92) });
+                        break;
+                    case SpProp.CASTLE_GATE:
+                        AddBox(wx, y, wz, yaw, -4.6f, 0, -1.45f, -2.2f, 6.2f, 1.45f, 108, 108, 122);
+                        AddBox(wx, y, wz, yaw,  2.2f, 0, -1.45f,  4.6f, 6.2f, 1.45f, 108, 108, 122);
+                        AddBox(wx, y, wz, yaw, -2.2f, 3.9f, -1.25f, 2.2f, 6.0f, 1.25f, 102, 102, 116);
+                        break;
+                    case SpProp.TENT:
+                        AddRoof(wx, y, wz, yaw, -1.35f, 0.0f, -1.65f, 1.35f, 2.05f, 1.65f, 214, 198, 162);
+                        break;
+                    case SpProp.STAIRS:
+                        AddBox(wx, y, wz, yaw, -1.4f, 0, -1.65f, 1.4f, 2.4f, 1.65f, 106, 106, 118);
+                        break;
+                    case SpProp.DOCK:
+                        AddBox(wx, y, wz, yaw, -1.6f, 0.25f, -1.6f, 4.8f, 0.55f, 1.6f, 152, 108, 66);
+                        break;
+                    case SpProp.FERRY_BOAT:
+                        AddBox(wx, y, wz, yaw, -2.6f, 0.0f, -1.4f, 3.2f, 0.8f, 1.4f, 124, 80, 44);
+                        AddBox(wx, y, wz, yaw, 0.55f, 0.8f, -1.8f, 1.05f, 4.6f, 1.8f, 244, 242, 232);
+                        break;
+                    case SpProp.SP_CLOCK_TOWER:
+                        AddBox(wx, y, wz, yaw, -1.9f, 0, -1.9f, 1.9f, 8.2f, 1.9f, 146, 94, 74);
+                        AddBox(wx, y, wz, yaw, -2.1f, 8.2f, -2.1f, 2.1f, 10.6f, 2.1f, 212, 162, 62);
+                        AddBox(wx, y, wz, yaw, -1.7f, 10.6f, -1.7f, 1.7f, 13.0f, 1.7f, 76, 152, 138);
+                        Landmarks.Add(new Landmark { Label = "CLOCK TOWER", X = wx, Y = y + 14.0f, Z = wz, Color = Color.FromArgb(255, 220, 96) });
+                        break;
+                    case SpProp.SP_GEAR_MONUMENT:
+                        AddBox(wx, y, wz, yaw, -1.9f, 0, -1.9f, 1.9f, 1.2f, 1.9f, 102, 98, 106);
+                        AddBox(wx, y, wz, yaw, -1.7f, 1.2f, -0.35f, 1.7f, 4.9f, 0.35f, 218, 168, 66);
+                        break;
+                    case SpProp.SP_STEAM_PIPE:
+                        AddBox(wx, y, wz, yaw, -4.3f, 0, -0.55f, -3.4f, 5.0f, 0.55f, 138, 86, 68);
+                        AddBox(wx, y, wz, yaw,  3.4f, 0, -0.55f,  4.3f, 5.0f, 0.55f, 138, 86, 68);
+                        AddBox(wx, y, wz, yaw, -4.4f, 4.5f, -0.45f, 4.4f, 5.5f, 0.45f, 212, 162, 62);
+                        break;
+                    case SpProp.SP_BOILER_TANK:
+                        AddBox(wx, y, wz, yaw, -1.5f, 2.0f, -1.5f, 1.5f, 5.2f, 1.5f, 212, 162, 62);
+                        AddBox(wx, y, wz, yaw, -1.6f, 5.2f, -1.6f, 1.6f, 6.4f, 1.6f, 76, 152, 138);
+                        break;
+                    case SpProp.ONSEN_POOL:
+                        AddBox(wx, y, wz, yaw, -3.2f, 0, -2.6f, 3.2f, 0.85f, 2.2f, 92, 96, 102);
+                        AddBox(wx, y, wz, yaw, -2.6f, 0.2f, -2.0f, 2.6f, 0.62f, 1.7f, 84, 214, 224);
+                        AddBox(wx, y, wz, yaw, -2.5f, 0, 2.1f, 2.5f, 0.35f, 3.2f, 168, 124, 76);
+                        Landmarks.Add(new Landmark { Label = "HOT SPRINGS", X = wx, Y = y + 2.8f, Z = wz, Color = Color.FromArgb(120, 248, 255) });
+                        break;
+                    case SpProp.ONSEN_TORII:
+                        AddBox(wx, y, wz, yaw, -3.0f, 0, -0.35f, -2.4f, 5.0f, 0.35f, 206, 48, 38);
+                        AddBox(wx, y, wz, yaw,  2.4f, 0, -0.35f,  3.0f, 5.0f, 0.35f, 206, 48, 38);
+                        AddBox(wx, y, wz, yaw, -4.2f, 4.7f, -0.4f, 4.2f, 5.4f, 0.4f, 206, 48, 38);
+                        break;
+                    case SpProp.HORSE:
+                        AddBox(wx, y, wz, yaw, -0.95f, 0.9f, -0.4f, 0.85f, 1.55f, 0.4f, 146, 84, 46);
+                        AddBox(wx, y, wz, yaw,  0.65f, 1.45f, -0.22f, 1.45f, 2.15f, 0.22f, 146, 84, 46);
+                        break;
+                    case SpProp.MED_BANNER:
+                        AddBox(wx, y, wz, yaw, -0.1f, 0, -0.1f, 0.1f, 4.9f, 0.1f, 88, 60, 36);
+                        AddBox(wx, y, wz, yaw, -0.58f, 1.85f, -0.08f, 0.58f, 4.5f, 0.08f, 182, 32, 42);
+                        break;
+                    case SpProp.MED_WELL:
+                        AddBox(wx, y, wz, yaw, -1.25f, 0, -1.25f, 1.25f, 1.05f, 1.25f, 122, 120, 128);
+                        AddBox(wx, y, wz, yaw, -1.5f, 2.8f, -1.2f, 1.5f, 3.8f, 1.2f, 194, 156, 84);
+                        break;
+                    case SpProp.TREE_APT:
+                        AddBox(wx, y, wz, yaw, -4.5f, 0, -4.5f, 4.5f, 16.2f, 4.5f, 112, 78, 48);
+                        AddBox(wx, y, wz, yaw, -8.5f, 15.0f, -8.5f, 8.5f, 21.0f, 8.5f, 52, 154, 68);
+                        Landmarks.Add(new Landmark { Label = "TREE APT", X = wx, Y = y + 22.0f, Z = wz, Color = Color.FromArgb(140, 255, 160) });
+                        break;
+                    case SpProp.OBELISK:
+                        AddBox(wx, y, wz, yaw, -1.0f, 0, -1.0f, 1.0f, 10.5f, 1.0f, 232, 196, 136);
+                        break;
+                    case SpProp.PYRAMID:
+                        AddBox(wx, y, wz, yaw, -5.0f, 0, -5.0f, 5.0f, 2.5f, 5.0f, 228, 192, 132);
+                        AddBox(wx, y, wz, yaw, -2.8f, 2.5f, -2.8f, 2.8f, 6.5f, 2.8f, 244, 206, 72);
+                        break;
+                    case SpProp.LAUNCHPAD:
+                        AddBox(wx, y, wz, yaw, -4.4f, 0, -4.4f, 4.4f, 0.4f, 4.4f, 74, 72, 78);
+                        AddBox(wx, y, wz, yaw, -4.2f, 0.4f, -1.2f, -2.6f, 10.5f, 1.2f, 168, 118, 68);
+                        Landmarks.Add(new Landmark { Label = "LAUNCHPAD", X = wx, Y = y + 11.8f, Z = wz, Color = Color.FromArgb(255, 198, 72) });
+                        break;
+                    case SpProp.ROCKET:
+                        AddBox(wx, y, wz, yaw, -1.6f, 0.5f, -1.6f, 1.6f, 8.0f, 1.6f, 148, 154, 164);
+                        AddBox(wx, y, wz, yaw, -1.2f, 8.0f, -1.2f, 1.2f, 11.0f, 1.2f, 206, 52, 42);
+                        break;
+                    case SpProp.AIRLOCK:
+                        AddBox(wx, y, wz, yaw, -1.8f, 0, -0.7f, 1.8f, 3.4f, 0.7f, 134, 142, 156);
+                        break;
+                    case SpProp.BRIDGE:
+                        AddBox(wx, y, wz, yaw, -3.05f, -0.2f, -2.1f, 3.05f, 0.14f, 2.1f, 146, 102, 62);
+                        AddBox(wx, y, wz, yaw, -3.05f, 0.95f, -2.18f, 3.05f, 1.2f, -1.96f, 114, 76, 44);
+                        AddBox(wx, y, wz, yaw, -3.05f, 0.95f,  1.96f, 3.05f, 1.2f,  2.18f, 114, 76, 44);
                         break;
                     case SpProp.COFFEE_TABLE:
                         AddBox(wx, y, wz, 0, -0.85f, 0.72f, -0.85f, 0.85f, 0.86f, 0.85f, 152, 104, 62);
@@ -296,6 +486,21 @@ namespace SprawlFlyover
                         AddBox(wx, y, wz, yaw, -0.45f, 0, -2.2f, 0.45f, 3.2f, -1.4f, 136, 130, 124);
                         AddBox(wx, y, wz, yaw, -0.45f, 0,  1.4f, 0.45f, 3.2f,  2.2f, 136, 130, 124);
                         AddBox(wx, y, wz, yaw, -0.55f, 3.1f, -2.4f, 0.55f, 3.8f, 2.4f, 120, 114, 110);
+                        break;
+                    case SpProp.CAVE_ENTRANCE:
+                        // Grounded Rocky Cave Mound + Timber Mine Frame + Closed Dark Cavity + Torch!
+                        AddBox(wx, y, wz, yaw, -3.55f, -0.4f, -2.45f, -1.45f, 2.95f, 1.55f, 122, 118, 114);
+                        AddBox(wx, y, wz, yaw,  1.45f, -0.4f, -2.45f,  3.55f, 2.85f, 1.55f, 116, 114, 112);
+                        AddBox(wx, y, wz, yaw, -3.20f,  2.25f,-2.55f,  3.20f, 4.35f, 1.35f, 128, 124, 118);
+                        AddBox(wx, y, wz, yaw, -2.25f,  3.55f,-2.35f,  2.15f, 5.10f, 0.85f, 112, 110, 108);
+                        AddBox(wx, y, wz, yaw, -3.10f, -0.4f, -3.15f,  3.10f, 4.10f,-1.75f,  96,  94,  96);
+                        AddBox(wx, y, wz, yaw, -1.55f,  0.0f, -1.78f,  1.55f, 2.65f,-1.25f,  16,  16,  22);
+                        AddBox(wx, y, wz, yaw, -1.56f,  0.0f,  1.05f, -1.24f, 2.72f, 1.42f, 104,  68,  38);
+                        AddBox(wx, y, wz, yaw,  1.24f,  0.0f,  1.05f,  1.56f, 2.72f, 1.42f, 104,  68,  38);
+                        AddBox(wx, y, wz, yaw, -1.78f,  2.58f, 1.02f,  1.78f, 2.94f, 1.48f,  96,  62,  34);
+                        AddBox(wx, y, wz, yaw, -1.58f,  2.15f, 1.38f, -1.28f, 2.52f, 1.68f, 255, 206,  72, true);
+                        if (isNight) AddBox(wx, y, wz, 0, -2.6f, 0.04f, -2.6f, 2.6f, 0.08f, 2.6f, 188, 124, 52, true);
+                        Landmarks.Add(new Landmark { Label = "CAVE ENTRANCE", X = wx, Y = y + 5.9f, Z = wz, Color = Color.FromArgb(255, 198, 112) });
                         break;
                     case SpProp.LANTERN:
                         AddBox(wx, y, wz, yaw, -0.14f, 0, -0.14f, 0.14f, 2.75f, 0.14f, 70, 68, 76);
@@ -439,6 +644,54 @@ namespace SprawlFlyover
                         AddBox(wx, y, wz, yaw,  0.56f, 1.92f, -0.34f, 0.66f, 2.38f, -0.12f, 212, 194, 162); // antlers
                         AddBox(wx, y, wz, yaw,  0.56f, 1.92f,  0.12f, 0.66f, 2.38f,  0.34f, 212, 194, 162);
                         break;
+                    case SpProp.ANIMAL_BIRD:
+                        // Circling Wild Bird (Hawk / Bluejay / Falcon)!
+                        {
+                            int br = (p.Variant == 1) ? 58 : ((p.Variant == 2) ? 186 : 138);
+                            int bg = (p.Variant == 1) ? 132 : ((p.Variant == 2) ? 152 : 98);
+                            int bb = (p.Variant == 1) ? 214 : ((p.Variant == 2) ? 94 : 68);
+                            float by = y + 3.6f;
+                            AddBox(wx, by, wz, yaw, -0.38f, 0.0f, -0.16f, 0.38f, 0.24f, 0.16f, br, bg, bb);
+                            AddBox(wx, by, wz, yaw, -0.16f, 0.06f, -1.15f, 0.20f, 0.16f, 1.15f, Math.Max(0, br - 20), Math.Max(0, bg - 20), Math.Max(0, bb - 15));
+                            AddBox(wx, by, wz, yaw,  0.36f, 0.06f, -0.06f, 0.56f, 0.16f, 0.06f, 232, 184, 52); // beak
+                        }
+                        break;
+                    case SpProp.ANIMAL_BAT:
+                        // Giant Gothic Vampire Bat!
+                        {
+                            float by = y + 4.4f;
+                            AddBox(wx, by, wz, yaw, -0.58f, 0.0f, -0.28f, 0.58f, 0.44f, 0.28f, 44, 34, 52);
+                            AddBox(wx, by, wz, yaw, -0.24f, 0.12f, -2.15f, 0.30f, 0.28f, 2.15f, 32, 24, 38);
+                            AddBox(wx, by, wz, yaw,  0.48f, 0.24f, -0.18f, 0.62f, 0.36f, -0.06f, 238, 36, 48); // glowing crimson eyes
+                            AddBox(wx, by, wz, yaw,  0.48f, 0.24f,  0.06f, 0.62f, 0.36f,  0.18f, 238, 36, 48);
+                        }
+                        break;
+                    case SpProp.TOMBSTONE:
+                        if (p.Variant == 0)
+                        {
+                            AddBox(wx, y, wz, yaw, -0.60f, 0.0f, -0.26f, 0.60f, 0.26f, 0.26f, 218, 222, 228);
+                            AddBox(wx, y, wz, yaw, -0.46f, 0.24f, -0.14f, 0.46f, 1.68f, 0.14f, 240, 242, 246);
+                            AddBox(wx, y, wz, yaw, -0.22f, 0.28f,  0.14f, 0.10f, 0.50f, 0.26f, 246, 186, 206);
+                        }
+                        else
+                        {
+                            AddBox(wx, y, wz, yaw, -0.58f, 0.0f, -0.24f, 0.58f, 0.24f, 0.24f, 118, 122, 118);
+                            AddBox(wx, y, wz, yaw, -0.44f, 0.22f, -0.14f, 0.44f, 1.56f, 0.14f, 148, 152, 148);
+                        }
+                        break;
+                    case SpProp.ANIMAL_CRAB:
+                        AddBox(wx, y, wz, yaw, -0.34f, 0.12f, -0.44f, 0.34f, 0.42f, 0.44f, 224, 68, 42);
+                        AddBox(wx, y, wz, yaw,  0.24f, 0.20f, -0.64f, 0.62f, 0.42f, -0.34f, 238, 80, 44);
+                        AddBox(wx, y, wz, yaw,  0.24f, 0.20f,  0.34f, 0.62f, 0.42f,  0.64f, 238, 80, 44);
+                        break;
+                    case SpProp.ANIMAL_SEAGULL:
+                        {
+                            float gy = y + 4.0f;
+                            AddBox(wx, gy, wz, yaw, -0.36f, 0.0f, -0.15f, 0.36f, 0.24f, 0.15f, 246, 248, 252);
+                            AddBox(wx, gy, wz, yaw, -0.16f, 0.06f, -1.25f, 0.22f, 0.16f, 1.25f, 180, 192, 208);
+                            AddBox(wx, gy, wz, yaw,  0.34f, 0.06f, -0.05f, 0.58f, 0.14f, 0.05f, 246, 186, 42);
+                        }
+                        break;
                     case SpProp.BUSH:
                         AddBox(wx, y, wz, yaw, -0.75f, 0, -0.75f, 0.75f, 0.95f, 0.75f, 58, 132, 60);
                         AddBox(wx, y, wz, yaw, -0.50f, 0.75f, -0.50f, 0.50f, 1.25f, 0.50f, 76, 152, 72);
@@ -446,6 +699,43 @@ namespace SprawlFlyover
                     case SpProp.ROCK:
                         AddBox(wx, y, wz, yaw, -0.95f, 0, -0.85f, 0.95f, 1.15f, 0.85f, 126, 124, 122);
                         AddBox(wx, y, wz, yaw, -0.55f, 0.85f, -0.55f, 0.55f, 1.48f, 0.55f, 144, 142, 140);
+                        break;
+                    case SpProp.STALAGMITE:
+                        AddPyramid(wx, y, wz, 0.0f, 0.82f, 2.80f, isGrotto ? 76 : 108, isGrotto ? 98 : 106, isGrotto ? 114 : 122);
+                        AddPyramid(wx + 0.55f, y, wz + 0.35f, 0.0f, 0.50f, 1.70f, isGrotto ? 68 : 96, isGrotto ? 90 : 96, isGrotto ? 106 : 112);
+                        break;
+                    case SpProp.CRYSTAL:
+                        AddPyramid(wx, y, wz, 0.0f, 0.52f, 2.05f, 88, 214, 255);
+                        AddPyramid(wx + 0.42f, y, wz - 0.25f, 0.0f, 0.34f, 1.35f, 128, 236, 255);
+                        if (isNight) AddBox(wx, y, wz, 0, -2.2f, 0.04f, -2.2f, 2.2f, 0.08f, 2.2f, 64, 178, 224, true);
+                        break;
+                    case SpProp.PILLAR:
+                        AddBox(wx, y, wz, yaw, -0.62f, 0, -0.62f, 0.62f, 0.38f, 0.62f, 136, 136, 148);
+                        AddBox(wx, y, wz, yaw, -0.42f, 0.38f, -0.42f, 0.42f, 3.45f, 0.42f, 152, 152, 164);
+                        AddBox(wx, y, wz, yaw, -0.62f, 3.45f, -0.62f, 0.62f, 3.80f, 0.62f, 136, 136, 148);
+                        break;
+                    case SpProp.BED:
+                        AddBox(wx, y, wz, yaw, -0.85f, 0, -1.25f, 0.85f, 0.42f, 1.25f, 122, 82, 48);
+                        AddBox(wx, y, wz, yaw, -0.88f, 0, -1.30f, 0.88f, 1.15f, -1.12f, 108, 70, 38);
+                        AddBox(wx, y, wz, yaw, -0.78f, 0.42f, -1.10f, 0.78f, 0.66f, 1.15f, 240, 238, 232);
+                        AddBox(wx, y, wz, yaw, -0.76f, 0.64f, -0.45f, 0.76f, 0.74f, 1.16f, 64, 124, 188);
+                        break;
+                    case SpProp.HERB:
+                        // Distinct small medicinal Antidote Herb cluster (emerald leaves + bright sky-cyan star bloom!)
+                        AddBox(wx, y, wz, yaw, -0.46f, 0.0f, -0.14f, 0.46f, 0.34f, 0.14f, 44, 168, 92);
+                        AddBox(wx, y, wz, yaw, -0.14f, 0.0f, -0.46f, 0.14f, 0.34f, 0.46f, 52, 182, 102);
+                        AddBox(wx, y, wz, yaw, -0.16f, 0.30f, -0.16f, 0.16f, 0.62f, 0.16f, 132, 248, 255, true);
+                        break;
+                    case SpProp.TORCH:
+                        AddBox(wx, y, wz, yaw, -0.10f, 0, -0.10f, 0.10f, 2.0f, 0.10f, 96, 62, 36);
+                        AddBox(wx, y, wz, yaw, -0.22f, 1.95f, -0.22f, 0.22f, 2.30f, 0.22f, 52, 50, 58);
+                        AddPyramid(wx, y, wz, 2.25f, 0.26f, 2.95f, 255, 172, 46);
+                        if (isNight) AddBox(wx, y, wz, 0, -2.2f, 0.04f, -2.2f, 2.2f, 0.08f, 2.2f, 188, 124, 48, true);
+                        break;
+                    case SpProp.CANDLE:
+                        AddBox(wx, y, wz, yaw, -0.30f, 0, -0.30f, 0.30f, 0.10f, 0.30f, 198, 158, 54);
+                        AddBox(wx, y, wz, yaw, -0.08f, 0.10f, -0.08f, 0.08f, 0.62f, 0.08f, 246, 238, 212);
+                        AddBox(wx, y, wz, yaw, -0.08f, 0.62f, -0.08f, 0.08f, 0.85f, 0.08f, 255, 224, 104, true);
                         break;
                 }
 
@@ -498,9 +788,36 @@ namespace SprawlFlyover
                 float sy = m.HeightAt(s.X, s.Z);
                 if (s.Kind == 100)      AddBox(s.X, sy, s.Z, 0, -0.4f, 0.1f, -0.4f, 0.4f, 0.9f, 0.4f, 248, 244, 236, true);
                 else if (s.Kind == 101) AddBox(s.X, sy, s.Z, 0, -0.35f, 0.1f, -0.35f, 0.35f, 0.9f, 0.35f, 232, 62, 78, true);
+                else if (s.Kind == 103)
+                {
+                    AddBox(s.X, sy, s.Z, 0, -0.10f, 0.10f, -0.10f, 0.10f, 0.85f, 0.10f, 122, 78, 42);
+                    AddBox(s.X, sy, s.Z, 0, -0.18f, 0.82f, -0.18f, 0.18f, 1.22f, 0.18f, 255, 198, 68, true);
+                }
                 else if (s.Kind >= 102) AddBox(s.X, sy, s.Z, 0, -0.68f, 0, -0.52f, 0.68f, 0.92f, 0.52f, 224, 176, 52, true);
                 else if (s.Kind == 0)   AddBox(s.X, sy, s.Z, 0, -0.65f, 0, -0.65f, 0.65f, 1.0f, 0.65f, 92, 212, 86);
                 else if (s.Kind == 1)   AddBox(s.X, sy, s.Z, 0, -0.65f, 0, -0.65f, 0.65f, 1.0f, 0.65f, 82, 168, 242);
+                else if (s.Kind >= 11 && s.Kind <= 13)
+                {
+                    float sc = (s.Kind == 13) ? 1.85f : (s.Kind == 12 ? 1.38f : 0.95f);
+                    int r0 = (s.Kind == 13) ? 92 : 56, g0 = 38, b0 = (s.Kind == 13) ? 108 : 74;
+                    AddBox(s.X, sy, s.Z, s.Yaw, -0.45f * sc, 0.25f * sc, -0.55f * sc, 0.45f * sc, 0.82f * sc, 0.35f * sc, r0, g0, b0);
+                    AddBox(s.X, sy, s.Z, s.Yaw, -0.95f * sc, 0.0f, -0.45f * sc, 0.95f * sc, 0.32f * sc, 0.45f * sc, 36, 30, 44);
+                    AddBox(s.X, sy, s.Z, s.Yaw, -0.22f * sc, 0.35f * sc, 0.32f * sc, 0.22f * sc, 0.62f * sc, 0.58f * sc, 138, 255, 86, true);
+                    string slbl = (s.Kind == 13) ? "SPIDER QUEEN BOSS" : (s.Kind == 12 ? "GIANT SPIDER (MB)" : "LAB SPIDER");
+                    Landmarks.Add(new Landmark { Label = slbl, X = s.X, Y = sy + 1.8f * sc, Z = s.Z, Color = Color.FromArgb(180, 255, 110) });
+                }
+                else if (s.Kind >= 14 && s.Kind <= 17)
+                {
+                    float sc = (s.Kind == 17) ? 1.65f : (s.Kind == 16 ? 1.35f : 1.0f);
+                    int r0 = (s.Kind == 17) ? 204 : (s.Kind == 16 ? 218 : (s.Kind == 15 ? 76 : 64));
+                    int g0 = (s.Kind == 17) ?  82 : (s.Kind == 16 ? 182 : (s.Kind == 15 ? 204 : 168));
+                    int b0 = (s.Kind == 17) ?  92 : (s.Kind == 16 ?  68 : (s.Kind == 15 ? 176 : 232));
+                    float my = Math.Max(-0.15f, sy);
+                    AddBox(s.X, my, s.Z, s.Yaw, -0.55f * sc, 0.05f, -0.22f * sc, 0.25f * sc, 0.85f * sc, 0.22f * sc, r0, g0, b0);
+                    AddBox(s.X, my, s.Z, s.Yaw, -0.24f * sc, 0.85f * sc, -0.32f * sc, 0.24f * sc, 1.95f * sc, 0.32f * sc, r0, g0, b0);
+                    string mlbl = (s.Kind == 17) ? "TIDE LORD BOSS" : (s.Kind == 16 ? "MERFOLK WARLORD (MB)" : (s.Kind == 15 ? "MERWOMAN" : "MERMAN"));
+                    Landmarks.Add(new Landmark { Label = mlbl, X = s.X, Y = my + 2.3f * sc, Z = s.Z, Color = Color.FromArgb(110, 240, 255) });
+                }
                 else if (s.Kind >= 7)   AddBox(s.X, sy, s.Z, 0, -0.45f, 0, -0.45f, 0.45f, 2.3f, 0.45f, 64, 62, 82);
                 else                    AddBox(s.X, sy, s.Z, 0, -0.35f, 0, -0.35f, 0.35f, 1.95f, 0.35f, 234, 230, 214);
             }
@@ -533,6 +850,7 @@ namespace SprawlFlyover
         private bool _dirtyMesh = true;
 
         // Builder Tool State
+        private EditorMode _edMode = EditorMode.Outdoor;
         private BuilderTool _tool = BuilderTool.FlySelect;
         private byte _sgTile = SpTile.GRASS;
         private float _elevTarget = 2.0f;
@@ -554,9 +872,14 @@ namespace SprawlFlyover
         private readonly List<SpMapData.UndoSnapshot> _undoStack = new List<SpMapData.UndoSnapshot>();
         private Button _btnUndo;
 
-        // SimCity 2000 Click-Flag + Drag state & Hold-to-Elevate popup!
+        // SimCity 2000 Click-Flag + Drag, Live Mouse-Over Outlines & Line-Draw Road State!
         private bool _hasFlag;
         private int _flagTx, _flagTz, _hoverTx, _hoverTz;
+        private bool _hoverValid;
+        private float _hoverWx, _hoverWz;
+        private bool _pathLineMode = false;
+        private bool _hasLineStart = false;
+        private int _lineStartTx, _lineStartTz;
         private bool _leftDown, _orbitDragging;
         private Point _lastMouse;
         private Panel _elevPopup;
@@ -572,6 +895,7 @@ namespace SprawlFlyover
         private readonly List<Button> _toolBtns = new List<Button>();
         private Button _btnJumpN, _btnJumpS, _btnJumpE, _btnJumpW;
         private ComboBox _cbTheme;
+        private ComboBox _cbMode;
         private bool _syncingTheme;
         private readonly HashSet<Keys> _keys = new HashSet<Keys>();
         private System.Windows.Forms.Timer _timer;
@@ -613,6 +937,7 @@ namespace SprawlFlyover
             BuildUi();
             ApplyPreset(preset ?? "overview");
             RefreshMapBanner();
+            RebuildSubOptions();
 
             KeyDown += OnKeyDownHandler;
             KeyUp += (s, e) => _keys.Remove(e.KeyCode);
@@ -756,8 +1081,8 @@ namespace SprawlFlyover
             };
             dock.Controls.Add(_mapInfoLbl);
 
-            // Area Building Theme Skin Selector!
-            var themeP = new Panel { Dock = DockStyle.Top, Height = 28, Padding = new Padding(0, 2, 0, 2) };
+            // Area Building Theme Skin + Editor Mode (Outdoor / Dungeon / Interior) Selectors!
+            var themeP = new Panel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(0, 2, 0, 2) };
             _cbTheme = new ComboBox { Left = 2, Top = 2, Width = 202, DropDownStyle = ComboBoxStyle.DropDownList };
             _cbTheme.Items.AddRange(SpMapData.ThemeNames);
             _cbTheme.SelectedIndex = 0;
@@ -767,7 +1092,23 @@ namespace SprawlFlyover
                 _map.ThemeId = (byte)Math.Max(0, _cbTheme.SelectedIndex);
                 _dirtyMesh = true;
             };
-            themeP.Controls.Add(_cbTheme);
+            _cbMode = new ComboBox { Left = 2, Top = 28, Width = 202, DropDownStyle = ComboBoxStyle.DropDownList };
+            _cbMode.Items.AddRange(new object[] {
+                "Mode: Outdoor World",
+                "Mode: Dungeon / Cave / Grotto",
+                "Mode: House / Inn Interior"
+            });
+            _cbMode.SelectedIndex = 0;
+            _cbMode.SelectedIndexChanged += (s, e) =>
+            {
+                if (_syncingTheme) return;
+                _edMode = (EditorMode)Math.Max(0, _cbMode.SelectedIndex);
+                if (_edMode == EditorMode.Dungeon) { _pathTile = SpTile.CAVE_FLOOR; _natureProp = SpProp.TORCH; }
+                else if (_edMode == EditorMode.Interior) { _pathTile = SpTile.WOOD_FLOOR; _natureProp = SpProp.CANDLE; _buildingProp = SpProp.BED; }
+                else { _pathTile = SpTile.PATH; _natureProp = SpProp.TREE; }
+                RebuildSubOptions();
+            };
+            themeP.Controls.AddRange(new Control[] { _cbTheme, _cbMode });
 
             // Linked Region Quick Jump Row (N/S/E/W)
             var navP = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(0, 2, 0, 2) };
@@ -780,9 +1121,9 @@ namespace SprawlFlyover
             // Tool Buttons Grid
             var toolGrid = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 258, Padding = new Padding(0, 4, 0, 4) };
             string[] toolNames = {
-                "1. Fly / Select / Rotate", "2. Shrink / Grow", "3. Elevate (2x Height)",
-                "4. Water Tool", "5. Paths && Farms", "6. Trees, Lamps, Pets",
-                "7. Buildings", "8. NPC + Dialog", "9. Items && Spawns"
+                "1. Fly / Select / Rotate", "2. Shrink / Grow", "3. Elevate (+30m)",
+                "4. Water Tool", "5. Floors, Walls && Paths", "6. Props, Lamps, Pets",
+                "7. Buildings && Rooms", "8. NPC + Dialog", "9. Items && Spawns"
             };
             for (int i = 0; i < toolNames.Length; i++)
             {
@@ -824,7 +1165,8 @@ namespace SprawlFlyover
             _view.MouseDown += OnViewMouseDown;
             _view.MouseMove += OnViewMouseMove;
             _view.MouseUp += OnViewMouseUp;
-            _view.MouseWheel += (s, e) => { _camY = Math.Max(6f, Math.Min(220f, _camY - (e.Delta / 120f) * 7f)); };
+            _view.MouseLeave += (s, e) => { _hoverValid = false; };
+            _view.MouseWheel += (s, e) => { _camY = Math.Max(6f, Math.Min(540f, _camY - (e.Delta / 120f) * 12f)); };
 
             BuildElevationPopup();
             _view.Controls.Add(_elevPopup);
@@ -845,8 +1187,8 @@ namespace SprawlFlyover
                 Width = 204, Height = 100, Visible = false,
                 BackColor = Color.FromArgb(24, 34, 56), BorderStyle = BorderStyle.FixedSingle,
             };
-            _elevValLbl = new Label { Text = "Elevation: +2.0m (max 20m)", Left = 10, Top = 8, Width = 186, ForeColor = Color.Gold, Font = new Font("Consolas", 8.5f, FontStyle.Bold) };
-            _elevSlider = new TrackBar { Minimum = -40, Maximum = 200, Value = 20, Left = 6, Top = 30, Width = 190, TickFrequency = 40 };
+            _elevValLbl = new Label { Text = "Elevation: +2.0m (max 30m)", Left = 10, Top = 8, Width = 186, ForeColor = Color.Gold, Font = new Font("Consolas", 8.5f, FontStyle.Bold) };
+            _elevSlider = new TrackBar { Minimum = -40, Maximum = 300, Value = 20, Left = 6, Top = 30, Width = 190, TickFrequency = 50 };
             _elevSlider.Scroll += (s, e) =>
             {
                 _elevTarget = _elevSlider.Value / 10.0f;
@@ -986,6 +1328,7 @@ namespace SprawlFlyover
         {
             _tool = t;
             _hasFlag = false;
+            _hasLineStart = false;
             _elevPopup.Visible = false;
             for (int i = 0; i < _toolBtns.Count; i++)
                 _toolBtns[i].BackColor = (i == (int)t) ? Color.FromArgb(52, 118, 192) : Color.FromArgb(30, 40, 62);
@@ -1053,11 +1396,11 @@ namespace SprawlFlyover
             }
             else if (_tool == BuilderTool.Elevate)
             {
-                addHdr("Elevate 2x (-4m..+20m)");
+                addHdr("Elevate (-4m..+30m)");
                 addHint("Right-Click viewport to pop\nElevation Slider! Left-drag\nflattens & smears slopes.");
                 var lbl = new Label { Text = string.Format("Target: {0:+0.0;-0.0;0.0}m", _elevTarget), Left = 6, Top = y, Width = 190, ForeColor = Color.Khaki };
                 y += 20;
-                var tb = new TrackBar { Left = 4, Top = y, Width = 194, Minimum = -40, Maximum = 200, Value = Math.Max(-40, Math.Min(200, (int)(_elevTarget * 10))), TickFrequency = 40 };
+                var tb = new TrackBar { Left = 4, Top = y, Width = 194, Minimum = -40, Maximum = 300, Value = Math.Max(-40, Math.Min(300, (int)(_elevTarget * 10))), TickFrequency = 50 };
                 tb.Scroll += (s, e) => { _elevTarget = tb.Value / 10f; lbl.Text = string.Format("Target: {0:+0.0;-0.0;0.0}m", _elevTarget); };
                 _subOptsPanel.Controls.AddRange(new Control[] { lbl, tb }); y += 44;
                 var cbR = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -1073,32 +1416,77 @@ namespace SprawlFlyover
             }
             else if (_tool == BuilderTool.PathsFarms)
             {
-                addHdr("Paths, Farms & Fences");
-                var cb = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
-                cb.Items.AddRange(new object[] { "Cobble Road (2-tile)", "Tilled Farm Soil", "Wooden Yard Fence", "Village Grass Eraser" });
-                byte[] pts = { SpTile.PATH, SpTile.FARM, SpTile.FENCE, SpTile.GRASS };
-                cb.SelectedIndex = Math.Max(0, Array.IndexOf(pts, _pathTile));
+                var cb = new ComboBox { Left = 6, Top = y + 22, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                byte[] pts;
+                if (_edMode == EditorMode.Dungeon)
+                {
+                    addHdr("Dungeon Floors & Walls");
+                    cb.Items.AddRange(new object[] {
+                        "Carve: Cave / Grotto Floor",
+                        "Carve: Grotto Water Pond",
+                        "Carve: Castle Stone Floor",
+                        "Wall: Cave / Grotto Wall (3.8m)",
+                        "Wall: Castle Brick Wall (3.8m)",
+                        "Wall: Cut Stone Wall (3.8m)"
+                    });
+                    pts = new byte[] { SpTile.CAVE_FLOOR, SpTile.OCEAN, SpTile.CASTLE_FLOOR, SpTile.WALL_CAVE, SpTile.WALL_CASTLE, SpTile.WALL_STONE };
+                }
+                else if (_edMode == EditorMode.Interior)
+                {
+                    addHdr("Interior Floors & Walls");
+                    cb.Items.AddRange(new object[] {
+                        "Floor: Hardwood Planks",
+                        "Floor: Cobble Hearth",
+                        "Wall: Wood Interior Wall (3.2m)",
+                        "Wall: Cut Stone Wall (3.8m)"
+                    });
+                    pts = new byte[] { SpTile.WOOD_FLOOR, SpTile.PATH, SpTile.WALL_WOOD, SpTile.WALL_STONE };
+                }
+                else
+                {
+                    addHdr("Paths, Farms & Fences");
+                    cb.Items.AddRange(new object[] { "Cobble Road (2-tile)", "Sparse Path (Dirt/Stones)", "Tilled Farm Soil", "Wooden Yard Fence", "Village Grass Eraser", "Cave Floor", "Cave Wall (3.8m)" });
+                    pts = new byte[] { SpTile.PATH, SpTile.SPARSE_PATH, SpTile.FARM, SpTile.FENCE, SpTile.GRASS, SpTile.CAVE_FLOOR, SpTile.WALL_CAVE };
+                }
+                int pidx = Array.IndexOf(pts, _pathTile);
+                if (pidx < 0) { pidx = 0; _pathTile = pts[0]; }
+                cb.SelectedIndex = pidx;
                 cb.SelectedIndexChanged += (s, e) => _pathTile = pts[cb.SelectedIndex];
-                _subOptsPanel.Controls.Add(cb);
+                _subOptsPanel.Controls.Add(cb); y += 30;
+                var bFree = MakeBtn("Free Draw", 92, !_pathLineMode ? Color.FromArgb(46, 132, 86) : Color.FromArgb(42, 54, 78), () => { _pathLineMode = false; _hasLineStart = false; RebuildSubOptions(); });
+                bFree.Left = 6; bFree.Top = y;
+                var bLine = MakeBtn("Line Draw", 94, _pathLineMode ? Color.FromArgb(46, 132, 86) : Color.FromArgb(42, 54, 78), () => { _pathLineMode = true; _hasLineStart = false; RebuildSubOptions(); });
+                bLine.Left = 104; bLine.Top = y;
+                _subOptsPanel.Controls.AddRange(new Control[] { bFree, bLine }); y += 34;
+                addHint(_pathLineMode
+                    ? "LINE DRAW: Click start point,\nhover to preview straight line,\nclick end point to stamp! [Esc]=cancel"
+                    : "FREE DRAW: Hold Left-Click &\ndrag to carve rooms, ponds, or roads!");
             }
             else if (_tool == BuilderTool.Nature)
             {
-                addHdr("Trees, Lamps, Animals & Portals");
+                addHdr("Nature, Dungeon & Lights");
                 var cb = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
                 cb.Items.AddRange(new object[] {
                     "Tree: Oak (Multi-Cluster)", "Tree: Pine (3-Tier Spruce)", "Tree: Island Palm",
-                    "Tree: Cherry Blossom", "Tree: Weeping Willow", "Bush", "Boulder / Rock",
-                    "Lamp: Street Lantern (Glow)", "Lamp: Campfire Brazier (Glow)", "Lamp: Crystal Orb (Glow)",
+                    "Tree: Cherry Blossom", "Tree: Weeping Willow", "Bush", "Plant: Antidote Herb", "Boulder / Rock",
+                    "Dungeon: Stalagmite Spire", "Dungeon: Glowing Crystal", "Dungeon: Carved Pillar",
+                    "Lamp: Street Lantern (Glow)", "Lamp: Campfire Brazier (Anim+Smoke)", "Lamp: Iron Torch (Anim+Smoke)",
+                    "Lamp: Brass Candles (Anim)", "Lamp: Crystal Orb (Glow)",
                     "Animal: Village Cat", "Animal: Farm Dog", "Animal: Fluffy Sheep",
                     "Animal: Island Chicken", "Animal: Forest Deer",
+                    "Animal: Wild Bird (Circling)", "Animal: Giant Gothic Bat",
+                    "Animal: Coastal Beach Crab", "Animal: Coastal Seagull", "Graveyard: Carved Tombstone",
                     "PORTAL: Perspone Map-Hop!"
                 });
                 byte[] nts = {
                     SpProp.TREE, SpProp.PINE, SpProp.PALM,
-                    SpProp.CHERRY_TREE, SpProp.WILLOW_TREE, SpProp.BUSH, SpProp.ROCK,
-                    SpProp.LANTERN, SpProp.CAMPFIRE, SpProp.CRYSTAL_LAMP,
+                    SpProp.CHERRY_TREE, SpProp.WILLOW_TREE, SpProp.BUSH, SpProp.HERB, SpProp.ROCK,
+                    SpProp.STALAGMITE, SpProp.CRYSTAL, SpProp.PILLAR,
+                    SpProp.LANTERN, SpProp.CAMPFIRE, SpProp.TORCH, SpProp.CANDLE, SpProp.CRYSTAL_LAMP,
                     SpProp.ANIMAL_CAT, SpProp.ANIMAL_DOG, SpProp.ANIMAL_SHEEP,
                     SpProp.ANIMAL_CHICKEN, SpProp.ANIMAL_DEER,
+                    SpProp.ANIMAL_BIRD, SpProp.ANIMAL_BAT,
+                    SpProp.ANIMAL_CRAB, SpProp.ANIMAL_SEAGULL, SpProp.TOMBSTONE,
                     SpProp.PORTAL
                 };
                 cb.SelectedIndex = Math.Max(0, Array.IndexOf(nts, _natureProp));
@@ -1109,20 +1497,38 @@ namespace SprawlFlyover
             }
             else if (_tool == BuilderTool.Buildings)
             {
-                addHdr("Role-Distinct Buildings");
+                addHdr("Buildings & Interior Props");
                 addHint("Click ground to place!\nPress [R] to rotate before\nor Select to spin after!");
                 var cb = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
                 cb.Items.AddRange(new object[] {
                     "Guild / Municipal Hall (Wide)", "2-Story Townhome", "Four Bunks Inn (2-Story)",
-                    "Coffee Shop", "Coffee Patio Table", "General Shop (Wide)",
-                    "Mission Kiosk", "Cottage (1-Story)", "Red Farm Barn",
-                    "Work Shed", "Crop Plot", "Stone Arch", "Practice Dummy", "Obstacle Box"
+                    "Torg's Forge & Works", "Coffee Shop", "Coffee Patio Table", "Interior: Cozy Bed", "General Shop (Wide)",
+                    "Mission Kiosk", "House 1: Timber Cottage", "House 2: Coastal Villa", "House 3: Stone & Cedar Chalet",
+                    "Red Farm Barn", "Work Shed", "Crop Plot", "Stone Arch", "Cave Entrance (Arch + Torch)",
+                    "Steampunk Under-Rail Entrance", "Steampunk Ticket Booth", "Station Waiting Bench", "Rail Track (6m)",
+                    "Steampunk Clock Tower", "Steampunk Brass Gear Monument", "Steampunk Steam-Pipe Arch", "Steampunk Boiler Tower",
+                    "Onsen Hot Spring Basin", "Onsen Vermilion Torii Gate",
+                    "Medieval Warhorse", "Medieval Heraldic Banner", "Medieval Stone Well",
+                    "Giant 4-Story Tree Apartment", "Egyptian Sandstone Obelisk", "Egyptian Mini-Pyramid",
+                    "Gnomish Gunpowder Launchpad", "Sketchy Gnomish Rocket", "Gnomish Space Airlock", "Timber & Stone River Bridge (6m)",
+                    "Castle Ring Wall (6m)", "Castle Corner Tower", "Castle Central Keep", "Castle Gatehouse",
+                    "Stone Stairs", "Camp Tent", "Ferry Timber Dock", "Ferry Sailboat",
+                    "Cuttable Spider Web", "Practice Dummy", "Obstacle Box"
                 });
                 byte[] bts = {
                     SpProp.GUILD_HALL, SpProp.TOWNHOME, SpProp.INN_EXT,
-                    SpProp.COFFEE_SHOP, SpProp.COFFEE_TABLE, SpProp.GEN_SHOP,
-                    SpProp.KIOSK, SpProp.COTTAGE, SpProp.BARN,
-                    SpProp.SHED, SpProp.CROP_PLOT, SpProp.ARCH, SpProp.DUMMY, SpProp.OBSTACLE_BOX
+                    SpProp.FORGE, SpProp.COFFEE_SHOP, SpProp.COFFEE_TABLE, SpProp.BED, SpProp.GEN_SHOP,
+                    SpProp.KIOSK, SpProp.COTTAGE, SpProp.HOUSE_COASTAL, SpProp.HOUSE_CHALET,
+                    SpProp.BARN, SpProp.SHED, SpProp.CROP_PLOT, SpProp.ARCH, SpProp.CAVE_ENTRANCE,
+                    SpProp.STEAMPUNK_ENTRY, SpProp.TICKET_BOOTH, SpProp.BENCH, SpProp.RAIL_TRACK,
+                    SpProp.SP_CLOCK_TOWER, SpProp.SP_GEAR_MONUMENT, SpProp.SP_STEAM_PIPE, SpProp.SP_BOILER_TANK,
+                    SpProp.ONSEN_POOL, SpProp.ONSEN_TORII,
+                    SpProp.HORSE, SpProp.MED_BANNER, SpProp.MED_WELL,
+                    SpProp.TREE_APT, SpProp.OBELISK, SpProp.PYRAMID,
+                    SpProp.LAUNCHPAD, SpProp.ROCKET, SpProp.AIRLOCK, SpProp.BRIDGE,
+                    SpProp.CASTLE_WALL, SpProp.CASTLE_TOWER, SpProp.CASTLE_KEEP, SpProp.CASTLE_GATE,
+                    SpProp.STAIRS, SpProp.TENT, SpProp.DOCK, SpProp.FERRY_BOAT,
+                    SpProp.SPIDER_WEB, SpProp.DUMMY, SpProp.OBSTACLE_BOX
                 };
                 cb.SelectedIndex = Math.Max(0, Array.IndexOf(bts, _buildingProp));
                 cb.SelectedIndexChanged += (s, e) => _buildingProp = bts[cb.SelectedIndex];
@@ -1166,12 +1572,14 @@ namespace SprawlFlyover
                 addHdr("Items & Monster Spawns");
                 var cb = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
                 cb.Items.AddRange(new object[] {
-                    "Pickup: Hot Coffee", "Pickup: Health Potion", "Pickup: Gold Chest (50G)",
-                    "Monster: Green Slime", "Monster: Blue Slime", "Monster: Skeleton Sword",
+                    "Pickup: Hot Coffee", "Pickup: Health Potion", "Pickup: Gold Chest (50G)", "Pickup: Torch Item (+1 [F])",
+                    "Monster: Green Slime (Lv1)", "Monster: Blue Slime (Lv2)", "Monster: Skeleton Sword",
                     "Monster: Skeleton Archer", "Monster: Skeleton Mage", "Monster: Mimic Chest",
-                    "Monster: Dark Knight", "Boss: Dread Lancer"
+                    "Monster: Dark Knight", "Boss: Dread Lancer",
+                    "Spider: Lab Spider (Spit+Arm)", "Mini-Boss: Giant Brood Spider", "Boss: Spider Queen (Poison Bite)",
+                    "Merfolk: Merman Warrior (Pond)", "Merfolk: Merwoman Archer (Pond)", "Mini-Boss: Merfolk Warlord", "Boss: Abyssal Tide Lord"
                 });
-                byte[] sks = { 100, 101, 102, 0, 1, 2, 3, 4, 6, 7, 10 };
+                byte[] sks = { 100, 101, 102, 103, 0, 1, 2, 3, 4, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17 };
                 cb.SelectedIndex = Math.Max(0, Array.IndexOf(sks, _spawnKind));
                 cb.SelectedIndexChanged += (s, e) => _spawnKind = sks[cb.SelectedIndex];
                 _subOptsPanel.Controls.Add(cb);
@@ -1200,29 +1608,44 @@ namespace SprawlFlyover
 
         private void ShowNewMapDialog()
         {
-            using (var f = new Form { Text = "New Custom Region Map", ClientSize = new Size(340, 190), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, BackColor = Color.FromArgb(22, 30, 46), ForeColor = Color.White, MaximizeBox = false, MinimizeBox = false })
+            using (var f = new Form { Text = "New Map (Outdoor / Dungeon / Interior)", ClientSize = new Size(364, 232), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, BackColor = Color.FromArgb(22, 30, 46), ForeColor = Color.White, MaximizeBox = false, MinimizeBox = false })
             {
-                f.Controls.Add(new Label { Text = "Region Name:", Left = 16, Top = 18, Width = 100 });
-                var txt = new TextBox { Left = 120, Top = 15, Width = 200, Text = "My Custom Isle", BackColor = Color.FromArgb(14, 18, 28), ForeColor = Color.White };
+                f.Controls.Add(new Label { Text = "Map Name:", Left = 16, Top = 18, Width = 100 });
+                var txt = new TextBox { Left = 120, Top = 15, Width = 224, Text = "My Custom Map", BackColor = Color.FromArgb(14, 18, 28), ForeColor = Color.White };
                 f.Controls.Add(txt);
-                f.Controls.Add(new Label { Text = "Map Size:", Left = 16, Top = 56, Width = 100 });
-                var cb = new ComboBox { Left = 120, Top = 53, Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
-                cb.Items.AddRange(new object[] { "Small  (64x48 — great for 3x3!)", "Medium (96x60 — Sprawl size)", "Large  (128x80 — grand region)" });
+                f.Controls.Add(new Label { Text = "Map Template:", Left = 16, Top = 54, Width = 100 });
+                var cbTpl = new ComboBox { Left = 120, Top = 51, Width = 224, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbTpl.Items.AddRange(new object[] {
+                    "Outdoor: Island World",
+                    "Dungeon: Dark Cave / Lab",
+                    "Dungeon: Rocky Grotto (Water Ponds)",
+                    "Interior: House / Inn (32x24)"
+                });
+                cbTpl.SelectedIndex = 0;
+                f.Controls.Add(cbTpl);
+                f.Controls.Add(new Label { Text = "Map Size:", Left = 16, Top = 90, Width = 100 });
+                var cb = new ComboBox { Left = 120, Top = 87, Width = 224, DropDownStyle = ComboBoxStyle.DropDownList };
+                cb.Items.AddRange(new object[] { "Small  (64x48 — great for 3x3!)", "Medium (96x60 — Sprawl / Dungeon)", "Large  (128x80 — grand region)", "Huge   (224x168 — Archipelago!)" });
                 cb.SelectedIndex = 1;
                 f.Controls.Add(cb);
-                f.Controls.Add(new Label { Text = "Tip: Expand edges later to link seamless neighbors!", Left = 16, Top = 96, Width = 308, ForeColor = Color.LightSkyBlue });
-                var ok = new Button { Text = "Create", Left = 148, Top = 136, Width = 84, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40, 128, 76), ForeColor = Color.White };
+                f.Controls.Add(new Label { Text = "Tip: Dungeons & Interiors auto-switch Editor Mode!", Left = 16, Top = 128, Width = 330, ForeColor = Color.LightSkyBlue });
+                var ok = new Button { Text = "Create", Left = 168, Top = 172, Width = 86, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40, 128, 76), ForeColor = Color.White };
                 ok.Click += (s, e) => { f.DialogResult = DialogResult.OK; f.Close(); };
-                var cn = new Button { Text = "Cancel", Left = 240, Top = 136, Width = 80, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(110, 44, 48), ForeColor = Color.White };
+                var cn = new Button { Text = "Cancel", Left = 262, Top = 172, Width = 82, Height = 32, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(110, 44, 48), ForeColor = Color.White };
                 cn.Click += (s, e) => f.Close();
                 f.Controls.AddRange(new Control[] { ok, cn });
                 if (f.ShowDialog(this) == DialogResult.OK)
                 {
-                    _map = SpMapData.CreateNew((MapSizePreset)cb.SelectedIndex, txt.Text.Trim());
+                    int tpl = cbTpl.SelectedIndex;
+                    if (tpl == 1) _map = SpMapData.CreateDungeon((MapSizePreset)cb.SelectedIndex, txt.Text.Trim(), false);
+                    else if (tpl == 2) _map = SpMapData.CreateDungeon((MapSizePreset)cb.SelectedIndex, txt.Text.Trim(), true);
+                    else if (tpl == 3) _map = SpMapData.CreateInterior((MapSizePreset)cb.SelectedIndex, txt.Text.Trim());
+                    else _map = SpMapData.CreateNew((MapSizePreset)cb.SelectedIndex, txt.Text.Trim());
                     _selectedNpc = null; _selectedProp = null; _selectedPortal = null;
                     ClearUndo();
-                    ApplyPreset("overview");
+                    ApplyPreset(tpl >= 1 ? "topdown" : "overview");
                     RefreshMapBanner();
+                    RebuildSubOptions();
                     _dirtyMesh = true;
                 }
             }
@@ -1238,6 +1661,7 @@ namespace SprawlFlyover
                 ClearUndo();
                 ApplyPreset("overview");
                 RefreshMapBanner();
+                RebuildSubOptions();
                 _dirtyMesh = true;
             }
         }
@@ -1326,6 +1750,11 @@ namespace SprawlFlyover
             {
                 _syncingTheme = true;
                 _cbTheme.SelectedIndex = Math.Max(0, Math.Min(SpMapData.ThemeNames.Length - 1, _map.ThemeId));
+                if (_cbMode != null)
+                {
+                    _edMode = _map.DetectEditorMode();
+                    _cbMode.SelectedIndex = (int)_edMode;
+                }
                 _syncingTheme = false;
             }
             _btnJumpN.Enabled = !string.IsNullOrEmpty(_map.LinkN);
@@ -1384,7 +1813,7 @@ namespace SprawlFlyover
                     // Right-click opens the floating 2x Elevation Slider right at cursor!
                     _elevPopup.Left = Math.Max(4, Math.Min(_view.Width - _elevPopup.Width - 6, e.X));
                     _elevPopup.Top = Math.Max(4, Math.Min(_view.Height - _elevPopup.Height - 6, e.Y));
-                    _elevSlider.Value = Math.Max(-40, Math.Min(200, (int)(_elevTarget * 10)));
+                    _elevSlider.Value = Math.Max(-40, Math.Min(300, (int)(_elevTarget * 10)));
                     _elevValLbl.Text = string.Format("Elevation: {0:+0.0;-0.0;0.0}m", _elevTarget);
                     _elevPopup.Visible = true;
                     return;
@@ -1473,16 +1902,37 @@ namespace SprawlFlyover
             }
             else if (_tool == BuilderTool.PathsFarms)
             {
-                PushUndo();
-                PaintPathOrFarm(tx, tz);
+                if (_pathLineMode)
+                {
+                    if (!_hasLineStart)
+                    {
+                        _hasLineStart = true;
+                        _lineStartTx = tx; _lineStartTz = tz;
+                        _statusLbl.Text = string.Format("LINE START ({0},{1}) — Move mouse & click end point! (Esc cancels)", tx, tz);
+                    }
+                    else
+                    {
+                        PushUndo();
+                        PaintPathLine(_lineStartTx, _lineStartTz, tx, tz);
+                        _hasLineStart = false;
+                        _statusLbl.Text = "Stamped straight road/path line!";
+                    }
+                    _leftDown = false;
+                }
+                else
+                {
+                    PushUndo();
+                    PaintPathOrFarm(tx, tz);
+                }
             }
             else if (_tool == BuilderTool.Nature)
             {
                 PushUndo();
-                bool isAnimal = (_natureProp >= SpProp.ANIMAL_CAT && _natureProp <= SpProp.ANIMAL_DEER);
-                bool isSolid = (_natureProp != SpProp.BUSH && !isAnimal && _natureProp != SpProp.PORTAL);
-                float rad = (_natureProp == SpProp.PORTAL) ? 0f : (isAnimal ? 0.45f : (_natureProp == SpProp.BUSH ? 0.4f : (_natureProp == SpProp.LANTERN || _natureProp == SpProp.CRYSTAL_LAMP ? 0.35f : 0.8f)));
-                var pr = new PropRec { Kind = _natureProp, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw, Radius = rad, Solid = isSolid };
+                bool isAnimal = (_natureProp >= SpProp.ANIMAL_CAT && _natureProp <= SpProp.ANIMAL_DEER) || _natureProp == SpProp.ANIMAL_BIRD || _natureProp == SpProp.ANIMAL_BAT || _natureProp == SpProp.ANIMAL_CRAB || _natureProp == SpProp.ANIMAL_SEAGULL;
+                bool isSolid = (_natureProp != SpProp.BUSH && _natureProp != SpProp.HERB && !isAnimal && _natureProp != SpProp.PORTAL);
+                float rad = (_natureProp == SpProp.PORTAL) ? 0f : (isAnimal ? 0.45f : (_natureProp == SpProp.BUSH || _natureProp == SpProp.HERB ? 0.4f : (_natureProp == SpProp.LANTERN || _natureProp == SpProp.CRYSTAL_LAMP ? 0.35f : 0.8f)));
+                byte initVar = (_natureProp == SpProp.HERB) ? (byte)1 : (byte)0;
+                var pr = new PropRec { Kind = _natureProp, Variant = initVar, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw, Radius = rad, Solid = isSolid };
                 _map.Props.Add(pr);
                 _selectedProp = pr; _selectedNpc = null; _selectedPortal = null;
                 if (_natureProp == SpProp.PORTAL)
@@ -1505,7 +1955,7 @@ namespace SprawlFlyover
             else if (_tool == BuilderTool.Buildings)
             {
                 PushUndo();
-                float rad = (_buildingProp == SpProp.GUILD_HALL) ? 4.8f : (_buildingProp == SpProp.INN_EXT ? 4.0f : (_buildingProp == SpProp.CROP_PLOT || _buildingProp == SpProp.ARCH ? 0f : 3.0f));
+                float rad = (_buildingProp == SpProp.GUILD_HALL) ? 4.8f : (_buildingProp == SpProp.INN_EXT ? 4.0f : (_buildingProp == SpProp.CAVE_ENTRANCE ? 2.4f : (_buildingProp == SpProp.CROP_PLOT || _buildingProp == SpProp.ARCH ? 0f : 3.0f)));
                 var pr = new PropRec { Kind = _buildingProp, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw, Radius = rad, Solid = rad > 0f };
                 _map.Props.Add(pr);
                 _selectedProp = pr; _selectedNpc = null;
@@ -1529,22 +1979,44 @@ namespace SprawlFlyover
             else if (_tool == BuilderTool.ItemsSpawns)
             {
                 PushUndo();
-                _map.Spawns.Add(new SpawnRec { Kind = _spawnKind, Value = 50, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw });
+                byte sflags = (_spawnKind == 10 || _spawnKind == 13 || _spawnKind == 17) ? (byte)1 : (byte)0;
+                _map.Spawns.Add(new SpawnRec { Kind = _spawnKind, Flags = sflags, Value = 50, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw });
                 RefreshMapBanner(); _dirtyMesh = true;
+            }
+        }
+
+        private void PaintPathLine(int x0, int z0, int x1, int z1)
+        {
+            int dx = Math.Abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+            int dz = -Math.Abs(z1 - z0), sz = z0 < z1 ? 1 : -1;
+            int err = dx + dz;
+            int guard = 0;
+            while (guard++ < 1024)
+            {
+                PaintPathOrFarm(x0, z0);
+                if (x0 == x1 && z0 == z1) break;
+                int e2 = 2 * err;
+                if (e2 >= dz) { err += dz; x0 += sx; }
+                if (e2 <= dx) { err += dx; z0 += sz; }
             }
         }
 
         private void PaintPathOrFarm(int tx, int tz)
         {
-            int rad = (_pathTile == SpTile.FENCE) ? 0 : 1;
+            bool isWall = SpTile.IsWall(_pathTile);
+            int rad = (_pathTile == SpTile.FENCE || (_edMode == EditorMode.Interior && isWall)) ? 0 : 1;
             for (int dz = -rad; dz <= rad; dz++)
             {
                 for (int dx = -rad; dx <= rad; dx++)
                 {
                     int x = tx + dx, z = tz + dz;
                     if (x < 1 || x >= _map.MapW - 1 || z < 1 || z >= _map.MapH - 1 || _map.IsTileLocked(x, z)) continue;
-                    if (_map.Tiles[z * _map.MapW + x] == SpTile.OCEAN) continue;
+                    if (_edMode == EditorMode.Outdoor && _map.Tiles[z * _map.MapW + x] == SpTile.OCEAN && _pathTile != SpTile.OCEAN) continue;
                     _map.Tiles[z * _map.MapW + x] = _pathTile;
+                    if (isWall) _map.Heights[z * _map.MapW + x] = (_pathTile == SpTile.WALL_WOOD) ? 3.2f : 3.8f;
+                    else if (_pathTile == SpTile.OCEAN) _map.Heights[z * _map.MapW + x] = -0.50f;
+                    else if (_pathTile == SpTile.CAVE_FLOOR || _pathTile == SpTile.CASTLE_FLOOR) _map.Heights[z * _map.MapW + x] = 0.12f;
+                    else if (_pathTile == SpTile.WOOD_FLOOR) _map.Heights[z * _map.MapW + x] = 0.0f;
                 }
             }
             _dirtyMesh = true;
@@ -1559,10 +2031,18 @@ namespace SprawlFlyover
                 _lastMouse = e.Location;
                 return;
             }
-            if (!_leftDown) return;
 
             float wx, wz; int tx, tz;
-            if (!PickWorldTile(e.Location, out wx, out wz, out tx, out tz)) return;
+            if (!PickWorldTile(e.Location, out wx, out wz, out tx, out tz))
+            {
+                _hoverValid = false;
+                return;
+            }
+            _hoverValid = true;
+            _hoverWx = wx; _hoverWz = wz;
+            if (!_hasFlag) { _hoverTx = tx; _hoverTz = tz; }
+
+            if (!_leftDown) return;
 
             if (_tool == BuilderTool.ShrinkGrow && _hasFlag)
             {
@@ -1578,7 +2058,7 @@ namespace SprawlFlyover
                 _map.ApplyElevateSmear(tx, tz, 2, -0.55f);
                 _dirtyMesh = true;
             }
-            else if (_tool == BuilderTool.PathsFarms)
+            else if (_tool == BuilderTool.PathsFarms && !_pathLineMode)
             {
                 PaintPathOrFarm(tx, tz);
             }
@@ -1605,7 +2085,7 @@ namespace SprawlFlyover
             else if (e.KeyCode == Keys.Delete) { DeleteSelected(); }
             else if (e.KeyCode == Keys.Space) { _autoOrbit = !_autoOrbit; _chkOrbit.Checked = _autoOrbit; }
             else if (e.KeyCode == Keys.F12) SaveShotDialog();
-            else if (e.KeyCode == Keys.Escape) { _hasFlag = false; _elevPopup.Visible = false; _selectedProp = null; _selectedNpc = null; _dirtyMesh = true; RebuildSubOptions(); }
+            else if (e.KeyCode == Keys.Escape) { _hasFlag = false; _hasLineStart = false; _elevPopup.Visible = false; _selectedProp = null; _selectedNpc = null; _dirtyMesh = true; RebuildSubOptions(); }
         }
 
         // ── Demo 2-Region Seamless Linked World Export (Showcasing 2x Height, Portals, Lamps, Trees & Animals!) ──
@@ -1679,13 +2159,25 @@ namespace SprawlFlyover
         {
             float cx = _map.MapW * 0.5f * SpMapData.TILE_SIZE;
             float cz = _map.MapH * 0.5f * SpMapData.TILE_SIZE;
-            if ((p ?? "").ToLowerInvariant() == "topdown")
+            string lp = (p ?? "").ToLowerInvariant();
+            if (lp == "topdown")
             {
-                _autoOrbit = false; _camX = cx; _camY = Math.Max(_map.MapW, _map.MapH) * 1.65f; _camZ = cz + 6f; _yawDeg = 270f; _pitchDeg = -85f;
+                _autoOrbit = false; _camX = cx; _camY = Math.Max(_map.MapW, _map.MapH) * 2.15f; _camZ = cz + 6f; _yawDeg = 270f; _pitchDeg = -87f;
+            }
+            else if (lp.StartsWith("cam:"))
+            {
+                string[] parts = lp.Substring(4).Split(',');
+                float vx, vy, vz, vyaw, vpit;
+                if (parts.Length == 5 &&
+                    float.TryParse(parts[0], out vx) && float.TryParse(parts[1], out vy) && float.TryParse(parts[2], out vz) &&
+                    float.TryParse(parts[3], out vyaw) && float.TryParse(parts[4], out vpit))
+                {
+                    _autoOrbit = false; _camX = vx; _camY = vy; _camZ = vz; _yawDeg = vyaw; _pitchDeg = vpit;
+                }
             }
             else
             {
-                _autoOrbit = false; _camX = cx; _camY = _map.MapW * 0.80f; _camZ = cz + _map.MapH * 1.72f; _yawDeg = 270f; _pitchDeg = -36f;
+                _autoOrbit = false; _camX = cx; _camY = _map.MapW * 0.92f; _camZ = cz + _map.MapH * 1.75f; _yawDeg = 270f; _pitchDeg = -37f;
             }
             if (_chkOrbit != null) _chkOrbit.Checked = _autoOrbit;
         }
@@ -1879,8 +2371,210 @@ namespace SprawlFlyover
                 }
             }
 
+            // Live Mouse-Over 3D Wireframe Placement Outlines & Line-Draw Road Preview!
+            if (_hoverValid && _tool != BuilderTool.FlySelect)
+            {
+                DrawHoverOutline(fx, fy, fz, rx, ry, rz, ux, uy, uz, focal, halfW, halfH);
+            }
+
             _view.Image = _bmp;
             _view.Invalidate();
+        }
+
+        private void GetPropFootprint(byte kind, out float hw, out float hd, out float hh)
+        {
+            switch (kind)
+            {
+                case SpProp.GUILD_HALL:    hw = 5.4f; hd = 3.8f; hh = 5.4f; break;
+                case SpProp.INN_EXT:       hw = 4.6f; hd = 3.8f; hh = 5.8f; break;
+                case SpProp.TOWNHOME:      hw = 3.4f; hd = 3.2f; hh = 6.0f; break;
+                case SpProp.COFFEE_SHOP:
+                case SpProp.GEN_SHOP:      hw = 3.8f; hd = 3.2f; hh = 4.2f; break;
+                case SpProp.BARN:          hw = 4.0f; hd = 3.4f; hh = 4.8f; break;
+                case SpProp.COTTAGE:       hw = 3.1f; hd = 2.8f; hh = 3.8f; break;
+                case SpProp.HOUSE_COASTAL: hw = 3.3f; hd = 3.5f; hh = 5.2f; break;
+                case SpProp.HOUSE_CHALET:  hw = 3.4f; hd = 3.0f; hh = 6.2f; break;
+                case SpProp.FORGE:           hw = 4.2f; hd = 3.2f; hh = 6.4f; break;
+                case SpProp.STEAMPUNK_ENTRY: hw = 3.5f; hd = 2.6f; hh = 6.4f; break;
+                case SpProp.TICKET_BOOTH:    hw = 1.9f; hd = 1.5f; hh = 3.4f; break;
+                case SpProp.BENCH:           hw = 1.5f; hd = 0.5f; hh = 1.1f; break;
+                case SpProp.RAIL_TRACK:      hw = 3.0f; hd = 1.4f; hh = 0.3f; break;
+                case SpProp.CASTLE_WALL:     hw = 3.1f; hd = 1.1f; hh = 5.5f; break;
+                case SpProp.CASTLE_TOWER:    hw = 3.0f; hd = 3.0f; hh = 8.0f; break;
+                case SpProp.CASTLE_KEEP:     hw = 6.3f; hd = 5.3f; hh = 12.0f; break;
+                case SpProp.CASTLE_GATE:     hw = 4.7f; hd = 1.6f; hh = 6.8f; break;
+                case SpProp.TENT:            hw = 1.4f; hd = 1.7f; hh = 2.1f; break;
+                case SpProp.STAIRS:          hw = 1.5f; hd = 1.7f; hh = 2.5f; break;
+                case SpProp.DOCK:            hw = 3.2f; hd = 1.7f; hh = 1.2f; break;
+                case SpProp.FERRY_BOAT:       hw = 3.2f; hd = 1.5f; hh = 4.8f; break;
+                case SpProp.SP_CLOCK_TOWER:   hw = 2.3f; hd = 2.3f; hh = 13.5f; break;
+                case SpProp.SP_GEAR_MONUMENT: hw = 2.1f; hd = 2.1f; hh = 5.2f; break;
+                case SpProp.SP_STEAM_PIPE:    hw = 4.4f; hd = 0.7f; hh = 5.7f; break;
+                case SpProp.SP_BOILER_TANK:   hw = 1.7f; hd = 1.7f; hh = 6.5f; break;
+                case SpProp.ONSEN_POOL:       hw = 3.3f; hd = 3.2f; hh = 2.3f; break;
+                case SpProp.ONSEN_TORII:      hw = 4.2f; hd = 0.6f; hh = 5.4f; break;
+                case SpProp.HORSE:            hw = 1.4f; hd = 0.6f; hh = 2.2f; break;
+                case SpProp.MED_BANNER:       hw = 0.7f; hd = 0.5f; hh = 5.0f; break;
+                case SpProp.MED_WELL:         hw = 1.5f; hd = 1.5f; hh = 3.8f; break;
+                case SpProp.TREE_APT:         hw = 5.0f; hd = 5.0f; hh = 21.0f; break;
+                case SpProp.OBELISK:          hw = 1.3f; hd = 1.3f; hh = 10.8f; break;
+                case SpProp.PYRAMID:          hw = 5.2f; hd = 5.2f; hh = 7.6f; break;
+                case SpProp.LAUNCHPAD:        hw = 4.5f; hd = 4.5f; hh = 11.0f; break;
+                case SpProp.ROCKET:           hw = 2.0f; hd = 2.0f; hh = 12.0f; break;
+                case SpProp.AIRLOCK:          hw = 1.9f; hd = 0.8f; hh = 3.5f; break;
+                case SpProp.BRIDGE:           hw = 3.1f; hd = 2.2f; hh = 1.8f; break;
+                case SpProp.SPIDER_WEB:      hw = 3.6f; hd = 0.4f; hh = 3.2f; break;
+                case SpProp.CAVE_ENTRANCE: hw = 3.6f; hd = 2.6f; hh = 5.0f; break;
+                case SpProp.KIOSK:         hw = 2.4f; hd = 2.0f; hh = 3.5f; break;
+                case SpProp.SHED:          hw = 2.2f; hd = 2.0f; hh = 3.0f; break;
+                case SpProp.PORTAL:        hw = 2.2f; hd = 0.7f; hh = 5.2f; break;
+                case SpProp.ARCH:          hw = 0.6f; hd = 2.4f; hh = 3.8f; break;
+                case SpProp.CROP_PLOT:     hw = 1.6f; hd = 1.1f; hh = 0.8f; break;
+                case SpProp.COFFEE_TABLE:  hw = 1.2f; hd = 1.2f; hh = 1.0f; break;
+                case SpProp.OBSTACLE_BOX:  hw = 1.15f; hd = 1.15f; hh = 1.3f; break;
+                case SpProp.HERB:          hw = 0.55f; hd = 0.55f; hh = 0.65f; break;
+                case SpProp.ANIMAL_BIRD:   hw = 1.2f; hd = 1.2f; hh = 4.2f; break;
+                case SpProp.ANIMAL_BAT:    hw = 2.2f; hd = 2.2f; hh = 5.2f; break;
+                case SpProp.TOMBSTONE:     hw = 0.65f; hd = 0.35f; hh = 1.8f; break;
+                case SpProp.ANIMAL_CRAB:   hw = 0.7f; hd = 0.7f; hh = 0.6f; break;
+                case SpProp.ANIMAL_SEAGULL:hw = 1.3f; hd = 1.3f; hh = 4.6f; break;
+                default:                   hw = 1.1f; hd = 1.1f; hh = 2.4f; break;
+            }
+        }
+
+        private void DrawHoverOutline(float fx, float fy, float fz, float rx, float ry, float rz, float ux, float uy, float uz, float focal, float halfW, float halfH)
+        {
+            Func<float, float, float, PointF?> proj = (px, py, pz) =>
+            {
+                float dx = px - _camX, dy = py - _camY, dz = pz - _camZ;
+                float zc = dx * fx + dy * fy + dz * fz;
+                if (zc <= 0.8f) return null;
+                return new PointF(halfW + (dx * rx + dy * ry + dz * rz) * (focal / zc), halfH - (dx * ux + dy * uy + dz * uz) * (focal / zc));
+            };
+
+            using (var g = Graphics.FromImage(_bmp))
+            using (var penMain = new Pen(Color.FromArgb(245, 255, 236, 72), 2.2f))
+            using (var penCyan = new Pen(Color.FromArgb(245, 92, 240, 255), 2.2f))
+            using (var penArrow = new Pen(Color.White, 2.5f))
+            using (var fnt = new Font("Consolas", 8.5f, FontStyle.Bold))
+            using (var bg = new SolidBrush(Color.FromArgb(185, 10, 18, 32)))
+            {
+                Action<float, float, float, float, float, float, Pen> drawSeg = (x0, y0, z0, x1, y1, z1, p) =>
+                {
+                    var a = proj(x0, y0, z0); var b = proj(x1, y1, z1);
+                    if (a.HasValue && b.HasValue) g.DrawLine(p, a.Value, b.Value);
+                };
+                Action<int, int, int, Pen> drawTileBox = (tx0, tz0, radT, p) =>
+                {
+                    float wx0 = (tx0 - radT) * SpMapData.TILE_SIZE, wx1 = (tx0 + radT + 1) * SpMapData.TILE_SIZE;
+                    float wz0 = (tz0 - radT) * SpMapData.TILE_SIZE, wz1 = (tz0 + radT + 1) * SpMapData.TILE_SIZE;
+                    float hy = _map.HeightAt((wx0 + wx1) * 0.5f, (wz0 + wz1) * 0.5f) + 0.18f;
+                    drawSeg(wx0, hy, wz0, wx1, hy, wz0, p);
+                    drawSeg(wx1, hy, wz0, wx1, hy, wz1, p);
+                    drawSeg(wx1, hy, wz1, wx0, hy, wz1, p);
+                    drawSeg(wx0, hy, wz1, wx0, hy, wz0, p);
+                };
+
+                string tag = "";
+                float hyC = _map.HeightAt(_hoverWx, _hoverWz);
+
+                if (_tool == BuilderTool.Buildings || _tool == BuilderTool.Nature)
+                {
+                    byte pk = (_tool == BuilderTool.Buildings) ? _buildingProp : _natureProp;
+                    float hw, hd, hh;
+                    GetPropFootprint(pk, out hw, out hd, out hh);
+                    float rad = _placeYaw * (float)(Math.PI / 180.0);
+                    float cs = (float)Math.Cos(rad), sn = (float)Math.Sin(rad);
+                    Func<float, float, float, Vec3> xf = (lx, ly, lz) =>
+                        new Vec3(_hoverWx + lx * cs - lz * sn, hyC + ly, _hoverWz + lx * sn + lz * cs);
+                    Vec3[] b = { xf(-hw, 0.12f, -hd), xf(hw, 0.12f, -hd), xf(hw, 0.12f, hd), xf(-hw, 0.12f, hd) };
+                    Vec3[] t = { xf(-hw, hh, -hd), xf(hw, hh, -hd), xf(hw, hh, hd), xf(-hw, hh, hd) };
+                    for (int i = 0; i < 4; i++)
+                    {
+                        int j = (i + 1) & 3;
+                        drawSeg(b[i].X, b[i].Y, b[i].Z, b[j].X, b[j].Y, b[j].Z, penMain);
+                        drawSeg(t[i].X, t[i].Y, t[i].Z, t[j].X, t[j].Y, t[j].Z, penCyan);
+                        drawSeg(b[i].X, b[i].Y, b[i].Z, t[i].X, t[i].Y, t[i].Z, penCyan);
+                    }
+                    // Front-facing Yaw direction arrow so you know which way doors/caves face!
+                    Vec3 f0 = xf(0, 0.25f, 0), f1 = xf(0, 0.25f, hd + 2.2f);
+                    Vec3 fl = xf(-0.6f, 0.25f, hd + 1.4f), fr = xf(0.6f, 0.25f, hd + 1.4f);
+                    drawSeg(f0.X, f0.Y, f0.Z, f1.X, f1.Y, f1.Z, penArrow);
+                    drawSeg(f1.X, f1.Y, f1.Z, fl.X, fl.Y, fl.Z, penArrow);
+                    drawSeg(f1.X, f1.Y, f1.Z, fr.X, fr.Y, fr.Z, penArrow);
+                    tag = string.Format("{0}  Yaw:{1:0}°  ({2:0},{3:0})", SpMapData.PropDisplayName(pk), _placeYaw, _hoverWx, _hoverWz);
+                }
+                else if (_tool == BuilderTool.PathsFarms)
+                {
+                    int radT = (_pathTile == SpTile.FENCE) ? 0 : 1;
+                    if (_pathLineMode && _hasLineStart)
+                    {
+                        int x0 = _lineStartTx, z0 = _lineStartTz, x1 = _hoverTx, z1 = _hoverTz;
+                        int dx = Math.Abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+                        int dz = -Math.Abs(z1 - z0), sz = z0 < z1 ? 1 : -1;
+                        int err = dx + dz, guard = 0;
+                        while (guard++ < 256)
+                        {
+                            drawTileBox(x0, z0, radT, (x0 == _lineStartTx && z0 == _lineStartTz) ? penCyan : penMain);
+                            if (x0 == x1 && z0 == z1) break;
+                            int e2 = 2 * err;
+                            if (e2 >= dz) { err += dz; x0 += sx; }
+                            if (e2 <= dx) { err += dx; z0 += sz; }
+                        }
+                        tag = string.Format("LINE ROAD ({0},{1}) -> ({2},{3}) [Click to Stamp]", _lineStartTx, _lineStartTz, _hoverTx, _hoverTz);
+                    }
+                    else
+                    {
+                        drawTileBox(_hoverTx, _hoverTz, radT, _pathLineMode ? penCyan : penMain);
+                        tag = _pathLineMode ? "LINE ROAD: Click Start Point" : string.Format("Road Brush ({0},{1})", _hoverTx, _hoverTz);
+                    }
+                }
+                else if (_tool == BuilderTool.Elevate || _tool == BuilderTool.Water)
+                {
+                    float rM = ((_tool == BuilderTool.Water) ? 2 : _brushRad) * SpMapData.TILE_SIZE;
+                    for (int k = 0; k < 16; k++)
+                    {
+                        double a0 = k * Math.PI * 2.0 / 16.0, a1 = (k + 1) * Math.PI * 2.0 / 16.0;
+                        float x0 = _hoverWx + (float)Math.Cos(a0) * rM, z0 = _hoverWz + (float)Math.Sin(a0) * rM;
+                        float x1 = _hoverWx + (float)Math.Cos(a1) * rM, z1 = _hoverWz + (float)Math.Sin(a1) * rM;
+                        drawSeg(x0, _map.HeightAt(x0, z0) + 0.25f, z0, x1, _map.HeightAt(x1, z1) + 0.25f, z1, _tool == BuilderTool.Water ? penCyan : penMain);
+                    }
+                    tag = (_tool == BuilderTool.Water) ? "Carve Water" : string.Format("Elevate -> {0:+0.0;-0.0;0.0}m (Cur {1:0.0}m)", _elevTarget, hyC);
+                }
+                else if (_tool == BuilderTool.ShrinkGrow)
+                {
+                    if (!_hasFlag) drawTileBox(_hoverTx, _hoverTz, 0, penMain);
+                    tag = string.Format("Tile ({0},{1}) h={2:0.0}m", _hoverTx, _hoverTz, hyC);
+                }
+                else if (_tool == BuilderTool.NpcPlacer || _tool == BuilderTool.ItemsSpawns)
+                {
+                    for (int k = 0; k < 8; k++)
+                    {
+                        double a0 = k * Math.PI * 2.0 / 8.0, a1 = (k + 1) * Math.PI * 2.0 / 8.0;
+                        float x0 = _hoverWx + (float)Math.Cos(a0) * 1.15f, z0 = _hoverWz + (float)Math.Sin(a0) * 1.15f;
+                        float x1 = _hoverWx + (float)Math.Cos(a1) * 1.15f, z1 = _hoverWz + (float)Math.Sin(a1) * 1.15f;
+                        drawSeg(x0, hyC + 0.2f, z0, x1, hyC + 0.2f, z1, penMain);
+                    }
+                    drawSeg(_hoverWx, hyC + 0.2f, _hoverWz, _hoverWx, hyC + 2.4f, _hoverWz, penCyan);
+                    tag = (_tool == BuilderTool.NpcPlacer)
+                        ? string.Format("NPC: {0} ({1})", _npcName, SpMapData.RoleNames[_npcRole])
+                        : string.Format("Spawn #{0} ({1:0},{2:0})", _spawnKind, _hoverWx, _hoverWz);
+                }
+
+                if (!string.IsNullOrEmpty(tag))
+                {
+                    var sp = proj(_hoverWx, hyC + 1.8f, _hoverWz);
+                    if (sp.HasValue)
+                    {
+                        SizeF sz = g.MeasureString(tag, fnt);
+                        float bx = Math.Max(6, Math.Min(Rw - sz.Width - 12, sp.Value.X - sz.Width * 0.5f));
+                        float by = Math.Max(6, Math.Min(Rh - sz.Height - 10, sp.Value.Y - sz.Height - 6));
+                        g.FillRectangle(bg, bx - 3, by - 2, sz.Width + 6, sz.Height + 4);
+                        g.DrawRectangle(penMain, bx - 3, by - 2, sz.Width + 6, sz.Height + 4);
+                        g.DrawString(tag, fnt, Brushes.Yellow, bx, by);
+                    }
+                }
+            }
         }
     }
 

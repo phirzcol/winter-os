@@ -72,27 +72,222 @@ static void npc_say_balloon(sp_npc_t *n, const char *txt, float secs) {
     n->balloon_timer = secs;
 }
 
-void sp_npcs_update(sp_game_t *g, float dt) {
+/* Bind each NPC to their nearest house door (or Castle stairs for Vampire, or outdoor Tent if >38m from houses!) */
+void sp_npcs_bind_schedules(sp_game_t *g) {
+    float hr = g->time_of_day;
+    bool is_f2 = (g->is_custom_map && str_icontains(g->custom_map_file, "castle_f2"));
+    bool is_f1 = (g->is_custom_map && str_icontains(g->custom_map_file, "castle_f1"));
+
+    for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
+        sp_npc_t *n = &g->npcs[i];
+        n->is_nocturnal = (n->model_id == 12 || n->model_id == 13);
+        n->is_prisoner  = (n->name && str_icontains(n->name, "Food"));
+        n->has_home_door = false;
+        n->door_x = n->home_x;
+        n->door_z = n->home_z;
+        n->walk_phase = 0.0f;
+
+        if (n->zone == ZONE_INN || n->is_prisoner || (g->is_underground && n->model_id != 12)) {
+            n->is_prisoner = true;
+            n->sched_state = 0;
+            continue;
+        }
+
+        if (n->model_id == 12) {
+            /* Vampire Lord (Count Vaelor): walks to East Stairs at dawn/dusk! */
+            float best_d2 = 99999.0f;
+            for (int k = 0; k < g->nprops; k++) {
+                if (g->props[k].kind == PROP_STAIRS) {
+                    float dx = g->props[k].x - n->home_x, dz = g->props[k].z - n->home_z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < best_d2) {
+                        best_d2 = d2;
+                        n->door_x = g->props[k].x;
+                        n->door_z = g->props[k].z;
+                        n->has_home_door = true;
+                    }
+                }
+            }
+            bool night = (hr >= 19.5f || hr < 6.0f);
+            bool present_here = is_f2 ? !night : (is_f1 ? night : night);
+            if (present_here) {
+                n->sched_state = 0;
+                n->x = n->home_x; n->z = n->home_z;
+                n->sitting = true; n->sit_timer = 9999.0f;
+            } else {
+                n->sched_state = 2; /* On the other floor (Coffin upstairs by day, Throne downstairs by night!) */
+                n->x = n->door_x; n->z = n->door_z;
+            }
+            continue;
+        }
+
+        /* Find nearest enterable building doorway within 38m! */
+        float best_d2 = 38.0f * 38.0f;
+        for (int k = 0; k < g->nprops; k++) {
+            float dx_p = 0.0f, dz_p = 0.0f;
+            if (!sp_world_building_door_pos(&g->props[k], &dx_p, &dz_p)) continue;
+            float dx = dx_p - n->home_x, dz = dz_p - n->home_z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                n->door_x = dx_p;
+                n->door_z = dz_p;
+                n->has_home_door = true;
+            }
+        }
+
+        bool want_awake = n->is_nocturnal ? (hr >= 19.5f || hr < 6.0f) : (hr >= 6.0f && hr < 20.5f);
+        if (want_awake) {
+            n->sched_state = 0;
+            n->x = n->home_x; n->z = n->home_z;
+        } else if (n->has_home_door) {
+            n->sched_state = 2; /* Sleeping indoors! */
+            n->x = n->door_x; n->z = n->door_z;
+        } else {
+            n->sched_state = 3; /* Outdoor traveler: pitched Camp Tent for the night! */
+            n->x = n->home_x; n->z = n->home_z;
+        }
+    }
+}
+
+bool sp_npc_provoke_at(sp_game_t *g, float hx, float hz, float max_r) {
+    float r2 = max_r * max_r;
     for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
         sp_npc_t *n = &g->npcs[i];
         if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
+        if (n->sched_state == 2 || n->sched_state == 3 || n->sched_state == 5) continue;
+        if (n->model_id != 12 && n->model_id != 13) continue; /* Only Vampire & Zombie NPCs turn hostile on attack! */
+        float dx = n->x - hx, dz = n->z - hz;
+        if (dx * dx + dz * dz <= r2) {
+            n->sched_state = 5;
+            sp_enemy_kind_t ek = (n->model_id == 12) ? EN_VAMPIRE : EN_ZOMBIE;
+            sp_world_spawn_enemy(g, ek, n->x, n->z, n->model_id == 12, true, 0);
+            sp_world_add_float(g, n->x, n->y + 2.3f, n->z, "PROVOKED!", sp_rgb565(255, 76, 76));
+            char pm[88];
+            snprintf(pm, sizeof(pm), "%s turns HOSTILE! %s", n->name,
+                     n->model_id == 12 ? "The Vampire Lord bares his fangs!" : "'GRRR! You hit meee!!'");
+            sp_world_toast(g, pm);
+            return true;
+        }
+    }
+    return false;
+}
 
-        n->y = sp_world_height_at(g, n->x, n->z);
+void sp_npcs_update(sp_game_t *g, float dt) {
+    bool thin_client = (g->lan_role == LAN_CLIENT);
+    float hr = g->time_of_day;
+    bool is_f2 = (g->is_custom_map && str_icontains(g->custom_map_file, "castle_f2"));
+
+    for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
+        sp_npc_t *n = &g->npcs[i];
+        if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i) || n->sched_state == 5) continue;
+
         if (n->balloon_timer > 0.0f) {
             n->balloon_timer -= dt;
             if (n->balloon_timer < 0.0f) n->balloon_timer = 0.0f;
         }
+
+        /* ── Living Day/Night Walking Schedules (Everyone WALKS, NEVER teleports!) ── */
+        if (g->zone == ZONE_ISLAND && !n->is_prisoner && !thin_client) {
+            bool want_here;
+            if (n->model_id == 12) {
+                bool night = (hr >= 19.5f || hr < 6.0f);
+                want_here = is_f2 ? !night : night;
+            } else if (n->is_nocturnal) {
+                want_here = (hr >= 19.5f || hr < 6.0f); /* Zombies come out at night, sleep by day! */
+            } else {
+                want_here = (hr >= 6.0f && hr < 20.5f); /* Villagers awake by day, sleep indoors/tent at night! */
+            }
+
+            if (!want_here && (n->sched_state == 0 || n->sched_state == 4)) {
+                n->sitting = false;
+                n->sched_state = 1; /* Start WALKING toward door / stairs / tent spot! */
+                if (n->model_id == 12)
+                    npc_say_balloon(n, is_f2 ? "Dusk falls... to my Throne!" : "Dawn approaches... to my Coffin!", 4.5f);
+                else if (n->is_nocturnal)
+                    npc_say_balloon(n, "Sun... ughh... time for beddd...", 4.5f);
+                else if (n->has_home_door)
+                    npc_say_balloon(n, "Getting late... heading inside to sleep!", 4.5f);
+                else
+                    npc_say_balloon(n, "Pitching my camp tent for the night!", 4.5f);
+            } else if (want_here && (n->sched_state == 2 || n->sched_state == 3 || n->sched_state == 1)) {
+                if (n->sched_state == 2) {
+                    /* Step out from home door / stairs and WALK smoothly to station! */
+                    n->x = n->door_x; n->z = n->door_z;
+                }
+                n->sched_state = 4; /* WALK_OUT */
+                if (n->is_nocturnal && n->model_id == 13)
+                    npc_say_balloon(n, "Mooooonrise... grrr... good eveninggg!", 4.5f);
+                else if (!n->is_nocturnal)
+                    npc_say_balloon(n, "Good morning! Fresh day!", 4.0f);
+            }
+
+            if (n->sched_state == 1 || n->sched_state == 4) {
+                float gx = (n->sched_state == 1) ? (n->has_home_door ? n->door_x : n->home_x) : n->home_x;
+                float gz = (n->sched_state == 1) ? (n->has_home_door ? n->door_z : n->home_z) : n->home_z;
+                float mdx = gx - n->x, mdz = gz - n->z;
+                float md = sqrtf(mdx * mdx + mdz * mdz);
+                if (md < 1.25f) {
+                    if (n->sched_state == 1) {
+                        n->sched_state = n->has_home_door ? 2 : 3;
+                    } else {
+                        n->sched_state = 0;
+                        if (n->model_id == 12) { n->sitting = true; n->sit_timer = 9999.0f; }
+                    }
+                } else {
+                    float spd = (n->model_id == 13) ? 1.85f : 2.65f;
+                    float step = spd * dt;
+                    if (step > md) step = md;
+                    float nx = n->x + (mdx / md) * step;
+                    float nz = n->z + (mdz / md) * step;
+                    /* Walk cleanly around minor obstacles without ever teleporting! */
+                    if (sp_world_is_walkable(g, nx, nz, 0.35f) || md < 4.0f) {
+                        n->x = nx; n->z = nz;
+                    } else {
+                        /* Gentle sidestep around obstacle */
+                        float sx = n->x + (-mdz / md) * step;
+                        float sz = n->z + ( mdx / md) * step;
+                        if (sp_world_is_walkable(g, sx, sz, 0.35f)) { n->x = sx; n->z = sz; }
+                        else { n->x = nx; n->z = nz; }
+                    }
+                    n->y = sp_world_height_at(g, n->x, n->z);
+                    n->yaw = atan2f(mdz, mdx) * (180.0f / 3.1415926f);
+                    n->walk_phase += step * 2.8f;
+                }
+                continue;
+            }
+            if (n->sched_state == 2 || n->sched_state == 3) {
+                n->y = sp_world_height_at(g, n->x, n->z);
+                continue; /* Asleep indoors or inside outdoor Camp Tent! */
+            }
+        }
+
+        float dx = g->px - n->x, dz = g->pz - n->z;
+        float d2 = dx * dx + dz * dz;
+        if (thin_client && d2 > 144.0f) continue;
+
+        n->y = sp_world_height_at(g, n->x, n->z);
         if (n->sitting) {
-            n->sit_timer -= dt;
-            if (n->sit_timer <= 0.0f && g->ui_mode != UI_NPC_CHAT) n->sitting = false;
+            if (n->model_id != 12) {
+                n->sit_timer -= dt;
+                if (n->sit_timer <= 0.0f && g->ui_mode != UI_NPC_CHAT) n->sitting = false;
+            }
         } else {
-            float ang = g->sim_time * 0.35f + (float)i * 1.4f;
-            float tx = n->home_x + cosf(ang) * 1.1f;
-            float tz = n->home_z + sinf(ang * 0.7f) * 1.1f;
-            n->x += (tx - n->x) * dt * 1.2f;
-            n->z += (tz - n->z) * dt * 1.2f;
-            float dx = g->px - n->x, dz = g->pz - n->z;
-            if (dx * dx + dz * dz < 49.0f) {
+            if (!thin_client && !n->is_prisoner) {
+                float ang = g->sim_time * 0.35f + (float)i * 1.4f;
+                float tx = n->home_x + cosf(ang) * 1.1f;
+                float tz = n->home_z + sinf(ang * 0.7f) * 1.1f;
+                float nx = n->x + (tx - n->x) * dt * 1.2f;
+                float nz = n->z + (tz - n->z) * dt * 1.2f;
+                if (!sp_world_is_door_or_sign_poi(g, nx, nz, 2.7f) && sp_world_is_walkable(g, nx, nz, 0.50f)) {
+                    n->x = nx;
+                    n->z = nz;
+                } else if (sp_world_is_door_or_sign_poi(g, n->x, n->z, 2.5f)) {
+                    n->x += (n->home_x - n->x) * dt * 2.5f;
+                    n->z += (n->home_z - n->z) * dt * 2.5f;
+                }
+            }
+            if (d2 < 49.0f) {
                 n->yaw = atan2f(dz, dx) * (180.0f / 3.1415926f);
             }
         }
@@ -101,26 +296,24 @@ void sp_npcs_update(sp_game_t *g, float dt) {
         if (n->chatter_cd <= 0.0f && n->balloon_timer <= 0.0f) {
             n->chatter_cd = 16.0f + (float)((i * 7 + (int)g->sim_time) % 14);
             bool night = (g->time_of_day < 6.0f || g->time_of_day >= 19.0f);
-            switch (n->role_id % 6) {
-                case 0:
-                    npc_say_balloon(n, night ? "Warm decaf for night owls!" :
-                        (g->weather == WEATHER_DRIZZLE ? "Rainy day roast is fresh!" : "Fresh coffee ready!"), 5.0f);
-                    break;
-                case 1:
-                    npc_say_balloon(n, "Buying wild & mission loot!", 4.5f);
-                    break;
-                case 2:
-                    npc_say_balloon(n, "Forest, Cave & Castle runs open!", 5.0f);
-                    break;
-                case 3:
-                    npc_say_balloon(n, "Four soft beds ready for your party!", 5.2f);
-                    break;
-                case 4:
-                    npc_say_balloon(n, g->weather == WEATHER_DRIZZLE ? "The crops love this drizzle!" : "Crops are thriving!", 4.8f);
-                    break;
-                default:
-                    npc_say_balloon(n, "Whack the dummies to warm up!", 4.5f);
-                    break;
+            if (n->model_id == 13) {
+                npc_say_balloon(n, night ? "Grrr... lovelyy moon... cofffeee?" : "Ugggh... bright suuun...", 4.8f);
+            } else if (n->model_id == 12) {
+                npc_say_balloon(n, is_f2 ? "Zzz... resting in my coffin..." : "Ah, a guest! Do mind the empty village!", 5.0f);
+            } else if (n->is_prisoner) {
+                npc_say_balloon(n, "Hey! I'm Food! Watch those wolves!", 5.0f);
+            } else {
+                switch (n->role_id % 6) {
+                    case 0:
+                        npc_say_balloon(n, night ? "Warm decaf for night owls!" :
+                            (g->weather == WEATHER_DRIZZLE ? "Rainy day roast is fresh!" : "Fresh coffee ready!"), 5.0f);
+                        break;
+                    case 1: npc_say_balloon(n, "Buying wild & mission loot!", 4.5f); break;
+                    case 2: npc_say_balloon(n, "Forest, Cave & Castle runs open!", 5.0f); break;
+                    case 3: npc_say_balloon(n, "Four soft beds ready for your party!", 5.2f); break;
+                    case 4: npc_say_balloon(n, g->weather == WEATHER_DRIZZLE ? "The crops love this drizzle!" : "Crops are thriving!", 4.8f); break;
+                    default: npc_say_balloon(n, "Whack the dummies to warm up!", 4.5f); break;
+                }
             }
         }
     }
@@ -132,6 +325,7 @@ int sp_npcs_find_nearest(const sp_game_t *g, float max_dist) {
     for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
         const sp_npc_t *n = &g->npcs[i];
         if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
+        if (n->sched_state == 2 || n->sched_state == 3 || n->sched_state == 5) continue;
         float dx = n->x - g->px, dz = n->z - g->pz;
         float d2 = dx * dx + dz * dz;
         if (d2 < best_d2) { best_d2 = d2; best = i; }
@@ -184,8 +378,14 @@ void sp_npc_offer_coffee(sp_game_t *g, int npc_idx) {
         "warms their hands on the cup: 'Thank you! Sit by the garden—spores drifted in from the Elf Tree canopy.'",
         "takes a gulp: 'Good fuel before sparring! Sit down—let me warn you about the Dread Lancer's joust charge!'",
     };
-    snprintf(g->npc_reply, sizeof(g->npc_reply), "%s %s (HP Restored!)", n->name, thanks[n->role_id % 6]);
-    npc_say_balloon(n, "Mmm, great coffee! Let's talk!", 6.0f);
+    if (n->model_id == 13) {
+        snprintf(g->npc_reply, sizeof(g->npc_reply),
+            "%s groans happily: 'Mmm... cofffeee... almost as goood as braaaains... err, roast beans! Siiit with meee! (HP Restored!)'", n->name);
+        npc_say_balloon(n, "Mmm... cofffeee... grrr!", 5.5f);
+    } else {
+        snprintf(g->npc_reply, sizeof(g->npc_reply), "%s %s (HP Restored!)", n->name, thanks[n->role_id % 6]);
+        npc_say_balloon(n, "Mmm, great coffee! Let's talk!", 6.0f);
+    }
     snprintf(g->my_balloon, sizeof(g->my_balloon), "Shared coffee with %s!", n->name);
     g->my_balloon_t = 4.5f;
 }
@@ -196,6 +396,29 @@ void sp_npc_reply_topic(sp_game_t *g, int npc_idx, int topic_idx) {
     int hr = (int)g->time_of_day;
     bool night = (hr < 6 || hr >= 19);
     int r = n->role_id % 6;
+
+    if (n->model_id == 13) {
+        /* Polite Zombified Normal Village NPC Speech! */
+        if (topic_idx == 0) {
+            snprintf(g->npc_reply, sizeof(g->npc_reply),
+                "%s groans: 'Ugggh... Day %d, %02d:00... %s skiiies... %s'",
+                n->name, g->day_count, hr, sp_weather_name(g->weather),
+                night ? "Moooonlight feels sooo nice on our bones... we sleeeep all day so folks think the village is emptyyy!'" :
+                        "Sun's too briiight... grrr... gotta shuffle back inside for my nap soon!'");
+            npc_say_balloon(n, "Ugggh... nice moooon...", 4.5f);
+        } else if (topic_idx == 1) {
+            snprintf(g->npc_reply, sizeof(g->npc_reply),
+                "%s mutters: 'Grrr... Count Vaelor sits on his throoone at night and naps in his coffiiin upstairs by day... and poor Food is downstairs by the wolveees!'",
+                n->name);
+            npc_say_balloon(n, "Nooot an empty village...", 4.8f);
+        } else {
+            snprintf(g->npc_reply, sizeof(g->npc_reply),
+                "%s shambles politely: 'We don't biiiite unless you swing fiiirst! Pitch a teeeent outside to get Well Resteeed... ughhh!'",
+                n->name);
+            npc_say_balloon(n, "Friendlyyy zombieee!", 4.5f);
+        }
+        return;
+    }
 
     if (topic_idx == 0) {
         snprintf(g->npc_reply, sizeof(g->npc_reply),
@@ -235,6 +458,14 @@ void sp_npc_reply_text(sp_game_t *g, int npc_idx, const char *user_msg) {
     if (npc_idx < 0 || npc_idx >= g->nnpcs) return;
     sp_npc_t *n = &g->npcs[npc_idx];
     if (!user_msg || !user_msg[0]) return;
+
+    if (n->model_id == 13) {
+        snprintf(g->npc_reply, sizeof(g->npc_reply),
+            "%s groans thoughtfully at \"%s\": 'Ugggh... grrr... yes, we're polite nocturnal folk! The village only LOOKS empty in daylight while we sleeeep...'",
+            n->name, user_msg);
+        npc_say_balloon(n, "Grrr... uhhh... yes!", 4.5f);
+        return;
+    }
 
     if (str_icontains(user_msg, "weather") || str_icontains(user_msg, "rain") || str_icontains(user_msg, "night") || str_icontains(user_msg, "time")) {
         sp_npc_reply_topic(g, npc_idx, 0);

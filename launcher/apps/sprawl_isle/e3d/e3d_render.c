@@ -38,7 +38,7 @@
 #define SRAM_CHUNKS  8             /* per thread: 8 x 6 KB */
 #define SRAM_RESERVE (40 * 1024)
 #define DMA_RESERVE  (48 * 1024)   /* of that, DMA-capable: SD card transfers and Wi-Fi buffers */
-#define NEAR    2.0f               /* view-space x of the near plane */
+#define NEAR    0.55f              /* view-space x of the near plane (1/0.55 = 1.82 < 2.0 in 2.30 depth!) */
 #define TILE_H  16
 #define FOG_ZN  2048               /* fog factors by 1/x: 6 mantissa bits of each power of two */
 
@@ -144,7 +144,7 @@ typedef struct {
 } bb_t;
 
 #define E3D_MAX_BILLBOARDS 128
-#define E3D_MAX_HALOS      8
+#define E3D_MAX_HALOS      16
 
 typedef struct {
     float wx, wy, wz, world_r;
@@ -1645,7 +1645,7 @@ void e3d_draw_billboard(e3d_t *e, float wx, float wy, float wz, float world_h,
         return;
     int idx = e->nbbs++;
     float zb_dist = v[0] - 0.25f;
-    if (zb_dist < 0.25f) zb_dist = 0.25f;
+    if (zb_dist < 0.55f) zb_dist = 0.55f;
     bb_t *bb = &e->bbs[idx];
     bb->spr = spr;
     bb->x0 = (int16_t)x0;

@@ -72,10 +72,32 @@ typedef enum {
     UI_NPC_CHAT,     /* Sit-down NPC Chatbot dialog (with Offer Coffee!) */
     UI_INN_BED,      /* Harbor Inn rest/sleep modal */
     UI_LAN_LOBBY,    /* 4-player Local LAN Host/Join lobby */
-    UI_PAUSE,        /* Quick Pause / Controls / Return to Island */
+    UI_PAUSE,        /* Main Nested Game Menu */
+    UI_SET_DISPLAY,  /* Nested Page: Combined Display & Audio Settings */
+    UI_SET_CONTROLS, /* Nested Page: Visual Xbox Controller Guide + Preset & Remapper */
+    UI_SET_HERO,     /* Nested Page: Hero Profile, Class, Stance & Bag */
     UI_CUSTOM_MAPS,  /* Load Custom .spmap Selector */
     UI_PARTY,        /* AI Party Followers & Stance Manager */
+    UI_FORGE,        /* Blacksmith Forge & Works (+1 Upgrades for 5 Equipment Pieces!) */
+    UI_GOALS,        /* Main Storyline, Radial Quests & Compass Goal Selector! */
 } sp_ui_mode_t;
+
+/* ── Remappable Controller Actions (Skyrim Xbox / Classic / Custom!) ────── */
+typedef enum {
+    ACT_ACTION = 0,   /* Unified Attack / Interact (Skyrim: A + RT) */
+    ACT_JUMP,         /* Jump (Skyrim & Classic: B) */
+    ACT_SPRINT,       /* Hold to Sprint / Run (Skyrim: LB) */
+    ACT_SNEAK,        /* Sneak / Crouch Toggle (Skyrim: L3) */
+    ACT_WEAPON,       /* Draw / Sheathe Weapon (Skyrim: X) */
+    ACT_POV,          /* 1st / 3rd Person View Toggle (Skyrim: R3) */
+    ACT_TORCH,        /* Off-Hand Handheld Torch (Skyrim: LT) */
+    ACT_ANTIDOTE,     /* Antidote / Class Skill (Skyrim: RB) */
+    ACT_CHAT,         /* Dedicated Party Chat / OSK (Skyrim: VIEW/SELECT) */
+    ACT_VOICE_AUDIO,  /* Toggle Voice / Audio Mute (Skyrim: D-PAD UP) */
+    ACT_QUICK_HEAL,   /* Quick Potion / Berry Use (Skyrim: D-PAD LEFT) */
+    ACT_MENU,         /* Start Menu — Gateway to ALL Menus (Skyrim: START) */
+    ACT_COUNT
+} sp_ctrl_act_t;
 
 /* ── Loot & Inventory ───────────────────────────────────────────────────── */
 enum {
@@ -89,6 +111,7 @@ enum {
     LOOT_DARK_CREST,      /* High-tier */
     LOOT_MIMIC_RUBY,      /* High-tier */
     LOOT_LANCER_EMBLEM,   /* High-tier (Hard Boss) */
+    LOOT_ANTIDOTE_HERB,   /* Forageable Seafoa medicinal herb (cures Poison & Herbalist quest!) */
     LOOT_COUNT,
 };
 
@@ -100,9 +123,10 @@ typedef struct {
 
 extern const sp_loot_def_t g_loot_defs[LOOT_COUNT];
 
-/* ── World Grid Limits (Supports Small 64x48, Medium 96x60, Large 128x80!) ── */
-#define SP_MAX_MAP_W  128
-#define SP_MAX_MAP_H  80
+/* ── World Grid Limits (Supports Small 64x48, Medium 96x60, Large 128x80, Huge 224x168, Continent 296x224!) ── */
+#define SP_MAX_MAP_W  304
+#define SP_MAX_MAP_H  240
+#define SP_MAX_CHUNKS 300
 #define SP_ISLE_W     96
 #define SP_ISLE_H     60
 #define SP_TILE_SIZE  2.0f
@@ -130,6 +154,7 @@ enum {
     TILE_WALL_CAVE,
     TILE_WALL_CASTLE,
     TILE_FENCE,
+    TILE_SPARSE_PATH,   /* New Path Item: Sparse dirt trail & stepping stones through wild grass! */
 };
 
 /* ── Static Props & Landmarks ───────────────────────────────────────────── */
@@ -173,9 +198,64 @@ typedef enum {
     PROP_ANIMAL_DEER,   /* Forest antlered deer */
     PROP_PLAQUE,        /* Small brass square plaque mounted on landmarks (flavor text!) */
     PROP_MSG_POST,      /* Village Crossroads Daily Fact / Saying Message Post */
+    PROP_CAVE_ENTRANCE, /* Integrated rocky cave arch with timber frame, closed back & torch */
+    PROP_HERB,          /* Small Seafoa Antidote Herb plant (cures Poison + Herbalist fetch quest!) */
+    PROP_TORCH,         /* Standing dungeon/village iron torch with animated flame & rising smoke */
+    PROP_CANDLE,        /* Cozy brass 3-candle cluster with gentle flickering flames */
+    PROP_ITEM_TORCH,    /* Placed world pickup: Handheld Torch item (+1 Torch, press [F] to light!) */
+    PROP_CHAIR,         /* 4-legged wooden chair with slatted backrest */
+    PROP_FIREPLACE,     /* Carved stone fireplace & chimney with animated fire, smoke & warm halo */
+    PROP_DINING_TABLE,  /* 4-legged dining table set with ceramic plates, cups & meal */
+    PROP_SHELF,         /* Stocked wooden bookshelf / cupboard with books & pottery */
+    PROP_DOUBLE_BED,    /* Cozy double bed with twin pillows for married couples' homes */
+    PROP_SPIDER_WEB,    /* Transparent cuttable spider silk web spanning cave corridor! */
+    PROP_FORGE,         /* Blacksmith Forge & Works building (starter barrels + +1 smith!) */
+    PROP_BARREL_WEAP,   /* Starter Weapons Barrel (0G value, free for adventurers!) */
+    PROP_BARREL_ARMOR,  /* Starter Wearables Barrel (0G value, free for adventurers!) */
+    PROP_ANVIL,         /* Blacksmith Anvil & Quench Tub (opens Torg's Forge UI!) */
+    PROP_HOUSE_COASTAL, /* Island Village House Style 2: Whitewashed Coastal Villa w/ Porch & Blue Roof */
+    PROP_HOUSE_CHALET,  /* Island Village House Style 3: Stone-Base Cedar Chalet w/ Terracotta Roof */
+    PROP_TENT,          /* Pitched A-frame canvas camp tent (outdoor NPC sleep & player camping!) */
+    PROP_THRONE,        /* Gothic Vampire Throne on crimson-carpeted stone dais (Castle F1!) */
+    PROP_COFFIN,        /* Ornate dark ebony & crimson-lined Vampire Coffin (Castle F2 bedroom!) */
+    PROP_CAGE,          /* Iron-barred dungeon Wolf Cage (Castle Basement!) */
+    PROP_TORTURE_RACK,  /* Dungeon wooden stocks / torture rack & chains (Castle Basement!) */
+    PROP_STAIRS,        /* Carved stone stairwell marker (Castle F1 <-> F2 <-> Basement!) */
+    PROP_WOLF,          /* Snarling grey dungeon wolf inside Basement Wolf Cages! */
+    PROP_FERRY_BOAT,    /* Coastal wooden Ferry Sailboat w/ billowing sail, bow lantern & Ferryman! */
+    PROP_DOCK,          /* Timber Ferry Pier / Dock extending into the harbor with pier lantern! */
+    PROP_CASTLE_WALL,   /* Solid 6m stone curtain ring wall topped with crenellated battlements! */
+    PROP_CASTLE_TOWER,  /* Massive square corner castle tower with 4-sided battlements & banner! */
+    PROP_CASTLE_KEEP,   /* Towering Gothic central castle keep with twin spires & crimson windows! */
+    PROP_CASTLE_GATE,   /* Fortified twin-turret castle gatehouse with battlements & open archway! */
+    PROP_STEAMPUNK_ENTRY,/* Surface Steampunk Underground Rail Station entrance w/ brass gears & steam! */
+    PROP_TICKET_BOOTH,  /* Brass-and-mahogany underground rail ticket booth w/ warm globe lamp! */
+    PROP_BENCH,         /* Wrought-iron & oak station waiting bench (sit-able!) */
+    PROP_RAIL_TRACK,    /* 6m timber-tie & twin-iron rail trackbed segment! */
+    PROP_SP_CLOCK_TOWER,/* Iconic Steampunk Brass & Copper Central Clock Tower! */
+    PROP_SP_GEAR_MONUMENT,/* Giant interlocking brass cogwheel plaza monument w/ steam! */
+    PROP_SP_STEAM_PIPE, /* Overhead riveted brass street steam-pipe arch & pressure gauge! */
+    PROP_SP_BOILER_TANK,/* Pressurized brass & copper city steam boiler / water tower! */
+    PROP_ONSEN_POOL,    /* Steaming outdoor Japanese Rotenburo hot spring rock basin (pay 15G to soak!) */
+    PROP_ONSEN_TORII,   /* Traditional vermilion & cedar Japanese Torii entrance gate! */
+    PROP_HORSE,         /* 3D Medieval Horse (variant 0=Chestnut Bay, 1=White Destrier, 2=Black Charger!) */
+    PROP_MED_BANNER,    /* Tall Crimson & Gold Feudal Heraldic Banner & Weapon Stand */
+    PROP_MED_WELL,      /* Medieval Carved Stone Village Well w/ Roof & Bucket */
+    PROP_TREE_APT,      /* Massive Castle-Keep-sized 4-Story Living Great-Tree Apartment Building! */
+    PROP_OBELISK,       /* Carved Golden Sandstone Egyptian Obelisk w/ Turquoise Inlays */
+    PROP_PYRAMID,       /* Stepped Sandstone Egyptian Mini-Pyramid Shrine w/ Gold Apex */
+    PROP_LAUNCHPAD,     /* Gnomish Gunpowder Launchpad Gantry, Blast Pad & Powder Kegs! */
+    PROP_ROCKET,        /* Sketchy Patchwork Metal Gunpowder Rocket (Blasts into the Aether!) */
+    PROP_AIRLOCK,       /* Questionable Gnomish Space Station Airlock / Return Escape Pod! */
+    PROP_BRIDGE,        /* 6m 3D Timber & Stone River Bridge Segment w/ Railings, Pilings & Lanterns! */
+    PROP_ANIMAL_BIRD,   /* Flying/Circling Wild Bird (0=Sky Hawk, 1=Woodland Songbird, 2=Desert Falcon!) */
+    PROP_ANIMAL_BAT,    /* Giant Swooping Gothic Bat (Vampire Island!) */
+    PROP_TOMBSTONE,     /* Carved Graveyard Tombstone (variant 0 = Monique - Loved Child; 1..15 = funny epitaphs!) */
+    PROP_ANIMAL_CRAB,   /* Scuttling Coastal Beach Crab (Seafoa & AI Island shores!) */
+    PROP_ANIMAL_SEAGULL,/* Circling Coastal Seagull overhead (Seafoa & AI Island!) */
 } sp_prop_kind_t;
 
-#define SP_MAX_PROPS   240
+#define SP_MAX_PROPS   2400
 #define SP_MAX_PORTALS 12
 
 typedef struct {
@@ -195,9 +275,9 @@ typedef struct {
     int  hit_flash;     /* for practice dummies! */
 } sp_prop_t;
 
-/* ── Island Community Chatbot NPCs (Up to 16 on Custom Maps!) ───────────── */
+/* ── Island Community Chatbot NPCs (Up to 24 incl. Married Couples!) ────── */
 #define SP_NPC_COUNT     6
-#define SP_MAX_NPCS      16
+#define SP_MAX_NPCS      48
 #define SP_MAX_DLG_NODES 6
 
 typedef struct __attribute__((packed)) {
@@ -228,6 +308,13 @@ typedef struct {
     float balloon_timer;
     float chatter_cd;
     int   coffee_given;
+    /* Living Day/Night Walking Schedule (NEVER teleports!) & Outdoor Tent State */
+    float door_x, door_z;       /* Nearest house/stairs doorway target for walking to sleep */
+    bool  has_home_door;        /* false -> pitches a 3D outdoor camp tent at night! */
+    uint8_t sched_state;        /* 0=AWAKE, 1=WALK_HOME, 2=SLEEP_INDOORS, 3=SLEEP_TENT, 4=WALK_OUT, 5=HOSTILE/GONE */
+    bool  is_nocturnal;         /* true for Zombies (model 13) & Vampire (model 12): awake at night! */
+    bool  is_prisoner;          /* true for Basement prisoner "Food" (stays inside cell 24/7) */
+    float walk_phase;
     /* Optional custom branching conversation tree from .spmap */
     bool  has_custom_dlg;
     uint8_t num_dlg_nodes;
@@ -247,9 +334,22 @@ typedef enum {
     EN_DK_XBOW,         /* Dark Knight Crossbowman (3D arrows) */
     EN_DK_CAPTAIN,      /* Mini-boss */
     EN_DREAD_LANCER,    /* Hard Boss: Horizontal Joust-Pike Rushing Crush Charge! */
+    EN_SPIDER,          /* Lab Spider: Ranged venom spit + arm swipe! */
+    EN_SPIDER_MB,       /* Giant Brood Spider Mini-Boss: Ranged venom spit + heavy arm swipe! */
+    EN_SPIDER_BOSS,     /* Labrynth Spider Queen Boss: Ranged spit + arm swipe + Poison Bite! */
+    EN_MERMAN,          /* Water-pond Merman Warrior (Coral Trident / Sea Axe melee!) */
+    EN_MERWOMAN,        /* Water-pond Merwoman Archer (Coral Bow / Crossbow ranged!) */
+    EN_MERFOLK_MB,      /* Merfolk Warlord Mini-Boss (Armored Trident/Mace + Water Bolt!) */
+    EN_MERFOLK_BOSS,    /* Abyssal Merfolk Tide Lord Boss (Coral Volley + Tidal Surge!) */
+    EN_VAMPIRE,         /* Provoked Vampire Lord (Count Vaelor — fast strike + crimson bolt!) */
+    EN_ZOMBIE,          /* Provoked Zombie Villager (shambling melee swipe if attacked!) */
+    EN_WEREWOLF,        /* Shaggy Swamp Werewolf beast (fast lunging melee claws; 1.85x Alpha Map Boss!) */
+    EN_GOBLIN,          /* Hunched Mossy Swamp Goblin raider w/ jagged blade */
+    EN_FERAL_ZOMBIE,    /* Rotting Bog Feral Ghoul/Zombie (distinct hunched bone-rib look vs village zombies!) */
+    EN_BIG_BAD,         /* Malakor, The Hollow Sovereign — Main Storyline Final Big Bad! */
 } sp_enemy_kind_t;
 
-#define SP_MAX_ENEMIES 36
+#define SP_MAX_ENEMIES 48
 
 typedef struct {
     bool active;
@@ -258,6 +358,7 @@ typedef struct {
     bool is_wild;       /* Island wild edge respawner */
     float home_x, home_z;
     float x, y, z, yaw;
+    float prev_x, prev_z, walk_phase; /* For 8-leg spider walking animation & gait! */
     int hp, max_hp;
     int atk;
     float speed;
@@ -275,7 +376,8 @@ typedef struct {
 
 typedef struct {
     bool active;
-    uint8_t kind;       /* 0=arrow, 1=magic_bolt, 2=player_bolt, 3=shockwave_ring */
+    uint8_t kind;       /* 0=arrow, 1=magic_bolt, 2=player_bolt, 3=shockwave_ring, 4=venom_spit, 5=melee_fx */
+    uint8_t style;      /* Hero class 0..6 for bespoke class magic/slash sprite! */
     bool from_player;
     float x, y, z;
     float vx, vz;
@@ -314,9 +416,11 @@ typedef struct {
     sp_class_t hero_class;
     int        npc_id;        /* >= 0 if recruited from an island NPC, -1 if summoned adventurer */
     float      x, y, z, yaw;
+    float      prev_x, prev_z, walk_phase;
     int        hp, max_hp;
     float      atk_cd;
     float      atk_anim;
+    uint8_t    atk_combo;
     float      heal_cd;
     float      hit_flash;
     float      ko_timer;
@@ -336,6 +440,7 @@ typedef struct {
     uint8_t slot;
     char  name[16];
     float x, y, z, yaw;
+    float prev_x, prev_z, walk_phase;
     float tx, ty, tz, tyaw; /* smooth interpolation targets */
     bool  has_pos;
     uint16_t hp, max_hp;
@@ -364,6 +469,26 @@ typedef struct {
     float last_seen_t;
 } sp_lan_host_info_t;
 
+/* ── Physical Loot Pouches & Dark Souls Death Corpse Pack ───────────────── */
+#define SP_MAX_DROPS 32
+
+typedef struct {
+    bool    active;
+    bool    is_death_pack;    /* true = Persistent Dark Souls corpse bundle! */
+    float   x, y, z;
+    int     gold;
+    int     coffee, potions, torches;
+    int     loot[LOOT_COUNT];
+    int     equip_weap_pieces;
+    int     equip_armor_pieces;
+    int     weapon_tier;
+    int     armor_tier;
+    int     weapon_plus;
+    int     armor_plus;
+    uint8_t zone;
+    char    map_file[48];
+} sp_drop_t;
+
 /* ── Floating Damage / Pickup Popups ────────────────────────────────────── */
 #define SP_MAX_FLOATS 16
 
@@ -386,7 +511,11 @@ typedef struct {
     float px, py, pz;
     float pyaw;
     float cam_yaw;
+    float cam_pitch;        /* Up/Down vertical look pitch (Right Stick Y!) */
     float cam_dist;
+    float jump_y;           /* Jump height offset above terrain */
+    float jump_vy;          /* Vertical jump velocity */
+    bool  on_ground;        /* True when grounded (allows B Jump!) */
     int   hp, max_hp;
     int   level;
     int   xp;
@@ -395,14 +524,46 @@ typedef struct {
     int   gold;
     int   coffee;
     int   potions;
+    int   torches;          /* Handheld Torch item count (press [F] or MENU to light!) */
+    bool  torch_lit;        /* True while hero is holding a lit flickering torch */
+    float torch_fuel_t;     /* Remaining burn seconds on current lit torch (90s each) */
     int   weapon_tier;      /* 0..3 */
     int   armor_tier;       /* 0..3 */
-    sp_class_t hero_class;  /* 0..5: Fighter, Archmage, Priest, Paladin, Gadgeteer, Ranger */
+    int   weapon_plus;      /* Blacksmith +1/+2/+3... upgrade level (5 pieces per +1!) */
+    int   armor_plus;       /* Blacksmith +1/+2/+3... wearable upgrade level */
+    int   equip_weap_pieces;/* Salvaged weapon pieces for Smith +1 upgrades (non-starter!) */
+    int   equip_armor_pieces;/* Salvaged wearable pieces for Smith +1 upgrades (non-starter!) */
+    bool  has_starter_weap; /* 0-value starter weapon taken from Forge barrel */
+    bool  has_starter_armor;/* 0-value starter wearable taken from Forge barrel */
+    bool  has_katana;       /* Traditional curved Japanese Katana acquired at Yukimi Onsen! */
+    bool  equip_katana;     /* True when wielding Katana instead of default class weapon */
+    sp_class_t hero_class;  /* 0..6: Fighter, Archmage, Priest, Paladin, Gadgeteer, Ranger, Boxer */
     int   loot[LOOT_COUNT];
     int   missions_cleared[MSTYLE_COUNT][MDIFF_COUNT];
     float atk_anim;
     float atk_cd;
+    uint8_t atk_combo;      /* Alternates 0/1 for left-right boxing punches & combo swings! */
+    float walk_phase;       /* Smooth walking leg/arm stride phase */
+    bool  is_moving;        /* True while moving this frame */
+    bool  weapon_armed;     /* true = weapon drawn out in front; false = unarmed arms down ([U]/X toggle) */
+    bool  sneaking;         /* true = crouched stealth mode ([Z]/L3 toggle -> shadow hiding + 2.5x Sneak Atk!) */
+    bool  sprinting;        /* true while holding Sprint/Run (LB / Shift) */
+    float stamina;          /* 0..100 Sprint & exertion stamina (refilled & boosted by Well Rested!) */
+    float max_stamina;
+    float well_rested_t;    /* Remaining seconds of Well Rested buff (granted after ~2m outdoor tent rest!) */
+    bool  tent_pitched;     /* Player's pitched outdoor camp tent */
+    float tent_x, tent_y, tent_z;
+    bool  in_tent;          /* Currently resting inside pitched outdoor tent (does NOT skip time!) */
+    float tent_rest_t;      /* Real-time seconds spent resting in tent (120s -> Well Rested!) */
+    bool  lights_out;       /* True late at night when villagers are asleep indoors (village lamps off!) */
+    int   stealth_vis;      /* 0..100 current light/shadow visibility exposure */
+    uint8_t stealth_state;  /* 0=HIDDEN, 1=CAUTION, 2=DETECTED */
     float invuln_t;
+    float poison_t;         /* Remaining Poison status duration (seconds) */
+    float poison_tick_t;    /* Countdown to next Poison damage tick */
+    float antidote_cd;      /* Cooldown on learned Antidote skill */
+    bool  has_antidote_skill; /* Learned from Seafoa Herbalist fetch quest! */
+    uint8_t herb_quest_state; /* 0=not started, 1=active (gather 3 herbs), 2=complete */
     float sit_timer;
     int   sit_npc_id;       /* -1 if standing */
 
@@ -412,6 +573,8 @@ typedef struct {
 
     /* Active Zone & Mission */
     sp_zone_t   zone;
+    char        interior_title[40];   /* Name of currently entered house/shop/inn/barn interior */
+    sp_prop_kind_t interior_kind;     /* Building type entered (determines interior interactions!) */
     sp_mstyle_t mission_style;
     sp_mdiff_t  mission_diff;
     uint32_t    mission_seed;
@@ -419,19 +582,30 @@ typedef struct {
     int         mission_enemies_left;
     float       return_x, return_z;
 
-    /* World Tile Grid & Height (points to active zone, chunked up to 128x80!) */
+    /* World Tile Grid & Height (points to active zone, chunked up to 192x144!) */
     int     map_w, map_h;
     uint8_t tiles[SP_MAX_MAP_W * SP_MAX_MAP_H];
     float   heights[SP_MAX_MAP_W * SP_MAX_MAP_H];
-    e3d_mesh *terrain_chunks[64];
-    e3d_mesh *mid_chunks[64];   /* Preloaded finer 2x2 textured Mid-LOD chunks! */
-    e3d_mesh *lod_chunks[64];   /* Preloaded ultra-cheap 4x4 untextured Far-LOD color-bleed chunks! */
-    float   chunk_cx[64], chunk_cz[64];
+    e3d_mesh *terrain_chunks[SP_MAX_CHUNKS];
+    e3d_mesh *mid_chunks[SP_MAX_CHUNKS];   /* Preloaded finer 2x2 textured Mid-LOD chunks! */
+    e3d_mesh *lod_chunks[SP_MAX_CHUNKS];   /* Preloaded ultra-cheap 4x4 untextured Far-LOD color-bleed chunks! */
+    float   chunk_cx[SP_MAX_CHUNKS], chunk_cz[SP_MAX_CHUNKS];
     int     nchunks;
     e3d_mesh *ocean_mesh;
 
     /* Custom Map & Linked Seamless Regions (.spmap) */
     bool    is_custom_map;
+    bool    is_underground;     /* True for underground .spmap dungeons (Merfolk Grotto / Spider Lab) -> 24/7 moody lighting! */
+    bool    is_space_station;   /* True inside Gnomish Space Station -> pitch-black starfield sky, 3D Discworld & Orbiting Moon! */
+    /* Gnomish Gunpowder Rocket Launchpad & Aether Flight State Machine */
+    bool    has_rocket_ticket;  /* Bought 25G Launch Ticket from Bimble Blastwick */
+    bool    has_rocket_pad;     /* Current map has a live Gnomish Launchpad & Sketchy Metal Rocket */
+    uint8_t rocket_state;       /* 0=READY, 1=COUNTDOWN, 2=BLASTOFF, 3=REASSEMBLING */
+    float   rocket_timer;
+    float   rocket_x, rocket_y, rocket_z;
+    float   rocket_alt;         /* Current vertical altitude offset during Aether blastoff! */
+    uint8_t rocket_cam_mode;    /* 0=normal player cam, 1=fixed launchpad cam watching sketchy rocket blast skyward! */
+    float   rocket_cam_x, rocket_cam_y, rocket_cam_z;
     uint8_t map_theme;          /* 0=Sprawl Tudor, 1=Threeshells Port, 2=Clockwork, 3=Elfwood, 4=Frosthold, 5=Sunstone */
     char    custom_map_file[48];
     char    custom_map_name[32];
@@ -446,12 +620,41 @@ typedef struct {
     int         nprops;
     sp_portal_t portals[SP_MAX_PORTALS];
     int         nportals;
+    /* Live Dock-to-Dock Ferry Boat Sailing State */
+    bool  sailing;
+    bool  sail_cross_map;
+    bool  sail_swapped;
+    float sail_t, sail_dur;
+    float sail_x0, sail_z0, sail_x1, sail_z1;
+    float sail_bx, sail_bz, sail_yaw;
+    float sail_dst_x, sail_dst_z;
+    char  sail_target_map[32];
+    char  sail_label[32];
+
+    /* Steampunk Underground 2-Car Steam Train & Fixed-Camera Cinematic State */
+    bool    has_train;          /* True inside steam_station_south.spmap & steam_station_dest.spmap */
+    uint8_t train_state;        /* 0=AWAY, 1=ARRIVING, 2=BOARDING, 3=DEPART_PLAYER, 4=DISEMBARK_WAIT, 5=DEPART_EMPTY */
+    float   train_x;            /* Lead car (Car 1) world X along track (14..114; stop=64.0) */
+    float   train_z;            /* Track centerline world Z (26.0) */
+    float   train_speed;        /* Current speed (m/s) for wheel & steam puff timing */
+    float   train_timer;        /* Countdown seconds for AWAY / BOARDING / DISEMBARK_WAIT */
+    bool    player_on_train;    /* True while player avatar is seated in open-top Car 2 */
+    uint8_t train_ride_cam;     /* 0=normal player cam, 1=fixed boarding cam watching depart, 2=fixed arrival cam watching pull-in */
+    float   train_cam_x, train_cam_y, train_cam_z;
+    bool    train_fading_out;
+    bool    train_fading_in;
+    float   fade_alpha;         /* 0.0 (clear) .. 1.0 (solid black transition) */
+    uint8_t train_pass_mask;    /* Bitmask of platform NPCs currently aboard the open-top carts! */
+    char    train_dest_map[32]; /* Opposite station .spmap filename */
+    char    train_dest_name[32];/* Human-readable destination station name */
     sp_npc_t   npcs[SP_MAX_NPCS];
     int        nnpcs;
     int        dlg_node;        /* active custom dialogue branch node (0..5) */
     sp_enemy_t enemies[SP_MAX_ENEMIES];
     sp_proj_t  projs[SP_MAX_PROJ];
     sp_float_t floats[SP_MAX_FLOATS];
+    sp_drop_t  drops[SP_MAX_DROPS]; /* Ground loot pouches (stay until area re-entered!) */
+    sp_drop_t  death_pack;          /* Dark Souls death corpse drop (persists until retrieved!) */
 
     /* Time of Day & Weather */
     float        time_of_day;   /* 0.0 .. 24.0 */
@@ -459,19 +662,38 @@ typedef struct {
     sp_weather_t weather;
     float        weather_timer;
     float        sim_time;
+    uint32_t     anim_frame;    /* Frame counter for lightweight 4-frame fire/torch/candle animation */
     float        fps;
 
     /* Display, Brightness & Audio Preferences (controlled cleanly inside MENU [M]) */
     int          render_scale;  /* 40, 50, 67, 78, 88, 100 */
+    int          active_rscale; /* Currently applied render scale (supports Dynamic Motion Scale!) */
+    bool         dyn_scale;     /* Adaptive Dynamic Render Scale: drops to 50% while turning/running! */
+    float        motion_hold_t; /* Smooth hold timer before snapping back to full render_scale */
     int          aa_mode;       /* 0 = Off, 1 = Edge AA */
     uint8_t      draw_dist;     /* 0 = Near, 1 = Mid, 2 = Full */
     uint8_t      fog_mode;      /* 0 = OFF, 1 = Near, 2 = Mid, 3 = Full */
     bool         far_lod;       /* true = Skyrim-style Far-LOD color bleed into fog */
     bool         show_fps;      /* toggleable in MENU [M] */
+    bool         first_person;  /* First-Person dungeon/exploration camera (MENU [M] or [V] -> FPS boost!) */
     uint8_t      brightness_lvl;/* 0=60%, 1=80%, 2=100%, 3=120%, 4=145% */
     int          audio_vol;     /* 0, 25, 50, 75, 100 */
     uint8_t      audio_mode;    /* 0=BGM+SFX, 1=SFX Only, 2=Music Only, 3=Mute */
+    uint8_t      prev_audio_mode;/* Remembered mode when toggling Voice/Audio Mute! */
     float        zone_banner_t; /* Top location title fades out after 30s */
+
+    /* Skyrim-Style Controller Layout & Remapper State */
+    uint8_t      ctrl_preset;          /* 0=Skyrim (Xbox), 1=Classic Handheld, 2=Custom */
+    uint32_t     ctrl_bind[ACT_COUNT]; /* PAPP_BTN_* bit per action */
+    int8_t       ctrl_rebinding;       /* -1 = idle, 0..ACT_COUNT-1 = waiting for next pad press! */
+
+    /* Perspone-SMO v1.0: Body Type, Start City, Main Storyline, Radial Dungeons & Compass Goal! */
+    uint8_t      body_type;        /* 0 = Body 1 (Male), 1 = Body 2 (Female) */
+    uint8_t      start_city;       /* 0..7 starting city index */
+    uint8_t      story_stage;      /* 0..7 (0..6 = 7 City Seals, 7 = Big Bad Unlocked! Resets to 0 after victory!) */
+    uint8_t      big_bad_clears;   /* Total times Malakor, The Hollow Sovereign was defeated */
+    uint8_t      radial_done_mask; /* Bitmask (bits 0..5) of completed Remote Themed Radial Dungeons */
+    uint8_t      active_goal;      /* 0 = Main Storyline, 1..6 = Radial Dungeon 0..5, 7 = Big Bad Sanctum */
 
     /* UI State */
     sp_ui_mode_t ui_mode;
@@ -510,6 +732,7 @@ typedef struct {
     float pad_jx, pad_jy;
     bool  cam_dragging;
     int   cam_last_x;
+    int   cam_last_y;
     int   cam_btn_dir;      /* -1 = <CAM held, +1 = CAM> held, 0 = none */
     uint32_t prev_btns;
     bool  quit_requested;

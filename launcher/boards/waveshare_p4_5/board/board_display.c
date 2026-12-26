@@ -27,9 +27,9 @@ static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_dsi_bus_handle_t s_bus;
 static esp_ldo_channel_handle_t s_ldo;
 static uint16_t *s_fbs[NUM_FBS];
-static SemaphoreHandle_t s_vsync;
-static portMUX_TYPE s_flip_lock = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t s_refresh;
+static SemaphoreHandle_t DRAM_ATTR s_vsync;
+static portMUX_TYPE DRAM_ATTR s_flip_lock = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t DRAM_ATTR s_refresh;
 static uint32_t s_flip_after;
 static int s_visible;
 static int s_brightness = 100;
@@ -131,7 +131,8 @@ esp_err_t bsp_display_init(void)
     ESP_GOTO_ON_ERROR(bsp_display_show(0), fail, TAG, "initial frame");
     bsp_display_backlight(100);
     board_set_cap(BSP_CAP_DISPLAY);
-    ESP_LOGI(TAG, "HX8394 720x1280 RGB565 (rot 90 -> 1280x720 landscape), %d FBs", NUM_FBS);
+    ESP_LOGI(TAG, "HX8394 720x1280 RGB565 (rot 90 -> 1280x720 landscape, %lu MHz DPI), %d FBs",
+             (unsigned long)dpi.dpi_clock_freq_mhz, NUM_FBS);
     return ESP_OK;
 fail:
     display_cleanup();
@@ -149,8 +150,8 @@ esp_err_t bsp_display_show(int index)
 {
     ESP_RETURN_ON_FALSE(s_panel && index >= 0 && index < NUM_FBS,
                         ESP_ERR_INVALID_ARG, TAG, "invalid panel buffer");
-    size_t bytes = BOARD_LCD_H_RES * BOARD_LCD_V_RES * sizeof(uint16_t);
-    esp_cache_msync(s_fbs[index], bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    /* Note: esp_lcd_panel_draw_bitmap() already performs the exact C2M cache sync on s_fbs[index]
+     * right before latching cur_fb_index — skip duplicate 1.84 MB PSRAM flush to avoid DPI stalls! */
     esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, 0, 0,
                                               BOARD_LCD_H_RES, BOARD_LCD_V_RES, s_fbs[index]);
     if (err != ESP_OK) {
@@ -158,6 +159,7 @@ esp_err_t bsp_display_show(int index)
         return err;
     }
     portENTER_CRITICAL(&s_flip_lock);
+    /* Two refresh completions conservatively retire the previous scan-out (matches 7" P4!). */
     s_flip_after = s_refresh;
     s_pending = true;
     s_visible = index;
@@ -171,7 +173,7 @@ bool bsp_display_wait_flip(uint32_t timeout_ms)
     int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     for (;;) {
         portENTER_CRITICAL(&s_flip_lock);
-        bool done = !s_pending || (uint32_t)(s_refresh - s_flip_after) >= 1;
+        bool done = !s_pending || (uint32_t)(s_refresh - s_flip_after) >= 2;
         if (done) s_pending = false;
         portEXIT_CRITICAL(&s_flip_lock);
         if (done) return true;

@@ -8,6 +8,7 @@
 #include "sprawl_world.h"
 #include "sprawl_meshes.h"
 #include "sprawl_npcs.h"
+#include "sprawl_custom_map.h"
 #include "papp/papp.h"
 #include <stdio.h>
 #include <string.h>
@@ -194,7 +195,7 @@ void sp_net_disconnect(sp_game_t *g) {
 int sp_net_human_count(const sp_game_t *g) {
     int c = 1;
     for (int i = 0; i < SP_MAX_PARTY; i++) {
-        if (i != g->my_slot && g->peers[i].active && !g->peers[i].is_bot) c++;
+        if (i != g->my_slot && g->peers[i].active && !g->peers[i].is_bot && g->peers[i].zone != 255) c++;
     }
     return c;
 }
@@ -202,7 +203,7 @@ int sp_net_human_count(const sp_game_t *g) {
 int sp_net_party_count(const sp_game_t *g) {
     int c = 1;
     for (int i = 0; i < SP_MAX_PARTY; i++) {
-        if (i != g->my_slot && g->peers[i].active) c++;
+        if (i != g->my_slot && g->peers[i].active && g->peers[i].zone != 255) c++;
     }
     /* Local AI followers count when solo or hosting */
     if (g->lan_role != LAN_CLIENT) {
@@ -392,13 +393,16 @@ void sp_net_sync_world(sp_game_t *g) {
 }
 
 void sp_net_sync_mission(sp_game_t *g, sp_mstyle_t style, sp_mdiff_t diff, uint32_t seed) {
-    if (g->lan_role != LAN_HOST || !s_sock) return;
+    if (!s_sock) return;
+    bool persistent_client = (g->lan_role == LAN_CLIENT && g->peers[0].active && g->peers[0].zone == 255);
+    if (g->lan_role != LAN_HOST && !persistent_client) return;
     sp_pkt_t p;
     fill_base_pkt(g, &p, SP_PKT_MISSION);
     p.mstyle = (uint8_t)style;
     p.mdiff  = (uint8_t)diff;
     p.seed   = seed;
-    host_forward_to_humans(g, &p, 0);
+    if (g->lan_role == LAN_HOST) host_forward_to_humans(g, &p, 0);
+    else send_pkt(&p, &s_host_addr);
 }
 
 static void record_discovered_host(sp_game_t *g, const sp_pkt_t *p, const papp_addr_t *from) {
@@ -434,7 +438,7 @@ static void apply_world_sync(sp_game_t *g, const sp_pkt_t *p) {
     if (p->x >= 0.0f && p->x < 24.0f) g->time_of_day = p->x;
     if (p->flags < WEATHER_COUNT) g->weather = (sp_weather_t)p->flags;
     if (p->hp >= 1) g->day_count = (int)p->hp;
-    if (p->weapon_tier < 6 && p->weapon_tier != g->map_theme) {
+    if (p->weapon_tier < 7 && p->weapon_tier != g->map_theme) {
         g->map_theme = p->weapon_tier;
         sp_meshes_apply_theme(g->e3d, g->map_theme);
         sp_world_recolor_lod(g);
@@ -445,8 +449,9 @@ static void apply_world_sync(sp_game_t *g, const sp_pkt_t *p) {
         sp_world_load_inn(g);
         sp_followers_warp_to_player(g);
     } else if (p->zone == (uint8_t)ZONE_ISLAND && g->zone != ZONE_ISLAND) {
-        sp_world_load_island(g, g->return_x > 10.0f ? g->return_x : 132.0f,
-                                g->return_z > 10.0f ? g->return_z : 60.0f);
+        sp_cmap_load_home(g, g->return_x > 10.0f ? g->return_x : 96.0f,
+                             g->return_z > 10.0f ? g->return_z : 67.5f,
+                             g->return_x > 10.0f);
         sp_followers_warp_to_player(g);
     }
 }
@@ -483,6 +488,7 @@ static const char *sense_prop_label(sp_prop_kind_t k, float x, float z) {
         case PROP_ANIMAL_DEER: return "Deer";
         case PROP_PLAQUE: return "BrassPlaque";
         case PROP_MSG_POST: return "DailyPost";
+        case PROP_CAVE_ENTRANCE: return "CaveEntrance";
         default: return "Prop";
     }
 }

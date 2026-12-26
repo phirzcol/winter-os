@@ -395,7 +395,7 @@ namespace PappPcRunner
             }
             else
             {
-                ClientSize = new Size(1310, 700);
+                ClientSize = new Size(1375, 700);
                 MinimumSize = new Size(860, 500);
                 BuildChromeUi();
                 RefreshAppList();
@@ -550,6 +550,10 @@ namespace PappPcRunner
             btnAi.Location = new Point(x, 8); x += 70;
             btnAi.Click += (s, e) => LaunchAiViewSideBySide();
 
+            var btnSrv = MakeFlatBtn("Server", 56, Color.FromArgb(46, 86, 138));
+            btnSrv.Location = new Point(x, 8); x += 62;
+            btnSrv.Click += (s, e) => EnsurePersistentWorldServer(true);
+
             var btnHelp = MakeFlatBtn("?", 30, Color.FromArgb(44, 62, 88));
             btnHelp.Location = new Point(x, 8);
             btnHelp.Click += (s, e) => ShowHelpDialog();
@@ -557,7 +561,7 @@ namespace PappPcRunner
             _topBar.Controls.AddRange(new Control[]
             {
                 _btnSidebar, _btnRun, _btnStop, _btnRestart, _btnMute, _volSlider, _volLbl,
-                dispLbl, _dispCombo, abiLbl, _abiCombo, _smoothChk, btnShot, _btnLog, btnBuilder, btnAi, btnHelp
+                dispLbl, _dispCombo, abiLbl, _abiCombo, _smoothChk, btnShot, _btnLog, btnBuilder, btnAi, btnSrv, btnHelp
             });
 
             // 2. Left Collapsible SD App Browser Panel
@@ -1087,6 +1091,62 @@ namespace PappPcRunner
                 }
             }
             MessageBox.Show(this, "sprawl_flyover.exe not found next to pc_launcher.exe.", "World Builder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void EnsurePersistentWorldServer(bool openStatusPage)
+        {
+            bool running = false;
+            try
+            {
+                using (var tcp = new System.Net.Sockets.TcpClient())
+                {
+                    var ar = tcp.BeginConnect("127.0.0.1", 8789, null, null);
+                    running = ar.AsyncWaitHandle.WaitOne(250) && tcp.Connected;
+                }
+            }
+            catch { running = false; }
+
+            if (!running)
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string[] scripts = {
+                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\launcher\apps\sprawl_isle\sprawl_world_server.py")),
+                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\launcher\apps\sprawl_isle\sprawl_world_server.py")),
+                    Path.Combine(baseDir, "sprawl_world_server.py"),
+                };
+                foreach (string sc in scripts)
+                {
+                    if (File.Exists(sc))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo("python", "\"" + sc + "\" --port 41942 --http-port 8789")
+                            {
+                                UseShellExecute = false,
+                                CreateNoWindow = true,
+                            });
+                            System.Threading.Thread.Sleep(600);
+                            running = true;
+                            AppendLog("[launcher] Started Persistent World Server (UDP :41942, Status http://localhost:8789/)\n");
+                        }
+                        catch (Exception ex)
+                        {
+                            AppendLog("[launcher] Failed to start Persistent World Server: " + ex.Message + "\n");
+                        }
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                AppendLog("[launcher] Persistent World Server already LIVE on UDP :41942 (http://localhost:8789/)\n");
+            }
+
+            if (running && openStatusPage)
+            {
+                try { Process.Start(new ProcessStartInfo("http://localhost:8789/") { UseShellExecute = true }); }
+                catch { }
+            }
         }
 
         private void LaunchAiViewSideBySide()

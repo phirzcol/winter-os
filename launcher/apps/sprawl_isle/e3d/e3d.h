@@ -203,7 +203,7 @@ void e3d_set_background(e3d_t *e, const uint16_t *img);
 typedef void (*e3d_row_fn)(uint16_t *row, int y, int w, void *ctx);
 void e3d_set_background_rows(e3d_t *e, e3d_row_fn fn, void *ctx);
 
-#define E3D_MAX_TEXTURES 40
+#define E3D_MAX_TEXTURES 56
 void e3d_set_texture(e3d_t *e, int slot, const uint16_t *pixels, int size);
 void e3d_add_halo(e3d_t *e, float wx, float wy, float wz, float world_r, uint8_t warmth);
 
