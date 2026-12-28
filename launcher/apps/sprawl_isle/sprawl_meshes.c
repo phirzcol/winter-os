@@ -4,6 +4,7 @@
  */
 #include "sprawl_meshes.h"
 #include "sprawl_types.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -11,11 +12,39 @@
 sp_meshes_t g_mesh;
 e3d_sprite  g_smoke_spr[3];
 static uint8_t s_smoke_bits[3][32]; /* 3 x (16x16 / 8) = 96 bytes total for dithered smoke puffs! */
-e3d_sprite  g_magic_spr[7][2];      /* 7 Class-Unique 24x24 RGB565 Animated Magic/Slash Sprites! */
-static uint16_t s_magic_px[7][2][24 * 24];
+e3d_sprite  g_magic_spr[8][2];      /* 8 Class-Unique 24x24 RGB565 Animated Magic/Slash Sprites! */
+static uint16_t s_magic_px[8][2][24 * 24];
+/* Krivanek et al. (2003) 4-Angle Pre-Baked Binary-Cutout Tree Impostors (90 KB in PSRAM, 0 B on flash/SD!) */
+e3d_sprite  g_tree_imp[SP_TREE_IMP_SPECIES][SP_TREE_IMP_ANGLES];
+const float g_tree_imp_cy[SP_TREE_IMP_SPECIES] = { 2.75f, 3.25f, 3.00f, 2.70f, 2.75f };
+const float g_tree_imp_wh[SP_TREE_IMP_SPECIES] = { 6.20f, 7.20f, 6.60f, 6.10f, 6.20f };
+static uint16_t *s_tree_imp_buf = NULL;
+/* RiLoD / Krivanek 4-Angle Distant Clockwork Skyline Impostors (160 KB in PSRAM, 0 B on flash/SD!) */
+e3d_sprite  g_sky_imp[SP_SKY_IMP_COUNT][SP_SKY_IMP_ANGLES];
+const float g_sky_imp_cy[SP_SKY_IMP_COUNT] = { 7.20f, 7.60f, 4.70f, 3.30f, 6.20f };
+const float g_sky_imp_wh[SP_SKY_IMP_COUNT] = { 15.6f, 16.8f, 11.4f, 7.60f, 13.4f };
+static uint16_t *s_sky_imp_buf = NULL;
+/* Mid-Distance 4-Angle Baked Town-House Impostors (301 KB in PSRAM, 0 B on flash/SD!) */
+e3d_sprite  g_house_imp[SP_HOUSE_IMP_COUNT][SP_HOUSE_IMP_ANGLES];
+const float g_house_imp_cy[SP_HOUSE_IMP_COUNT] = {
+    2.70f, 3.60f, 3.35f, 3.45f, 3.75f, 3.00f, 3.00f, 3.95f,
+    2.65f, 2.70f, 3.65f, 3.60f
+};
+const float g_house_imp_wh[SP_HOUSE_IMP_COUNT] = {
+    6.40f, 8.20f, 7.60f, 8.00f, 8.80f, 7.00f, 7.00f, 9.00f,
+    6.20f, 6.40f, 8.60f, 8.20f
+};
+static uint16_t *s_house_imp_buf = NULL;
 
 #define TEX_SZ 32
 static uint16_t s_tex_bufs[E3D_MAX_TEXTURES][TEX_SZ * TEX_SZ];
+/* Crisp 64x64 Hero Focal Atlases (Clock Face, Arched Window, Notice Board, Double Brass Vault Door, Gear/Pipe Relief!) */
+#define TEX_HI_SZ 64
+static uint16_t s_tex_clock64[TEX_HI_SZ * TEX_HI_SZ];
+static uint16_t s_tex_window64[TEX_HI_SZ * TEX_HI_SZ];
+static uint16_t s_tex_notice64[TEX_HI_SZ * TEX_HI_SZ];
+static uint16_t s_tex_sp_door64[TEX_HI_SZ * TEX_HI_SZ];
+static uint16_t s_tex_sp_gears64[TEX_HI_SZ * TEX_HI_SZ];
 
 static uint32_t tex_hash(int x, int y, uint32_t seed) {
     uint32_t h = ((uint32_t)x * 374761393u + (uint32_t)y * 668265263u) ^ seed;
@@ -187,7 +216,12 @@ void sp_meshes_apply_theme(e3d_t *e, uint8_t theme_id) {
 void sp_meshes_bind_textures(e3d_t *e) {
     if (!e) return;
     for (int s = TEX_GRASS; s <= TEX_SLOT_LAST; s++) {
-        e3d_set_texture(e, s, s_tex_bufs[s], TEX_SZ);
+        if (s == TEX_CLOCK_FACE)        e3d_set_texture(e, s, s_tex_clock64,    TEX_HI_SZ);
+        else if (s == TEX_WINDOW_WARM)  e3d_set_texture(e, s, s_tex_window64,   TEX_HI_SZ);
+        else if (s == TEX_NOTICE_BOARD) e3d_set_texture(e, s, s_tex_notice64,   TEX_HI_SZ);
+        else if (s == TEX_SP_DOOR)      e3d_set_texture(e, s, s_tex_sp_door64,  TEX_HI_SZ);
+        else if (s == TEX_SP_GEARS)     e3d_set_texture(e, s, s_tex_sp_gears64, TEX_HI_SZ);
+        else                            e3d_set_texture(e, s, s_tex_bufs[s],    TEX_SZ);
     }
 }
 
@@ -314,42 +348,74 @@ static void gen_textures(e3d_t *e) {
                 s_tex_bufs[TEX_TERRACOTTA][i] = sp_rgb565(184 + td, 92 + td / 2, 58 + td / 2);
             }
 
-            /* Steampunk Theme 1: Clean Victorian Red-Brown Brickwork w/ Subtle Copper-Rivet Top Molding */
+            /* Steampunk Theme 1: Rich Terracotta-Ochre Victorian Brick w/ Dark Mortar, Bevel & Riveted Brass Top Strap! */
             {
-                bool band = (y < 2);
-                bool riv  = (y == 1) && ((x & 7) == 3);
-                int brk_s = ((y & 7) == 0 || ((x + (y & 8 ? 8 : 0)) & 15) == 0) ? -26 : 6;
-                int bv_s  = (int)(tex_hash((x + (y & 8 ? 8 : 0)) >> 4, y >> 3, 233) & 15) - 8;
-                if (band) {
-                    s_tex_bufs[TEX_SP_BRICK][i] = riv ? sp_rgb565(216, 174, 88) : sp_rgb565(124 + n1 / 3, 96 + n1 / 3, 58 + n1 / 3);
+                bool strap_edge = (y == 0 || y == 3);
+                bool strap_body = (y == 1 || y == 2);
+                bool strap_riv  = (y == 1) && ((x & 3) == 1);
+                bool band_ao    = (y == 4 || y == 31);
+                int by_row = y & 7;
+                int bx_col = (x + ((y & 8) ? 8 : 0)) & 15;
+                bool mortar = (by_row == 0 || bx_col == 0);
+                bool bevel_hi = (!mortar) && (by_row == 1 || bx_col == 1);
+                bool bevel_lo = (!mortar) && (by_row == 7 || bx_col == 15);
+                int bv_s = (int)(tex_hash((x + ((y & 8) ? 8 : 0)) >> 4, y >> 3, 233) & 23) - 11;
+                int soot = (y > 26) ? -(y - 26) * 4 : 0;
+                if (strap_edge) {
+                    s_tex_bufs[TEX_SP_BRICK][i] = sp_rgb565(56, 38, 24); /* Crisp dark-ink iron strap border */
+                } else if (strap_body) {
+                    s_tex_bufs[TEX_SP_BRICK][i] = strap_riv
+                        ? sp_rgb565(244, 204, 108) /* Tight rhythmic golden rivets every 4px! */
+                        : sp_rgb565(154 + (y == 1 ? 12 : -10), 112 + (y == 1 ? 10 : -8), 52);
+                } else if (mortar) {
+                    s_tex_bufs[TEX_SP_BRICK][i] = sp_rgb565(56 + soot / 2, 34 + soot / 2, 26 + soot / 2);
                 } else {
-                    s_tex_bufs[TEX_SP_BRICK][i] = sp_rgb565(146 + brk_s + bv_s, 84 + brk_s / 2 + bv_s / 2, 64 + brk_s / 2);
+                    int sh = (bevel_hi ? 16 : (bevel_lo ? -16 : 0)) + (band_ao ? -24 : 0) + soot;
+                    s_tex_bufs[TEX_SP_BRICK][i] = sp_rgb565(148 + bv_s + sh, 74 + bv_s / 2 + sh / 2, 52 + bv_s / 2 + sh / 2);
                 }
             }
 
-            /* Steampunk Theme 2: Oxidized Verdigris Copper Standing-Seam Roof Sheets w/ Soft Patina */
+            /* Steampunk Theme 2: Deep Verdigris Copper Dome Sheets w/ Dark Iron Ribs & Dense Rib Rivets! */
             {
-                bool rib_c = ((x & 7) == 0);
-                bool hi_c  = ((x & 7) == 1);
-                bool rust  = ((tex_hash(x >> 2, y >> 2, 243) & 7) == 0 && (y > 20));
-                int sh_c = ((y & 15) == 0) ? -18 : 4;
-                int cv = (int)(tex_hash(x >> 2, y >> 2, 241) & 11) - 5;
-                int add = (rib_c ? -30 : (hi_c ? 16 : 0)) + sh_c / 2 + cv;
-                if (rust && !rib_c) {
-                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(132 + cv, 108 + cv, 76 + cv);
+                int sx_c = x & 7;
+                bool rib_c = (sx_c == 0);
+                bool rib_riv = (sx_c == 1) && ((y & 3) == 1);
+                bool hi_c  = (sx_c == 1 && !rib_riv);
+                bool sh_l  = (sx_c == 7);
+                bool rust  = ((tex_hash(x >> 2, y >> 2, 243) & 7) == 0 && (y > 16));
+                int seam_h = ((y & 15) == 0) ? -32 : (((y & 15) == 1) ? 16 : 0);
+                int cv = (int)(tex_hash(x >> 2, y >> 2, 241) & 15) - 7;
+                int add = (rib_c ? -44 : (hi_c ? 22 : (sh_l ? -18 : 0))) + seam_h + cv;
+                if (rib_riv) {
+                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(214, 178, 96); /* Brass rivets along copper dome seams! */
+                } else if (rust && !rib_c) {
+                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(122 + cv + seam_h / 2, 92 + cv + seam_h / 2, 62 + cv);
                 } else {
-                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(72 + add / 2, 152 + add, 134 + add);
+                    s_tex_bufs[TEX_SP_COPPER][i] = sp_rgb565(56 + add / 2, 138 + add, 124 + add);
                 }
             }
 
-            /* Steampunk Theme 3: Smooth Burnished Antique Brass Paneling w/ Fine Rivets */
+            /* Steampunk Theme 3: Burnished Riveted Brass Boiler Plate w/ Dark Ink Seams & Dense 4px Perimeter Rivets! */
             {
-                bool seam = (x == 0 || y == 0 || x == 16 || y == 16);
-                bool riv_b = (((x == 2 || x == 14 || x == 18 || x == 30) && (y == 2 || y == 14 || y == 18 || y == 30)));
-                int bv = (int)(tex_hash(x >> 2, y >> 2, 251) & 11) - 5;
-                int grad = ((y & 15) < 4) ? 10 : (((y & 15) > 12) ? -10 : 0);
-                int sh = seam ? -34 : (riv_b ? 28 : grad);
-                s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(184 + sh + bv, 138 + sh + bv / 2, 66 + sh / 2);
+                int px = x & 15, py = y & 15;
+                bool seam   = (px == 0 || py == 0);
+                bool hi_e   = (!seam) && (px == 1 || py == 1);
+                bool lo_e   = (!seam) && (px == 15 || py == 15);
+                bool edge_v = (px == 2 || px == 13) && ((py & 3) == 2);
+                bool edge_h = (py == 2 || py == 13) && ((px & 3) == 2);
+                bool riv_b  = (!seam) && (edge_v || edge_h);
+                bool sh_v   = (px == 3 || px == 14) && ((py & 3) == 3);
+                bool sh_h   = (py == 3 || py == 14) && ((px & 3) == 3);
+                bool riv_sh = (!seam && !riv_b) && (sh_v || sh_h);
+                int bv = (int)(tex_hash(x >> 4, y >> 4, 251) & 17) - 8;
+                int grad = (py < 4) ? (12 - py * 3) : ((py > 11) ? -(py - 11) * 4 : 0);
+                if (seam)        s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(56, 38, 22);
+                else if (riv_b)  s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(244, 206, 110);
+                else if (riv_sh) s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(104, 74, 34);
+                else {
+                    int sh = (hi_e ? 18 : (lo_e ? -20 : grad));
+                    s_tex_bufs[TEX_SP_BRASS][i] = sp_rgb565(166 + sh + bv, 122 + sh + bv / 2, 56 + sh / 2);
+                }
             }
 
             /* Onsen Theme 1: Dark Hinoki Cedar Timber Framing Warm Translucent Shoji Paper Lattice */
@@ -535,17 +601,20 @@ static void gen_textures(e3d_t *e) {
                 }
             }
 
-            /* Clean Riveted Iron & Copper Rocket Hull (Gnome Aether Rocket!) */
+            /* Clean Riveted Iron & Copper Rocket Hull (Gnome Aether Rocket — Beveled Boiler Plates + AO Seams!) */
             {
                 bool band_r = (y == 0 || y == 15 || y == 16 || y == 31);
+                bool hi_r   = (y == 1 || y == 17);
                 bool seam_v = (x == 0 || x == 16);
-                bool riv_r  = ((y == 2 || y == 13 || y == 18 || y == 29) && ((x & 3) == 2));
-                int rv_s = (int)(tex_hash(x >> 2, y >> 2, 401) & 9) - 4;
-                if (band_r)      s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(74, 62, 54);
-                else if (seam_v) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(82, 74, 68);
-                else if (riv_r)  s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(218, 174, 86);
-                else if (y < 16) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(146 + rv_s, 134 + rv_s, 126 + rv_s);
-                else             s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(168 + rv_s, 124 + rv_s, 88 + rv_s);
+                bool riv_r  = ((y == 3 || y == 13 || y == 19 || y == 29) && ((x & 3) == 2));
+                bool riv_sh = ((y == 4 || y == 14 || y == 20 || y == 30) && ((x & 3) == 3));
+                int rv_s = (int)(tex_hash(x >> 3, y >> 3, 401) & 13) - 6;
+                if (band_r)      s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(58, 48, 42);
+                else if (seam_v) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(68, 60, 56);
+                else if (riv_r)  s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(228, 184, 92);
+                else if (riv_sh) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(92, 76, 62);
+                else if (y < 16) s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(146 + rv_s + (hi_r ? 18 : 0), 136 + rv_s + (hi_r ? 18 : 0), 128 + rv_s + (hi_r ? 14 : 0));
+                else             s_tex_bufs[TEX_ROCKET_HULL][i] = sp_rgb565(168 + rv_s + (hi_r ? 18 : 0), 120 + rv_s + (hi_r ? 14 : 0), 82 + rv_s + (hi_r ? 10 : 0));
             }
 
             /* Carved Egyptian Obelisk Sandstone w/ Subtle Hieroglyph Rows */
@@ -578,11 +647,164 @@ static void gen_textures(e3d_t *e) {
             }
         }
     }
+    /* Build Crisp 64x64 Hero Focal Atlases (Clock Face & Quest Notice Board — fixes 2x2 UV wrap & adds bevel/AO!) */
+    for (int y = 0; y < TEX_HI_SZ; y++) {
+        for (int x = 0; x < TEX_HI_SZ; x++) {
+            int i = y * TEX_HI_SZ + x;
+            int n1 = (int)(tex_hash(x >> 1, y >> 1, 29) & 11) - 5;
+            /* 1. 64x64 Victorian Recessed Brass Clock Face (single crisp dial, 12 ticks, ornate hands, bolted bezel!) */
+            {
+                int cx = x - 32, cy = y - 32;
+                int d2 = cx * cx + cy * cy;
+                bool corner_bolt = ((abs(cx) == 26 && abs(cy) == 26) || (abs(cx) == 27 && abs(cy) == 26));
+                bool rim_flange = (d2 > 840 && d2 <= 960);
+                bool rim_brass  = (d2 > 670 && d2 <= 840);
+                bool rim_ao     = (d2 > 580 && d2 <= 670);
+                bool inner_ring = (d2 >= 320 && d2 <= 355);
+                bool tick_card  = (d2 >= 420 && d2 <= 550) && (abs(cx) <= 1 || abs(cy) <= 1);
+                bool tick_diag  = (d2 >= 450 && d2 <= 540) &&
+                                  (abs(abs(cx) - abs(cy)) <= 1 || abs(abs(cx) * 2 - abs(cy)) <= 1 || abs(abs(cy) * 2 - abs(cx)) <= 1);
+                bool hand_min   = (cx >= -1 && cx <= 1 && cy <= 2 && cy >= -21);
+                bool hand_hr    = (cy >= -1 && cy <= 2 && cx >= -2 && cx <= 14);
+                bool hub        = (d2 <= 12);
+                int bevel_l     = (cx + cy < 0) ? 20 : -18; /* Top-left sunlit bevel, bottom-right shadow! */
+                if (d2 > 960) {
+                    bool border = (x < 2 || x >= 62 || y < 2 || y >= 62);
+                    s_tex_clock64[i] = corner_bolt ? sp_rgb565(224, 182, 86) :
+                                       (border ? sp_rgb565(72, 54, 34) : sp_rgb565(126 + n1, 92 + n1 / 2, 48 + n1 / 3));
+                } else if (rim_flange) {
+                    s_tex_clock64[i] = sp_rgb565(74, 56, 36);
+                } else if (rim_brass) {
+                    s_tex_clock64[i] = sp_rgb565(204 + bevel_l, 158 + bevel_l, 64 + bevel_l / 2);
+                } else if (rim_ao) {
+                    int ao = (cy < 0) ? -22 : 10; /* Recessed lip shadow at top of dial! */
+                    s_tex_clock64[i] = sp_rgb565(96 + ao, 74 + ao, 46 + ao / 2);
+                } else if (hub) {
+                    s_tex_clock64[i] = sp_rgb565(218, 170, 68);
+                } else if (hand_min || hand_hr || tick_card) {
+                    s_tex_clock64[i] = sp_rgb565(34, 26, 22);
+                } else if (tick_diag) {
+                    s_tex_clock64[i] = sp_rgb565(62, 48, 36);
+                } else if (inner_ring) {
+                    s_tex_clock64[i] = sp_rgb565(188, 154, 96);
+                } else {
+                    int vig = d2 / 36;
+                    s_tex_clock64[i] = sp_rgb565(248 - vig / 2 + n1 / 3, 240 - vig / 2 + n1 / 3, 214 - vig + n1 / 3);
+                }
+            }
+            /* 2. 64x64 Framed Oak & Parchment Guild Notice Board */
+            {
+                bool frame = (x < 5 || x >= 59 || y < 5 || y >= 59);
+                bool frame_hi = (x == 5 || y == 5) && !frame;
+                bool bracket = (x < 9 || x >= 55) && (y < 9 || y >= 55) && frame;
+                bool note1 = (x >= 9 && x <= 28 && y >= 9 && y <= 31);
+                bool note2 = (x >= 33 && x <= 53 && y >= 11 && y <= 36);
+                bool note3 = (x >= 13 && x <= 36 && y >= 35 && y <= 54);
+                bool note4 = (x >= 40 && x <= 54 && y >= 40 && y <= 54);
+                bool pin = ((abs(x - 18) <= 1 && abs(y - 11) <= 1) ||
+                            (abs(x - 43) <= 1 && abs(y - 13) <= 1) ||
+                            (abs(x - 24) <= 1 && abs(y - 37) <= 1) ||
+                            (abs(x - 47) <= 1 && abs(y - 42) <= 1));
+                bool ink = (note1 || note2 || note3 || note4) && ((y & 3) == 1) && ((x & 1) == 0) &&
+                           (x > 11 && x < 51 && y > 13 && y < 52);
+                if (bracket)      s_tex_notice64[i] = sp_rgb565(212, 166, 68);
+                else if (frame)   s_tex_notice64[i] = sp_rgb565(98 + n1, 64 + n1 / 2, 36);
+                else if (frame_hi)s_tex_notice64[i] = sp_rgb565(64, 42, 24);
+                else if (pin)     s_tex_notice64[i] = sp_rgb565(214, 48, 44);
+                else if (ink)     s_tex_notice64[i] = sp_rgb565(104, 82, 58);
+                else if (note1 || note2 || note3 || note4)
+                                  s_tex_notice64[i] = sp_rgb565(240 + n1 / 3, 226 + n1 / 3, 188 + n1 / 3);
+                else              s_tex_notice64[i] = sp_rgb565(142 + n1, 106 + n1 / 2, 68 + n1 / 3);
+            }
+            /* 3. 64x64 Steampunk Double Riveted Brass Vault Door (twin leaves, dense 4px rivets, forged handles!) */
+            {
+                bool outer = (x < 4 || x >= 60 || y < 4);
+                bool jamb  = (x == 4 || x == 59 || y == 4 || y == 63);
+                bool mid   = (x == 31 || x == 32);
+                bool h_bar = (y == 33 || y == 34) && !outer;
+                bool leaf_r = (!outer && !jamb && !mid) &&
+                              (((x == 7 || x == 28 || x == 35 || x == 56) && ((y & 3) == 2) && y > 6 && y < 61) ||
+                               ((y == 7 || y == 31 || y == 37 || y == 60) && ((x & 3) == 2) && x > 6 && x < 57));
+                bool handle = ((x >= 26 && x <= 28) || (x >= 35 && x <= 37)) && (y >= 38 && y <= 46);
+                bool recess = (!outer && !jamb && !mid && !h_bar) &&
+                              (((x >= 10 && x <= 25) || (x >= 38 && x <= 53)) &&
+                               ((y >= 10 && y <= 28) || (y >= 40 && y <= 57)));
+                bool rec_hi = recess && (x == 10 || x == 38 || y == 10 || y == 40);
+                bool rec_lo = recess && (x == 25 || x == 53 || y == 28 || y == 57);
+                int ao_bot  = (y > 56) ? -(y - 56) * 5 : 0;
+                if (outer)       s_tex_sp_door64[i] = sp_rgb565(82 + n1 / 2, 58 + n1 / 2, 34);
+                else if (jamb || mid) s_tex_sp_door64[i] = sp_rgb565(46, 32, 18);
+                else if (handle) s_tex_sp_door64[i] = sp_rgb565(242, 200, 96);
+                else if (leaf_r) s_tex_sp_door64[i] = sp_rgb565(244, 206, 108);
+                else if (h_bar)  s_tex_sp_door64[i] = sp_rgb565(126, 90, 42);
+                else if (rec_hi) s_tex_sp_door64[i] = sp_rgb565(106, 74, 34);
+                else if (rec_lo) s_tex_sp_door64[i] = sp_rgb565(198, 150, 74);
+                else if (recess) s_tex_sp_door64[i] = sp_rgb565(146 + n1 / 2 + ao_bot, 106 + n1 / 2 + ao_bot / 2, 48 + ao_bot / 3);
+                else             s_tex_sp_door64[i] = sp_rgb565(172 + n1 / 2 + ao_bot, 126 + n1 / 2 + ao_bot / 2, 58 + ao_bot / 3);
+            }
+            /* 4. 64x64 Brick-Backed Interlocking Brass Gears, Exterior Copper Pipe & Pressure Gauge Wall Relief! */
+            {
+                int by_r = (y >> 1) & 7;
+                int bx_c = ((x >> 1) + (((y >> 1) & 8) ? 8 : 0)) & 15;
+                bool mort = (by_r == 0 || bx_c == 0);
+                int bv = (int)(tex_hash(((x >> 1) + (((y >> 1) & 8) ? 8 : 0)) >> 4, (y >> 1) >> 3, 233) & 21) - 10;
+                uint16_t col_bg = mort ? sp_rgb565(56, 34, 26) : sp_rgb565(146 + bv, 72 + bv / 2, 50 + bv / 2);
+
+                const int gx[3] = { 26, 46, 40 };
+                const int gy[3] = { 38, 45, 23 };
+                const int gr[3] = { 13,  9,  7 };
+                bool in_gear = false, gear_hi = false, gear_edge = false, gear_sh = false;
+                for (int gi = 0; gi < 3; gi++) {
+                    int dx = x - gx[gi], dy = y - gy[gi];
+                    int d2 = dx * dx + dy * dy;
+                    int r_in = gr[gi] - 2;
+                    int r_out = gr[gi] + 2;
+                    int adx = abs(dx), ady = abs(dy);
+                    bool tooth = (adx <= 2 || ady <= 2 || abs(adx - ady) <= 2);
+                    bool rim = (d2 <= r_in * r_in) || (tooth && d2 <= r_out * r_out);
+                    bool hole = (d2 < (r_in - 3) * (r_in - 3)) && (d2 > 9) && !tooth;
+                    if (rim && !hole) {
+                        in_gear = true;
+                        if (d2 >= (r_in - 1) * (r_in - 1) && !tooth) gear_edge = true;
+                        else if (dx + dy < 0) gear_hi = true;
+                    }
+                    int sdx = x - (gx[gi] + 2), sdy = y - (gy[gi] + 2);
+                    if (sdx * sdx + sdy * sdy <= r_in * r_in) gear_sh = true;
+                }
+                bool pipe_v = (x >= 8 && x <= 13 && y >= 12 && y <= 58);
+                bool pipe_h = (y >= 12 && y <= 17 && x >= 8 && x <= 54);
+                bool pipe_flange = (pipe_v && (y == 24 || y == 42 || y == 54)) || (pipe_h && (x == 22 || x == 42));
+                bool pipe_sh = (!pipe_v && !pipe_h) &&
+                               ((x == 14 && y >= 14 && y <= 59) || (y == 18 && x >= 10 && x <= 55));
+                int pdx = x - 51, pdy = y - 14, pd2 = pdx * pdx + pdy * pdy;
+                bool g_rim = (pd2 > 22 && pd2 <= 38);
+                bool g_face = (pd2 <= 22);
+                bool g_needle = g_face && (pdx >= 0 && pdx <= 4 && pdy == -pdx / 2);
+
+                if (g_needle)        s_tex_sp_gears64[i] = sp_rgb565(204, 42, 36);
+                else if (g_face)     s_tex_sp_gears64[i] = sp_rgb565(244, 236, 212);
+                else if (g_rim)      s_tex_sp_gears64[i] = sp_rgb565(208, 162, 66);
+                else if (pipe_flange)s_tex_sp_gears64[i] = sp_rgb565(234, 192, 92);
+                else if (pipe_v || pipe_h) {
+                    int hl = (pipe_v ? (x == 9 || x == 10) : (y == 13 || y == 14)) ? 28 : ((pipe_v ? (x == 13) : (y == 17)) ? -34 : 0);
+                    s_tex_sp_gears64[i] = sp_rgb565(172 + hl, 124 + hl, 58 + hl / 2);
+                } else if (in_gear) {
+                    if (gear_edge)    s_tex_sp_gears64[i] = sp_rgb565(74, 52, 24);
+                    else if (gear_hi) s_tex_sp_gears64[i] = sp_rgb565(228, 184, 86);
+                    else              s_tex_sp_gears64[i] = sp_rgb565(178, 134, 58);
+                } else if (gear_sh || pipe_sh) {
+                    s_tex_sp_gears64[i] = sp_rgb565(74, 40, 30);
+                } else {
+                    s_tex_sp_gears64[i] = col_bg;
+                }
+            }
+        }
+    }
     sp_meshes_update_window_glow(NULL, 0.0f);
     sp_meshes_apply_theme(e, 0);
 }
 
-/* Dynamically warm up arched windows & Onsen shoji paper panes at dusk/night (0 extra tris, runs only on transition!) */
+/* Dynamically warm up 64x64 arched leaded windows & Onsen shoji paper panes at dusk/night! */
 void sp_meshes_update_window_glow(e3d_t *e, float night_amt) {
     static int s_last_lvl = -1;
     if (night_amt < 0.0f) night_amt = 0.0f;
@@ -592,35 +814,50 @@ void sp_meshes_update_window_glow(e3d_t *e, float night_amt) {
     s_last_lvl = lvl;
     float t = (float)lvl / 7.0f;
 
-    /* Day = cool sunlit leaded window glass; Dusk/Night = cozy glowing amber-gold panes! */
-    int gr = (int)(136.0f + (255.0f - 136.0f) * t);
-    int gg = (int)(164.0f + (204.0f - 164.0f) * t);
-    int gb = (int)(182.0f + ( 92.0f - 182.0f) * t);
+    /* Day = cool sunlit leaded glass w/ specular reflection; Dusk/Night = cozy glowing amber-gold panes! */
+    int gr = (int)(124.0f + (255.0f - 124.0f) * t);
+    int gg = (int)(158.0f + (206.0f - 158.0f) * t);
+    int gb = (int)(184.0f + ( 88.0f - 184.0f) * t);
     int sr = (int)(238.0f + (255.0f - 238.0f) * t);
     int sg = (int)(228.0f + (214.0f - 228.0f) * t);
     int sb = (int)(202.0f + (122.0f - 202.0f) * t);
 
+    for (int y = 0; y < TEX_HI_SZ; y++) {
+        for (int x = 0; x < TEX_HI_SZ; x++) {
+            int i = y * TEX_HI_SZ + x;
+            int dx = x - 32, dy = y - 22;
+            int d2 = dx * dx + dy * dy;
+            bool in_arch  = (y >= 22 && x >= 10 && x <= 53 && y <= 55) || (y < 22 && d2 <= 22 * 22);
+            bool ao_lip   = in_arch && ((y < 22 && d2 >= 18 * 18) || (y >= 22 && (x <= 12 || x >= 51 || y >= 53)));
+            bool rim_arch = (!in_arch) && ((y >= 20 && x >= 6 && x <= 57 && y <= 59) || (y < 22 && d2 <= 26 * 26));
+            bool sill     = (y >= 56 && y <= 61 && x >= 4 && x <= 59);
+            bool mullion  = in_arch && (abs(x - 32) <= 1 || abs(y - 26) <= 1 || abs(y - 41) <= 1 ||
+                                        (y < 22 && (abs(dx - dy) <= 1 || abs(dx + dy) <= 1)));
+            if (sill) {
+                int sh = (y == 56) ? 24 : ((y >= 60) ? -28 : 0);
+                s_tex_window64[i] = sp_rgb565(142 + sh, 118 + sh, 84 + sh / 2);
+            } else if (mullion) {
+                s_tex_window64[i] = sp_rgb565(56, 42, 32);
+            } else if (in_arch) {
+                int vig = ((y - 34) * (y - 34)) / 42 + (ao_lip ? 34 : 0);
+                bool glint = (t < 0.45f) && ((x + y) >= 48 && (x + y) <= 53) && !ao_lip;
+                int gl = glint ? 34 : 0;
+                int cr = gr - vig + gl, cg = gg - vig + gl, cb = gb - vig / 2 + gl;
+                if (cr < 34) cr = 34; else if (cr > 255) cr = 255;
+                if (cg < 32) cg = 32; else if (cg > 255) cg = 255;
+                if (cb < 28) cb = 28; else if (cb > 255) cb = 255;
+                s_tex_window64[i] = sp_rgb565(cr, cg, cb);
+            } else if (rim_arch) {
+                int bevel = (x < 32 || y < 22) ? 16 : -14;
+                s_tex_window64[i] = sp_rgb565(154 + bevel, 122 + bevel, 74 + bevel / 2);
+            } else {
+                s_tex_window64[i] = sp_rgb565(88, 62, 46);
+            }
+        }
+    }
     for (int y = 0; y < TEX_SZ; y++) {
         for (int x = 0; x < TEX_SZ; x++) {
             int i = y * TEX_SZ + x;
-            int dx = x - 16, dy = y - 10;
-            bool in_arch = (y >= 10 && x >= 4 && x <= 27 && y <= 28) || (y < 10 && dx * dx + dy * dy <= 12 * 12);
-            bool rim_arch = (!in_arch) && ((y >= 9 && x >= 2 && x <= 29 && y <= 30) || (y < 10 && dx * dx + dy * dy <= 14 * 14));
-            bool mullion = in_arch && (x == 15 || x == 16 || y == 14 || y == 21);
-            if (mullion) {
-                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(62, 46, 34);
-            } else if (in_arch) {
-                int vig = ((y - 16) * (y - 16)) / 14;
-                int cr = gr - vig, cg = gg - vig, cb = gb - vig / 2;
-                if (cr < 40) cr = 40;
-                if (cg < 36) cg = 36;
-                if (cb < 32) cb = 32;
-                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(cr, cg, cb);
-            } else if (rim_arch) {
-                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(132, 108, 76);
-            } else {
-                s_tex_bufs[TEX_WINDOW_WARM][i] = sp_rgb565(92, 68, 52);
-            }
             /* Also warm Onsen Shoji paper panes at dusk/night! */
             bool beam = (x < 3 || x >= 29 || y < 3 || y >= 29 || x == 15 || x == 16);
             bool slat = (!beam) && ((x & 7) == 0 || (y & 7) == 0);
@@ -631,7 +868,7 @@ void sp_meshes_update_window_glow(e3d_t *e, float night_amt) {
         }
     }
     if (e) {
-        e3d_set_texture(e, TEX_WINDOW_WARM, s_tex_bufs[TEX_WINDOW_WARM], TEX_SZ);
+        e3d_set_texture(e, TEX_WINDOW_WARM, s_tex_window64, TEX_HI_SZ);
         e3d_set_texture(e, TEX_ONSEN_TIMBER, s_tex_bufs[TEX_ONSEN_TIMBER], TEX_SZ);
     }
 }
@@ -645,6 +882,9 @@ typedef struct {
     int nv, nt;
     int cap_v, cap_t;
 } mb_t;
+
+#include "unified_chars_3d.h"
+#include "species_chars_3d.h"
 
 static void mb_init(mb_t *b, int max_v, int max_t) {
     b->v = (float (*)[3])malloc((size_t)max_v * sizeof(float[3]));
@@ -800,6 +1040,511 @@ static void mb_chamfer_box_t(mb_t *b, float x0, float y0, float z0, float x1, fl
     }
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+ * PROCEDURAL PARAMETRIC TREE & FOLIAGE GENERATORS (ZERO FLASH/SD ASSETS!)
+ *   1. Weber & Penn (1995) — Parametric Stem Levels, Split Angles & Taper
+ *   2. Prusinkiewicz & Lindenmayer (1990) — 2-3 Iteration 3D L-Systems
+ *   3. Runions, Lane & Prusinkiewicz (2007) — Space Colonization Canopies
+ * ══════════════════════════════════════════════════════════════════════════ */
+static uint32_t pt_xorshift(uint32_t *st) {
+    uint32_t x = *st;
+    if (x == 0u) x = 0x9E3779B9u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *st = x;
+    return x;
+}
+static float pt_rand01(uint32_t *st) {
+    return (float)(pt_xorshift(st) & 0xFFFFu) * (1.0f / 65535.0f);
+}
+static float pt_rand_sym(uint32_t *st) {
+    return pt_rand01(st) * 2.0f - 1.0f;
+}
+static int pt_clamp_u8(int v) {
+    return v < 0 ? 0 : (v > 255 ? 255 : v);
+}
+
+/* Oriented tapered N-sided stem/branch segment from (x0,y0,z0) -> (x1,y1,z1) */
+static void mb_tube_seg(mb_t *b, float x0, float y0, float z0, float x1, float y1, float z1,
+                        float r0, float r1, int sides, int r, int g, int bl, uint8_t tex, bool cap_top) {
+    float ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+    float len = sqrtf(ux * ux + uy * uy + uz * uz);
+    if (len < 0.02f) return;
+    ux /= len; uy /= len; uz /= len;
+    /* Build orthonormal frame (right, up, fwd) with fwd = right x up (matches mb_prism_t winding!) */
+    float rx, ry, rz;
+    if (fabsf(uy) < 0.92f) {
+        /* up x (0,1,0) = (-uz, 0, ux) */
+        rx = -uz; ry = 0.0f; rz = ux;
+    } else {
+        /* up x (1,0,0) = (0, uz, -uy) */
+        rx = 0.0f; ry = uz; rz = -uy;
+    }
+    float rl = sqrtf(rx * rx + ry * ry + rz * rz);
+    if (rl < 1e-5f) { rx = 1.0f; ry = 0.0f; rz = 0.0f; }
+    else { rx /= rl; ry /= rl; rz /= rl; }
+    float fx = ry * uz - rz * uy;
+    float fy = rz * ux - rx * uz;
+    float fz = rx * uy - ry * ux;
+
+    if (sides < 3) sides = 3;
+    if (sides > 8) sides = 8;
+    int vb[8], vt[8];
+    for (int i = 0; i < sides; i++) {
+        float ang = (float)i * (6.2831853f / (float)sides);
+        float ca = cosf(ang), sa = sinf(ang);
+        float ox = ca * rx + sa * fx;
+        float oy = ca * ry + sa * fy;
+        float oz = ca * rz + sa * fz;
+        vb[i] = mb_v(b, x0 + ox * r0, y0 + oy * r0, z0 + oz * r0);
+        vt[i] = mb_v(b, x1 + ox * r1, y1 + oy * r1, z1 + oz * r1);
+    }
+    for (int i = 0; i < sides; i++) {
+        int j = (i + 1) % sides;
+        mb_quad_t(b, vb[i], vb[j], vt[j], vt[i], r, g, bl, tex, 32, 64);
+    }
+    if (cap_top && r1 > 0.01f) {
+        int ct = mb_v(b, x1, y1, z1);
+        for (int i = 0; i < sides; i++) {
+            int j = (i + 1) % sides;
+            mb_tri_t(b, vt[i], vt[j], ct, r, g, bl, tex, 0, 0, 32, 0, 16, 16);
+        }
+    }
+}
+
+/* Faceted organic low-poly foliage puff (8-10 tris, sunlit crown top & shaded underside!) */
+static void mb_foliage_puff(mb_t *b, float cx, float cy, float cz, float rx, float ry, float rz,
+                            float yaw, int sides, int r, int g, int bl, uint8_t tex, uint32_t *rng) {
+    if (sides < 4) sides = 4;
+    if (sides > 6) sides = 6;
+    int eq[6];
+    for (int i = 0; i < sides; i++) {
+        float ang = yaw + (float)i * (6.2831853f / (float)sides);
+        float rad_j = rng ? (0.86f + 0.28f * pt_rand01(rng)) : 1.0f;
+        float y_j   = rng ? (pt_rand_sym(rng) * ry * 0.14f) : 0.0f;
+        eq[i] = mb_v(b, cx + cosf(ang) * rx * rad_j, cy + y_j, cz + sinf(ang) * rz * rad_j);
+    }
+    int top = mb_v(b, cx, cy + ry * 1.12f, cz);
+    int bot = mb_v(b, cx, cy - ry * 0.68f, cz);
+    int r_hi = pt_clamp_u8(r + 14), g_hi = pt_clamp_u8(g + 16), b_hi = pt_clamp_u8(bl + 10);
+    int r_lo = pt_clamp_u8(r - 16), g_lo = pt_clamp_u8(g - 18), b_lo = pt_clamp_u8(bl - 12);
+    for (int i = 0; i < sides; i++) {
+        int j = (i + 1) % sides;
+        mb_tri_t(b, eq[i], eq[j], top, r_hi, g_hi, b_hi, tex, 0, 64, 64, 64, 32, 0);
+        mb_tri_t(b, eq[j], eq[i], bot, r_lo, g_lo, b_lo, tex, 0, 64, 64, 64, 32, 0);
+    }
+}
+
+/* Arched low-poly palm frond ribbon blade (2-stage curve + natural droop, 8 tris!) */
+static void mb_palm_frond(mb_t *b, float x0, float y0, float z0, float az, float len, float arch_y,
+                          float droop_y, float wid, int r, int g, int bl, uint8_t tex) {
+    float dx = cosf(az), dz = sinf(az);
+    float px = -dz * wid, pz = dx * wid;
+    float mx = x0 + dx * (len * 0.52f), my = y0 + arch_y, mz = z0 + dz * (len * 0.52f);
+    float tx = x0 + dx * len,           ty = y0 + droop_y, tz = z0 + dz * len;
+    int v_base = mb_v(b, x0, y0, z0);
+    int v_ml   = mb_v(b, mx - px, my - 0.10f, mz - pz);
+    int v_mr   = mb_v(b, mx + px, my - 0.10f, mz + pz);
+    int v_mc   = mb_v(b, mx, my + 0.16f, mz);
+    int v_tip  = mb_v(b, tx, ty, tz);
+    /* Top ridges + underside so frond reads solid from below AND above! */
+    mb_tri_t(b, v_base, v_ml, v_mc, r, g, bl, tex, 0, 64, 32, 32, 64, 32);
+    mb_tri_t(b, v_base, v_mc, v_mr, pt_clamp_u8(r + 12), pt_clamp_u8(g + 14), pt_clamp_u8(bl + 8), tex, 0, 64, 64, 32, 32, 32);
+    mb_tri_t(b, v_ml, v_tip, v_mc, pt_clamp_u8(r - 8), pt_clamp_u8(g - 8), pt_clamp_u8(bl - 6), tex, 32, 32, 64, 0, 64, 32);
+    mb_tri_t(b, v_mc, v_tip, v_mr, r, g, bl, tex, 64, 32, 64, 0, 32, 32);
+    mb_tri_t(b, v_base, v_mc, v_ml, pt_clamp_u8(r - 18), pt_clamp_u8(g - 18), pt_clamp_u8(bl - 12), tex, 0, 64, 64, 32, 32, 32);
+    mb_tri_t(b, v_base, v_mr, v_mc, pt_clamp_u8(r - 18), pt_clamp_u8(g - 18), pt_clamp_u8(bl - 12), tex, 0, 64, 32, 32, 64, 32);
+    mb_tri_t(b, v_ml, v_mc, v_tip, pt_clamp_u8(r - 22), pt_clamp_u8(g - 22), pt_clamp_u8(bl - 14), tex, 32, 32, 64, 32, 64, 0);
+    mb_tri_t(b, v_mc, v_mr, v_tip, pt_clamp_u8(r - 22), pt_clamp_u8(g - 22), pt_clamp_u8(bl - 14), tex, 64, 32, 32, 32, 64, 0);
+}
+
+/* ── 1. WEBER & PENN (1995) PARAMETRIC TREE STRUCT & BUILDER ────────────── */
+static e3d_mesh *mb_finish(mb_t *b, float crease);
+typedef struct {
+    float   trunk_h;        /* Total trunk height (m) */
+    float   base_r;         /* Trunk base radius (m) */
+    float   taper;          /* Top/base radius ratio */
+    float   curve_deg;      /* Total organic trunk curve bend (deg) */
+    float   flare;          /* Root base flare multiplier */
+    uint8_t trunk_segs;     /* Vertical curved segments (3..4) */
+    uint8_t n_branches;     /* Primary limbs / conifer whorls / palm fronds */
+    uint8_t sub_forks;      /* Secondary branch forks per primary limb (0..2) */
+    uint8_t style;          /* 0=Deciduous Oak/Sakura, 1=Conifer Pine, 2=Coastal Palm */
+    float   split_min;      /* Fractional trunk height where lowest branches start */
+    float   down_angle;     /* Branch pitch angle from vertical (deg) */
+    float   rotate_deg;     /* Phyllotaxis azimuth step (golden angle = 137.5 deg) */
+    float   branch_len;     /* Primary limb length ratio relative to trunk_h */
+    float   puff_r;         /* Canopy foliage puff radius */
+    float   puff_flat;      /* Vertical puff squash ratio */
+    uint8_t bark_r, bark_g, bark_b;
+    uint8_t leaf_r, leaf_g, leaf_b;
+    uint8_t leaf_tex;
+} wp_species_t;
+
+static e3d_mesh *build_weber_penn_tree(const wp_species_t *sp, uint32_t seed, bool far_lod) {
+    uint32_t rng = seed ^ 0x51F15EEDu;
+    mb_t b;
+    mb_init(&b, far_lod ? 64 : 260, far_lod ? 96 : 360);
+
+    float bend_az = pt_rand01(&rng) * 6.2831853f;
+    float curve_rad = (sp->curve_deg * (0.65f + 0.70f * pt_rand01(&rng))) * (3.1415926f / 180.0f);
+    float h_scale = 0.90f + 0.22f * pt_rand01(&rng);
+    float total_h = sp->trunk_h * h_scale;
+    int segs = far_lod ? 2 : (int)sp->trunk_segs;
+    int t_sides = far_lod ? 3 : 5;
+
+    float sx[6], sy[6], sz[6], sr[6];
+    sx[0] = 0.0f; sy[0] = -0.18f; sz[0] = 0.0f; sr[0] = sp->base_r * sp->flare;
+    for (int i = 1; i <= segs; i++) {
+        float u = (float)i / (float)segs;
+        float pitch = curve_rad * u * u;
+        float step_l = (total_h / (float)segs);
+        float dx = sinf(pitch) * cosf(bend_az) * step_l;
+        float dy = cosf(pitch) * step_l;
+        float dz = sinf(pitch) * sinf(bend_az) * step_l;
+        sx[i] = sx[i - 1] + dx;
+        sy[i] = sy[i - 1] + dy;
+        sz[i] = sz[i - 1] + dz;
+        sr[i] = sp->base_r * (1.0f - u * (1.0f - sp->taper));
+        mb_tube_seg(&b, sx[i - 1], sy[i - 1], sz[i - 1], sx[i], sy[i], sz[i],
+                    sr[i - 1], sr[i], t_sides, sp->bark_r, sp->bark_g, sp->bark_b, TEX_BARK, (i == segs && sp->style == 2));
+    }
+    /* Root flare knees at base (near LOD, deciduous & pine) */
+    if (!far_lod && sp->style != 2) {
+        for (int k = 0; k < 2; k++) {
+            float ra = bend_az + 1.1f + (float)k * 2.5f + pt_rand_sym(&rng) * 0.4f;
+            float rlen = sp->base_r * 1.95f;
+            mb_tube_seg(&b, 0.0f, 0.42f, 0.0f, cosf(ra) * rlen, -0.15f, sinf(ra) * rlen,
+                        sp->base_r * 0.46f, sp->base_r * 0.16f, 3,
+                        pt_clamp_u8(sp->bark_r - 10), pt_clamp_u8(sp->bark_g - 8), pt_clamp_u8(sp->bark_b - 6), TEX_BARK, false);
+        }
+    }
+
+    if (sp->style == 1) {
+        /* WEBER-PENN CONIFER PINE: whorled downward-sweeping needle tiers + tapered alpine spire! */
+        int tiers = far_lod ? 2 : (int)sp->n_branches;
+        float az0 = pt_rand01(&rng) * 6.2831853f;
+        for (int ti = 0; ti < tiers; ti++) {
+            float u = sp->split_min + ((float)ti / (float)(tiers > 1 ? tiers - 1 : 1)) * (0.86f - sp->split_min);
+            float fidx = u * (float)segs;
+            int s0 = (int)fidx; if (s0 >= segs) s0 = segs - 1;
+            float ft = fidx - (float)s0;
+            float bx = sx[s0] + (sx[s0 + 1] - sx[s0]) * ft;
+            float by = sy[s0] + (sy[s0 + 1] - sy[s0]) * ft;
+            float bz = sz[s0] + (sz[s0 + 1] - sz[s0]) * ft;
+            float tier_r = sp->puff_r * (1.12f - u * 0.62f) * (0.92f + 0.16f * pt_rand01(&rng));
+            float cone_h = total_h * (0.44f - u * 0.10f);
+            int shade = (ti * 10) - 8;
+            int cr = pt_clamp_u8((int)sp->leaf_r + shade);
+            int cg = pt_clamp_u8((int)sp->leaf_g + shade + 4);
+            int cb = pt_clamp_u8((int)sp->leaf_b + shade);
+            float off_a = az0 + (float)ti * (sp->rotate_deg * 0.0174533f);
+            float ox = cosf(off_a) * (0.14f * (1.0f - u));
+            float oz = sinf(off_a) * (0.14f * (1.0f - u));
+            mb_cone_t(&b, bx + ox, by, bz + oz, tier_r, by + cone_h, far_lod ? 4 : 6, cr, cg, cb, sp->leaf_tex);
+            /* Add an organic jutting lower pine bough on near LOD */
+            if (!far_lod && ti == 0) {
+                float ba = off_a + 2.2f;
+                float brx = bx + cosf(ba) * (tier_r * 0.56f);
+                float brz = bz + sinf(ba) * (tier_r * 0.56f);
+                mb_cone_t(&b, brx, by + 0.20f, brz, tier_r * 0.48f, by + cone_h * 0.72f, 5,
+                          pt_clamp_u8(cr - 4), pt_clamp_u8(cg - 4), pt_clamp_u8(cb - 2), sp->leaf_tex);
+            }
+        }
+        /* Top leader spire cone */
+        mb_cone_t(&b, sx[segs], sy[segs] - 0.35f, sz[segs], sp->puff_r * 0.44f, sy[segs] + total_h * 0.36f,
+                  far_lod ? 4 : 5, pt_clamp_u8(sp->leaf_r + 18), pt_clamp_u8(sp->leaf_g + 22), pt_clamp_u8(sp->leaf_b + 14), sp->leaf_tex);
+    } else if (sp->style == 2) {
+        /* WEBER-PENN COASTAL PALM: sweeping curved crown of arched fronds + hanging coconuts! */
+        float top_x = sx[segs], top_y = sy[segs], top_z = sz[segs];
+        int nfr = far_lod ? 4 : (int)sp->n_branches;
+        float az = pt_rand01(&rng) * 6.2831853f;
+        for (int i = 0; i < nfr; i++) {
+            float flen = total_h * sp->branch_len * (0.78f + 0.36f * pt_rand01(&rng));
+            float arch = 0.25f + 0.35f * pt_rand01(&rng);
+            float droop = -0.35f - 0.55f * pt_rand01(&rng);
+            float wid = far_lod ? 0.48f : (0.38f + 0.14f * pt_rand01(&rng));
+            int tint = (int)(pt_rand_sym(&rng) * 12.0f);
+            mb_palm_frond(&b, top_x, top_y, top_z, az, flen, arch, droop, wid,
+                          pt_clamp_u8(sp->leaf_r + tint), pt_clamp_u8(sp->leaf_g + tint), pt_clamp_u8(sp->leaf_b + tint / 2), sp->leaf_tex);
+            az += (6.2831853f / (float)nfr) + pt_rand_sym(&rng) * 0.22f;
+        }
+        if (!far_lod) {
+            for (int c = 0; c < 2; c++) {
+                float ca = bend_az + 0.7f + (float)c * 1.4f;
+                float cx = top_x + cosf(ca) * 0.24f, cz = top_z + sinf(ca) * 0.24f;
+                mb_box(&b, cx - 0.14f, top_y - 0.34f, cz - 0.14f, cx + 0.14f, top_y - 0.06f, cz + 0.14f, 106, 68, 36);
+            }
+        }
+    } else {
+        /* WEBER-PENN DECIDUOUS OAK / CHERRY BLOSSOM: multi-level golden-angle limbs + layered organic puffs! */
+        float az = pt_rand01(&rng) * 6.2831853f;
+        if (far_lod) {
+            /* Ultra-cheap 2-puff organic silhouette (~28 tris total!) */
+            mb_foliage_puff(&b, sx[segs], sy[segs] + sp->puff_r * 0.35f, sz[segs],
+                            sp->puff_r * 1.38f, sp->puff_r * sp->puff_flat * 1.15f, sp->puff_r * 1.30f,
+                            az, 4, sp->leaf_r, sp->leaf_g, sp->leaf_b, sp->leaf_tex, &rng);
+            mb_foliage_puff(&b, sx[segs] + cosf(az) * 0.55f, sy[segs] + sp->puff_r * 0.95f, sz[segs] + sinf(az) * 0.55f,
+                            sp->puff_r * 0.92f, sp->puff_r * sp->puff_flat * 0.85f, sp->puff_r * 0.88f,
+                            az + 0.8f, 4, pt_clamp_u8(sp->leaf_r + 14), pt_clamp_u8(sp->leaf_g + 16), pt_clamp_u8(sp->leaf_b + 10), sp->leaf_tex, &rng);
+        } else {
+            int nb = (int)sp->n_branches;
+            for (int bi = 0; bi < nb; bi++) {
+                float u = sp->split_min + ((float)bi / (float)(nb > 1 ? nb - 1 : 1)) * (0.98f - sp->split_min);
+                float fidx = u * (float)segs;
+                int s0 = (int)fidx; if (s0 >= segs) s0 = segs - 1;
+                float ft = fidx - (float)s0;
+                float bx = sx[s0] + (sx[s0 + 1] - sx[s0]) * ft;
+                float by = sy[s0] + (sy[s0 + 1] - sy[s0]) * ft;
+                float bz = sz[s0] + (sz[s0 + 1] - sz[s0]) * ft;
+                float br0 = (sr[s0] + (sr[s0 + 1] - sr[s0]) * ft) * 0.68f;
+                float down = (sp->down_angle * (0.80f + 0.40f * pt_rand01(&rng)) - u * 14.0f) * (3.1415926f / 180.0f);
+                float blen = total_h * sp->branch_len * (1.12f - u * 0.35f) * (0.85f + 0.30f * pt_rand01(&rng));
+                float ex = bx + sinf(down) * cosf(az) * blen;
+                float ey = by + cosf(down) * blen;
+                float ez = bz + sinf(down) * sinf(az) * blen;
+                mb_tube_seg(&b, bx, by, bz, ex, ey, ez, br0, br0 * 0.48f, 4,
+                            sp->bark_r, sp->bark_g, sp->bark_b, TEX_BARK, false);
+                /* Optional secondary sub-fork on lower limbs */
+                if (sp->sub_forks > 0 && (bi & 1) == 0) {
+                    float fa = az + (bi == 0 ? 0.65f : -0.65f);
+                    float fl = blen * 0.56f;
+                    float fx2 = ex + cosf(fa) * fl * 0.78f;
+                    float fy2 = ey + fl * 0.48f;
+                    float fz2 = ez + sinf(fa) * fl * 0.78f;
+                    mb_tube_seg(&b, (bx + ex) * 0.5f, (by + ey) * 0.5f, (bz + ez) * 0.5f,
+                                fx2, fy2, fz2, br0 * 0.46f, br0 * 0.22f, 3,
+                                sp->bark_r, sp->bark_g, sp->bark_b, TEX_BARK, false);
+                    int tv = (int)(pt_rand_sym(&rng) * 12.0f);
+                    mb_foliage_puff(&b, fx2, fy2 + 0.15f, fz2, sp->puff_r * 0.76f, sp->puff_r * sp->puff_flat * 0.76f,
+                                    sp->puff_r * 0.76f, fa, 4, pt_clamp_u8(sp->leaf_r + tv),
+                                    pt_clamp_u8(sp->leaf_g + tv), pt_clamp_u8(sp->leaf_b + tv / 2), sp->leaf_tex, &rng);
+                }
+                int tv = (int)(pt_rand_sym(&rng) * 14.0f) + (bi * 4 - 6);
+                float pr = sp->puff_r * (0.88f + 0.26f * pt_rand01(&rng));
+                mb_foliage_puff(&b, ex, ey + pr * 0.18f, ez, pr, pr * sp->puff_flat, pr * (0.90f + 0.20f * pt_rand01(&rng)),
+                                az, 5, pt_clamp_u8(sp->leaf_r + tv), pt_clamp_u8(sp->leaf_g + tv),
+                                pt_clamp_u8(sp->leaf_b + tv / 2), sp->leaf_tex, &rng);
+                az += sp->rotate_deg * (3.1415926f / 180.0f) + pt_rand_sym(&rng) * 0.25f;
+            }
+            /* Sunlit central crown cap above trunk apex */
+            mb_foliage_puff(&b, sx[segs], sy[segs] + sp->puff_r * 0.68f, sz[segs],
+                            sp->puff_r * 1.08f, sp->puff_r * sp->puff_flat * 0.92f, sp->puff_r * 1.04f,
+                            az, 5, pt_clamp_u8(sp->leaf_r + 16), pt_clamp_u8(sp->leaf_g + 20),
+                            pt_clamp_u8(sp->leaf_b + 12), sp->leaf_tex, &rng);
+        }
+    }
+    return mb_finish(&b, 28.0f);
+}
+
+/* ── 2. PRUSINKIEWICZ & LINDENMAYER (1990) 3D L-SYSTEM PLANT BUILDER ────── */
+typedef struct {
+    const char *axiom;
+    const char *rule_x;
+    const char *rule_f;
+    uint8_t     iters;
+    float       step_len;
+    float       len_decay;
+    float       base_r;
+    float       r_decay;
+    float       angle_deg;
+    float       puff_r;
+    uint8_t     bark_r, bark_g, bark_b;
+    uint8_t     leaf_r, leaf_g, leaf_b;
+    uint8_t     leaf_tex;
+    bool        with_berries;
+} lsys_plant_t;
+
+typedef struct {
+    float x, y, z;
+    float yaw, pitch; /* yaw in XZ plane, pitch from vertical +Y */
+    float len, rad;
+} lsys_turtle_t;
+
+static e3d_mesh *build_lsystem_plant(const lsys_plant_t *lp, uint32_t seed, bool far_lod) {
+    uint32_t rng = seed ^ 0x15757E31u;
+    char cur[256], nxt[256];
+    snprintf(cur, sizeof(cur), "%s", lp->axiom);
+    int nit = far_lod ? 1 : (int)lp->iters;
+    for (int it = 0; it < nit; it++) {
+        size_t o = 0;
+        for (size_t i = 0; cur[i] && o + 24 < sizeof(nxt); i++) {
+            const char *rep = NULL;
+            if (cur[i] == 'X' && lp->rule_x) rep = lp->rule_x;
+            else if (cur[i] == 'F' && lp->rule_f) rep = lp->rule_f;
+            if (rep) {
+                for (size_t k = 0; rep[k] && o + 2 < sizeof(nxt); k++) nxt[o++] = rep[k];
+            } else {
+                nxt[o++] = cur[i];
+            }
+        }
+        nxt[o] = '\0';
+        memcpy(cur, nxt, o + 1);
+    }
+
+    mb_t b;
+    mb_init(&b, far_lod ? 56 : 260, far_lod ? 84 : 360);
+    lsys_turtle_t stk[12];
+    int sp = 0;
+    lsys_turtle_t t;
+    t.x = 0.0f; t.y = -0.10f; t.z = 0.0f;
+    t.yaw = pt_rand01(&rng) * 6.2831853f;
+    t.pitch = pt_rand_sym(&rng) * 0.14f;
+    t.len = lp->step_len * (0.92f + 0.16f * pt_rand01(&rng));
+    t.rad = lp->base_r;
+    float da = lp->angle_deg * (3.1415926f / 180.0f);
+
+    for (size_t i = 0; cur[i]; i++) {
+        char c = cur[i];
+        if (c == 'F') {
+            float dx = sinf(t.pitch) * cosf(t.yaw) * t.len;
+            float dy = cosf(t.pitch) * t.len;
+            float dz = sinf(t.pitch) * sinf(t.yaw) * t.len;
+            float nx = t.x + dx, ny = t.y + dy, nz = t.z + dz;
+            float nr = t.rad * lp->r_decay;
+            if (t.rad >= 0.06f) {
+                mb_tube_seg(&b, t.x, t.y, t.z, nx, ny, nz, t.rad, nr, far_lod ? 3 : 4,
+                            lp->bark_r, lp->bark_g, lp->bark_b, TEX_BARK, false);
+            }
+            t.x = nx; t.y = ny; t.z = nz;
+            t.len *= lp->len_decay;
+            t.rad = nr;
+        } else if (c == '+') { t.yaw += da * (0.85f + 0.30f * pt_rand01(&rng)); }
+        else if (c == '-')   { t.yaw -= da * (0.85f + 0.30f * pt_rand01(&rng)); }
+        else if (c == '&')   { t.pitch += da * (0.82f + 0.36f * pt_rand01(&rng)); }
+        else if (c == '^')   { t.pitch -= da * (0.82f + 0.36f * pt_rand01(&rng)); }
+        else if (c == '/')   { t.yaw += 2.39996f; /* golden angle 137.5 deg roll! */ }
+        else if (c == '[')   { if (sp < 11) stk[sp++] = t; }
+        else if (c == ']')   { if (sp > 0) t = stk[--sp]; }
+        else if (c == 'L') {
+            int tv = (int)(pt_rand_sym(&rng) * 14.0f);
+            float pr = lp->puff_r * (far_lod ? 1.25f : (0.82f + 0.36f * pt_rand01(&rng)));
+            mb_foliage_puff(&b, t.x, t.y, t.z, pr, pr * 0.72f, pr * (0.88f + 0.24f * pt_rand01(&rng)),
+                            t.yaw, far_lod ? 4 : 5,
+                            pt_clamp_u8(lp->leaf_r + tv), pt_clamp_u8(lp->leaf_g + tv), pt_clamp_u8(lp->leaf_b + tv / 2),
+                            lp->leaf_tex, &rng);
+        } else if (c == 'V') {
+            /* Hanging weeping-willow frond drape descending vertically from branch tip! */
+            float drop = 1.15f + 1.10f * pt_rand01(&rng);
+            float y_bot = t.y - drop;
+            if (y_bot < 0.28f) y_bot = 0.28f;
+            float w = far_lod ? 0.45f : 0.32f;
+            mb_tube_seg(&b, t.x, t.y + 0.15f, t.z, t.x + pt_rand_sym(&rng) * 0.18f, y_bot, t.z + pt_rand_sym(&rng) * 0.18f,
+                        w, w * 0.35f, 3, pt_clamp_u8(lp->leaf_r - 10), pt_clamp_u8(lp->leaf_g - 8),
+                        pt_clamp_u8(lp->leaf_b - 6), lp->leaf_tex, false);
+        } else if (c == 'B' && lp->with_berries && !far_lod) {
+            float bx = t.x + cosf(t.yaw) * (lp->puff_r * 0.72f);
+            float by = t.y + 0.16f + pt_rand01(&rng) * 0.22f;
+            float bz = t.z + sinf(t.yaw) * (lp->puff_r * 0.72f);
+            bool gold = (pt_xorshift(&rng) & 3u) == 0u;
+            mb_box(&b, bx - 0.12f, by - 0.12f, bz - 0.12f, bx + 0.12f, by + 0.12f, bz + 0.12f,
+                   gold ? 250 : 228, gold ? 206 : 48, gold ? 76 : 88);
+        }
+    }
+    return mb_finish(&b, 30.0f);
+}
+
+/* ── 3. RUNIONS, LANE & PRUSINKIEWICZ (2007) SPACE COLONIZATION CROWN ───── */
+/* Grows organic branches toward crown attractors while carving clearance around balconies! */
+static void mb_space_colonization_crown(mb_t *b, float base_y, float crown_r, float crown_h,
+                                        float excl_y, float excl_r, uint32_t seed) {
+    uint32_t rng = seed ^ 0x5C010427u;
+    enum { MAX_ATTR = 44, MAX_NODES = 48 };
+    float ax[MAX_ATTR], ay[MAX_ATTR], az[MAX_ATTR];
+    bool  alive[MAX_ATTR];
+    int na = 0;
+    for (int tries = 0; tries < 220 && na < MAX_ATTR; tries++) {
+        float ang = pt_rand01(&rng) * 6.2831853f;
+        float rad = crown_r * (0.28f + 0.72f * sqrtf(pt_rand01(&rng)));
+        float u   = pt_rand01(&rng);
+        float px  = cosf(ang) * rad;
+        float pz  = sinf(ang) * rad;
+        float py  = base_y + u * crown_h * (1.0f - 0.35f * (rad / crown_r));
+        /* Obstacle exclusion: keep lower apartment balconies & skyway rim clear! */
+        if (py < excl_y && (px * px + pz * pz) < excl_r * excl_r) continue;
+        ax[na] = px; ay[na] = py; az[na] = pz; alive[na] = true;
+        na++;
+    }
+
+    float nx[MAX_NODES], ny[MAX_NODES], nz[MAX_NODES], nrad[MAX_NODES];
+    int   npar[MAX_NODES];
+    bool  nleaf[MAX_NODES];
+    int nn = 0;
+    /* Seed 5 root nodes around the top of the great-tree trunk */
+    nx[nn] = 0.0f; ny[nn] = base_y - 0.6f; nz[nn] = 0.0f; npar[nn] = -1; nleaf[nn] = false; nn++;
+    for (int k = 0; k < 4; k++) {
+        float ka = (float)k * 1.5707963f + 0.35f;
+        nx[nn] = cosf(ka) * 2.6f; ny[nn] = base_y + 0.4f; nz[nn] = sinf(ka) * 2.6f;
+        npar[nn] = 0; nleaf[nn] = false; nn++;
+    }
+
+    const float infl_d2 = 7.4f * 7.4f;
+    const float kill_d2 = 2.6f * 2.6f;
+    const float step_d  = 1.95f;
+    for (int iter = 0; iter < 12 && nn < MAX_NODES; iter++) {
+        float gx[MAX_NODES], gy[MAX_NODES], gz[MAX_NODES];
+        int   cnt[MAX_NODES];
+        for (int i = 0; i < nn; i++) { gx[i] = gy[i] = gz[i] = 0.0f; cnt[i] = 0; }
+        for (int ai = 0; ai < na; ai++) {
+            if (!alive[ai]) continue;
+            int best = -1; float bd2 = infl_d2;
+            for (int ni = 0; ni < nn; ni++) {
+                float dx = ax[ai] - nx[ni], dy = ay[ai] - ny[ni], dz = az[ai] - nz[ni];
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < kill_d2) { alive[ai] = false; best = -1; break; }
+                if (d2 < bd2) { bd2 = d2; best = ni; }
+            }
+            if (best >= 0 && alive[ai]) {
+                float d = sqrtf(bd2);
+                gx[best] += (ax[ai] - nx[best]) / d;
+                gy[best] += (ay[ai] - ny[best]) / d;
+                gz[best] += (az[ai] - nz[best]) / d;
+                cnt[best]++;
+            }
+        }
+        int cur_nn = nn;
+        bool grew = false;
+        for (int ni = 0; ni < cur_nn && nn < MAX_NODES; ni++) {
+            if (cnt[ni] == 0) continue;
+            float l = sqrtf(gx[ni] * gx[ni] + gy[ni] * gy[ni] + gz[ni] * gz[ni]);
+            if (l < 1e-4f) continue;
+            float px = nx[ni] + (gx[ni] / l) * step_d;
+            float py = ny[ni] + (gy[ni] / l) * step_d;
+            float pz = nz[ni] + (gz[ni] / l) * step_d;
+            nx[nn] = px; ny[nn] = py; nz[nn] = pz; npar[nn] = ni; nleaf[nn] = true;
+            nleaf[ni] = false;
+            nn++;
+            grew = true;
+        }
+        if (!grew) break;
+    }
+
+    /* Pipe-model branch radius accumulation from tips back to trunk (Leonardo da Vinci rule!) */
+    for (int i = 0; i < nn; i++) nrad[i] = nleaf[i] ? 0.34f : 0.0f;
+    for (int i = nn - 1; i > 0; i--) {
+        int p = npar[i];
+        if (p >= 0) nrad[p] = sqrtf(nrad[p] * nrad[p] + nrad[i] * nrad[i]);
+    }
+    for (int i = 0; i < nn; i++) {
+        if (nrad[i] < 0.30f) nrad[i] = 0.30f;
+        if (nrad[i] > 1.35f) nrad[i] = 1.35f;
+    }
+
+    /* Emit sculpted organic upper limbs + lush sunlit canopy tufts! */
+    for (int i = 1; i < nn; i++) {
+        int p = npar[i];
+        if (p < 0) continue;
+        mb_tube_seg(b, nx[p], ny[p], nz[p], nx[i], ny[i], nz[i],
+                    nrad[p] * 0.85f, nrad[i] * 0.72f, 4, 114, 80, 50, TEX_TREE_TRUNK, false);
+        if (nleaf[i] || ny[i] > base_y + crown_h * 0.55f) {
+            int tv = (int)(pt_rand_sym(&rng) * 16.0f);
+            float pr = 2.65f + 1.15f * pt_rand01(&rng);
+            mb_foliage_puff(b, nx[i], ny[i] + 0.45f, nz[i], pr, pr * 0.62f, pr * 0.95f,
+                            pt_rand01(&rng) * 6.283f, 5,
+                            pt_clamp_u8(54 + tv), pt_clamp_u8(152 + tv), pt_clamp_u8(68 + tv / 2), TEX_LEAVES, &rng);
+        }
+    }
+}
+
 /* Sculpted chamfered torso that tapers smoothly from waist (rx0, rz0) to chest/shoulders (rx1, rz1) */
 static void mb_taper_torso(mb_t *b, float y0, float y1, float rx0, float rz0, float rx1, float rz1, uint32_t rgb) {
     int r = (int)((rgb >> 16) & 255), g = (int)((rgb >> 8) & 255), bl = (int)(rgb & 255);
@@ -852,7 +1597,7 @@ static void mb_box_rgb(mb_t *b, float x0, float y0, float z0, float x1, float y1
  * pose:  0=Idle, 1=Walk Left Stride, 2=Walk Right Stride, 3=Attack Stage 1 (Windup/LeftJab/BowDraw), 4=Attack Stage 2 (Slash/RightCross/Release)
  * armed: true = weapon raised out in front of player; false = unarmed, arms relaxed down, no weapon! */
 static e3d_mesh *build_rpg_char(int style, int pose, bool armed) {
-    mb_t b; mb_init(&b, 640, 900);
+    mb_t b; mb_init(&b, 1400, 2000);
     bool swing_pose = (pose >= 3);
     bool swing2 = (pose == 4);
     if (swing_pose) armed = true;
@@ -875,207 +1620,39 @@ static e3d_mesh *build_rpg_char(int style, int pose, bool armed) {
         case 12:/* Gideon */       prim = 0x744A94; sec = 0x443652; acc = 0xE6C06A; hair = 0xC8C4BC; break;
     }
 
-    float sc_w = is_bulky ? 1.15f : (is_female ? 0.90f : 1.0f);
-    float y_shoe = 0.18f, y_knee = 0.48f, y_hip = 0.80f, y_shldr = 1.44f, y_head0 = 1.46f, hr = is_female ? 0.20f : 0.22f, y_head1 = y_head0 + 0.41f;
-    uint32_t shoe = dim_rgb(sec, 58);
-
-    /* 1. Articulated Legs (Thigh + Knee + Shin + Boot) / Striding Robe Hem */
-    float stride_l = 0.0f, stride_r = 0.0f, lift_l = 0.0f, lift_r = 0.0f;
-    if (pose == 1)      { stride_l =  0.24f; stride_r = -0.22f; lift_l = 0.05f; }
-    else if (pose == 2) { stride_l = -0.22f; stride_r =  0.24f; lift_r = 0.05f; }
-    else if (pose == 3) { stride_l =  0.16f; stride_r = -0.14f; }
-    else if (pose == 4) { stride_l =  0.22f; stride_r = -0.18f; }
-
-    if (is_robe) {
-        /* Stepping boots peek visibly from beneath the swaying flared robe! */
-        mb_box_rgb(&b, -0.16f + stride_l, lift_l, -0.21f, 0.20f + stride_l, y_shoe + lift_l, -0.05f, shoe);
-        mb_box_rgb(&b, -0.16f + stride_r, lift_r,  0.05f, 0.20f + stride_r, y_shoe + lift_r,  0.21f, shoe);
-        float hem_rx = (pose == 1 || pose == 2) ? 0.38f : 0.34f;
-        mb_taper_torso(&b, y_shoe - 0.01f, y_shoe + 0.12f, hem_rx, 0.36f, 0.32f, 0.34f, acc);
-        mb_taper_torso(&b, y_shoe + 0.12f, y_hip + 0.06f,  0.32f, 0.34f, is_female ? 0.21f : 0.25f, is_female ? 0.24f : 0.27f, prim);
-    } else {
-        float lx = 0.12f * sc_w, lz0 = 0.05f * sc_w, lz1 = 0.21f * sc_w;
-        /* Left articulated leg: upper thigh -> knee -> lower shin -> boot */
-        mb_box_rgb(&b, -lx + stride_l * 0.40f, y_knee, -lz1, lx + stride_l * 0.40f, y_hip + 0.06f, -lz0, sec);
-        mb_box_rgb(&b, -lx + stride_l * 0.85f, y_shoe + lift_l, -lz1, lx + stride_l * 0.85f, y_knee + 0.04f, -lz0, dim_rgb(sec, 90));
-        mb_box_rgb(&b, -lx + stride_l,         lift_l,          -lz1, lx + 0.07f + stride_l, y_shoe + lift_l, -lz0, shoe);
-        /* Right articulated leg: upper thigh -> knee -> lower shin -> boot */
-        mb_box_rgb(&b, -lx + stride_r * 0.40f, y_knee,  lz0, lx + stride_r * 0.40f, y_hip + 0.06f,  lz1, sec);
-        mb_box_rgb(&b, -lx + stride_r * 0.85f, y_shoe + lift_r,  lz0, lx + stride_r * 0.85f, y_knee + 0.04f,  lz1, dim_rgb(sec, 90));
-        mb_box_rgb(&b, -lx + stride_r,         lift_r,           lz0, lx + 0.07f + stride_r, y_shoe + lift_r,  lz1, shoe);
-        if (is_female) {
-            /* Short flared tunic skirt over leggings for Ranger & Mina */
-            mb_taper_torso(&b, y_hip - 0.16f, y_hip + 0.06f, 0.27f, 0.30f, 0.20f, 0.23f, prim);
-        }
-    }
-
-    /* 2. Sculpted Chamfered Torso (V-Tapered Athletic Male vs Hourglass + Defined Chest Female!) */
-    float tx = (is_female ? 0.21f : 0.24f) * sc_w;
-    float tz = (is_female ? 0.26f : 0.30f) * sc_w;
-    if (is_female) {
-        /* Tapered waist (0.18x0.21) widening softly into upper torso (0.21x0.26) */
-        mb_taper_torso(&b, y_hip + 0.02f, y_hip + 0.32f, 0.18f, 0.21f, 0.20f, 0.24f, prim);
-        mb_taper_torso(&b, y_hip + 0.32f, y_shldr,       0.20f, 0.24f, 0.21f, 0.26f, prim);
-        /* Defined beveled anatomical chest contour facing +X (softened corners, cohesive shading!) */
-        mb_chamfer_box_t(&b, 0.14f, y_hip + 0.30f, -0.20f, 0.29f, y_hip + 0.50f, 0.20f, 0.06f,
-                         (int)((dim_rgb(prim, 106) >> 16) & 255), (int)((dim_rgb(prim, 106) >> 8) & 255), (int)(dim_rgb(prim, 106) & 255),
-                         0, 64, 64, false);
-        /* Fitted waist sash + buckle */
-        mb_taper_torso(&b, y_hip, y_hip + 0.09f, 0.20f, 0.23f, 0.19f, 0.22f, acc);
-    } else {
-        /* Athletic V-tapered male torso (narrow waist widening to broad chest & shoulders!) */
-        uint32_t torso_col = (style == 6) ? skin : prim; /* Boxer shows athletic bare/wrapped upper chest or singlet */
-        mb_taper_torso(&b, y_hip + 0.02f, y_shldr, tx * 0.84f, tz * 0.80f, tx * 1.06f, tz * 1.06f, torso_col);
-        if (style == 6) {
-            /* Boxer athletic tank-strap & championship gold belt! */
-            mb_taper_torso(&b, y_hip + 0.08f, y_shldr - 0.02f, tx * 0.88f, tz * 0.65f, tx * 1.08f, tz * 0.72f, prim);
-            mb_taper_torso(&b, y_hip - 0.02f, y_hip + 0.12f,   tx * 0.90f, tz * 0.86f, tx * 0.92f, tz * 0.88f, acc);
-        } else {
-            mb_taper_torso(&b, y_hip, y_hip + 0.10f, tx * 0.88f, tz * 0.85f, tx * 0.90f, tz * 0.87f, acc);
-        }
-        /* Sculpted pectoral / chestplate bevel on front +X */
-        mb_chamfer_box_t(&b, tx * 0.85f, y_hip + 0.34f, -tz * 0.78f, tx * 1.12f, y_shldr - 0.04f, tz * 0.78f, 0.05f,
-                         (int)((dim_rgb(torso_col, 106) >> 16) & 255), (int)((dim_rgb(torso_col, 106) >> 8) & 255), (int)(dim_rgb(torso_col, 106) & 255),
-                         0, 64, 64, false);
-    }
-    mb_box_rgb(&b, tx - 0.01f, y_hip + 0.01f, -0.07f, tx + 0.06f, y_hip + 0.11f, 0.07f, 0xF8DC68); /* belt buckle */
-
-    if (style == 0) { /* Fighter crimson battle cape + beveled shoulder pauldrons */
-        mb_box_rgb(&b, -tx - 0.14f, 0.36f, -tz - 0.04f, -tx, y_shldr, tz + 0.04f, acc);
-        mb_chamfer_box_t(&b, -0.18f, y_shldr - 0.12f, -tz - 0.14f, 0.18f, y_shldr + 0.06f, -tz + 0.02f, 0.05f, 178, 186, 202, 0, 64, 64, false);
-        mb_chamfer_box_t(&b, -0.18f, y_shldr - 0.12f,  tz - 0.02f, 0.18f, y_shldr + 0.06f,  tz + 0.14f, 0.05f, 178, 186, 202, 0, 64, 64, false);
-    } else if (style == 1) { /* Archmage sapphire brooch & gold pauldrons */
-        mb_box_rgb(&b, tx - 0.01f, y_shldr - 0.24f, -0.09f, tx + 0.08f, y_shldr - 0.08f, 0.09f, 0x52C2F6);
-        mb_chamfer_box_t(&b, -0.20f, y_shldr - 0.10f, -tz - 0.14f, 0.20f, y_shldr + 0.05f, -tz + 0.02f, 0.05f, 232, 184, 56, 0, 64, 64, false);
-        mb_chamfer_box_t(&b, -0.20f, y_shldr - 0.10f,  tz - 0.02f, 0.20f, y_shldr + 0.05f,  tz + 0.14f, 0.05f, 232, 184, 56, 0, 64, 64, false);
-    } else if (style == 2) { /* Priestess golden stole */
-        mb_box_rgb(&b, tx + 0.05f, y_shoe + 0.16f, -0.13f, tx + 0.10f, y_shldr - 0.04f, -0.05f, acc);
-        mb_box_rgb(&b, tx + 0.05f, y_shoe + 0.16f,  0.05f, tx + 0.10f, y_shldr - 0.04f,  0.13f, acc);
-    } else if (style == 7) { /* Mina white barista apron */
-        mb_box_rgb(&b, tx + 0.04f, 0.34f, -tz + 0.04f, tx + 0.10f, y_shldr - 0.18f, tz - 0.04f, 0xF4F0E4);
-    } else if (style == 8 || style == 12) { /* Bram / Gideon vest */
-        mb_box_rgb(&b, -tx - 0.02f, y_hip + 0.06f, -tz - 0.02f, tx + 0.05f, y_shldr - 0.02f, -0.07f, 0x6E4424);
-        mb_box_rgb(&b, -tx - 0.02f, y_hip + 0.06f,  0.07f,      tx + 0.05f, y_shldr - 0.02f,  tz + 0.02f, 0x6E4424);
-    }
-
-    /* 3. Articulated Upper Arm + Elbow + Forearm + Hand (Walk Counter-Swing + 2-Stage Class Combat!) */
-    float aw = is_bulky ? 0.15f : (is_female ? 0.10f : 0.12f);
-    uint32_t arm_col = (style == 6) ? skin : dim_rgb(prim, 92);
-    uint32_t fore_col = (style == 6) ? skin : dim_rgb(prim, 82);
+    float sc_w = is_bulky ? 1.07f : 1.0f;
+    float sc_h = is_bulky ? 1.04f : 1.0f;
+    float y_shoe = 0.22f * sc_h, y_hip = 0.92f * sc_h, y_shldr = 1.46f * sc_h;
+    float y_head0 = 1.56f * sc_h, hr = is_female ? 0.135f : 0.145f, y_head1 = 1.88f * sc_h;
+    float tx = (is_female ? 0.16f : 0.19f) * sc_w;
+    float tz = (is_female ? 0.20f : 0.24f) * sc_w;
+    float aw = is_bulky ? 0.11f : (is_female ? 0.08f : 0.09f);
     float arm_sw_l = (pose == 1) ? -0.18f : (pose == 2 ? 0.20f : 0.0f);
     float arm_sw_r = (pose == 1) ?  0.20f : (pose == 2 ? -0.18f : 0.0f);
+    uint32_t shoe = dim_rgb(sec, 58);
 
-    if (style == 6 && armed) {
-        /* BOXER (Armed): Bobbing guard idle -> Alternating LEFT JAB (pose 3) & RIGHT CROSS (pose 4)! */
-        if (pose == 3) {
-            /* LEFT JAB fully extended + golden knockback burst; right glove tight at chin! */
-            mb_box_rgb(&b, 0.06f, y_hip + 0.34f, -tz - aw, 0.80f, y_hip + 0.52f, -tz + 0.04f, arm_col);
-            mb_chamfer_box_t(&b, 0.78f, y_hip + 0.30f, -tz - aw - 0.06f, 1.08f, y_hip + 0.56f, -tz + 0.08f, 0.06f, 216, 46, 54, 0, 64, 64, false);
-            mb_cone_t(&b, 1.20f, y_hip + 0.26f, -tz - 0.02f, 0.24f, y_hip + 0.62f, 6, 255, 224, 72, 0);
-            mb_box_rgb(&b, 0.04f, y_hip + 0.28f, tz, 0.34f, y_shldr - 0.04f, tz + aw, arm_col);
-            mb_chamfer_box_t(&b, 0.28f, y_hip + 0.34f, tz - 0.03f, 0.52f, y_hip + 0.56f, tz + aw + 0.03f, 0.05f, 216, 46, 54, 0, 64, 64, false);
-        } else if (pose == 4) {
-            /* RIGHT CROSS fully extended + golden impact star; left glove tucked at chin! */
-            mb_box_rgb(&b, 0.06f, y_hip + 0.28f, -tz - aw, 0.34f, y_shldr - 0.04f, -tz, arm_col);
-            mb_chamfer_box_t(&b, 0.28f, y_hip + 0.34f, -tz - aw - 0.03f, 0.52f, y_hip + 0.56f, -tz + 0.03f, 0.05f, 216, 46, 54, 0, 64, 64, false);
-            mb_box_rgb(&b, 0.08f, y_hip + 0.34f, tz - 0.04f, 0.80f, y_hip + 0.52f, tz + aw, arm_col);
-            mb_chamfer_box_t(&b, 0.78f, y_hip + 0.30f, tz - 0.08f, 1.08f, y_hip + 0.56f, tz + aw + 0.06f, 0.06f, 216, 46, 54, 0, 64, 64, false);
-            mb_cone_t(&b, 1.20f, y_hip + 0.26f, tz + 0.02f, 0.24f, y_hip + 0.62f, 6, 255, 224, 72, 0);
-        } else {
-            /* Twin-fists-up boxing guard (sways gently during walk!) */
-            mb_box_rgb(&b, -0.02f + arm_sw_l * 0.4f, y_hip + 0.22f, -tz - aw, 0.34f + arm_sw_l * 0.5f, y_shldr - 0.06f, -tz, arm_col);
-            mb_chamfer_box_t(&b, 0.30f + arm_sw_l * 0.5f, y_hip + 0.32f, -tz - aw - 0.02f, 0.54f + arm_sw_l * 0.5f, y_hip + 0.54f, -tz + 0.02f, 0.05f, 216, 46, 54, 0, 64, 64, false);
-            mb_box_rgb(&b,  0.02f + arm_sw_r * 0.4f, y_hip + 0.24f,  tz,      0.40f + arm_sw_r * 0.5f, y_shldr - 0.06f,  tz + aw, arm_col);
-            mb_chamfer_box_t(&b, 0.36f + arm_sw_r * 0.5f, y_hip + 0.34f,  tz - 0.02f,      0.60f + arm_sw_r * 0.5f, y_hip + 0.56f,  tz + aw + 0.02f, 0.05f, 216, 46, 54, 0, 64, 64, false);
-        }
-    } else if (style == 5 && swing_pose) {
-        /* RANGER: Stage 1 (pose 3) = Full Archer Bow Draw; Stage 2 (pose 4) = Crisp Release Follow-Through! */
-        mb_box_rgb(&b, 0.02f, y_hip + 0.38f, -tz - aw, 0.34f, y_shldr - 0.04f, -tz + 0.02f, arm_col);
-        mb_box_rgb(&b, 0.30f, y_hip + 0.36f, -tz - aw, 0.72f, y_hip + 0.50f,   -tz + 0.02f, fore_col);
-        mb_box_rgb(&b, 0.68f, y_hip + 0.36f, -tz - aw, 0.80f, y_hip + 0.49f,   -tz + 0.02f, skin);
-        float rx_draw = swing2 ? -0.24f : -0.10f;
-        mb_box_rgb(&b, rx_draw, y_hip + 0.36f, tz, rx_draw + 0.34f, y_hip + 0.50f, tz + aw, arm_col);
-        mb_box_rgb(&b, rx_draw + 0.28f, y_hip + 0.38f, tz - 0.06f, rx_draw + 0.44f, y_hip + 0.50f, tz + aw, skin);
-    } else if ((style == 1 || style == 2) && swing_pose) {
-        /* ARCHMAGE / PRIESTESS: Stage 1 (pose 3) = Raised Channeling Windup -> Stage 2 (pose 4) = Both Arms Thrust Cast! */
-        if (!swing2) {
-            mb_box_rgb(&b, 0.02f, y_hip + 0.42f, -tz - aw, 0.32f, y_shldr + 0.26f, -tz, arm_col);
-            mb_box_rgb(&b, 0.02f, y_hip + 0.44f,  tz,      0.34f, y_shldr + 0.28f,  tz + aw, arm_col);
-        } else {
-            mb_box_rgb(&b, 0.06f, y_hip + 0.36f, -tz - aw, 0.64f, y_hip + 0.52f, -tz, arm_col);
-            mb_box_rgb(&b, 0.06f, y_hip + 0.36f,  tz,      0.66f, y_hip + 0.52f,  tz + aw, arm_col);
-        }
-    } else if (swing_pose) {
-        /* FIGHTER / PALADIN / GADGETEER: Articulated Left Balance Arm + Stage 1 Overhead Windup -> Stage 2 Forward Slash/Blast! */
-        mb_box_rgb(&b, -0.06f, y_hip + 0.26f, -tz - aw, 0.22f, y_shldr - 0.04f, -tz, arm_col);
-        mb_box_rgb(&b,  0.14f, y_hip + 0.22f, -tz - aw, 0.38f, y_hip + 0.38f,   -tz, skin);
-        if (!swing2) {
-            /* Stage 1: Right shoulder & forearm raised high overhead for windup! */
-            mb_box_rgb(&b, -0.10f, y_shldr - 0.10f, tz, 0.16f, y_shldr + 0.24f, tz + aw, arm_col);
-            mb_box_rgb(&b,  0.04f, y_shldr + 0.18f, tz, 0.30f, y_shldr + 0.40f, tz + aw, fore_col);
-            mb_box_rgb(&b,  0.24f, y_shldr + 0.22f, tz, 0.38f, y_shldr + 0.36f, tz + aw, skin);
-        } else {
-            /* Stage 2: Right arm extended powerfully forward into horizontal slash / recoil! */
-            mb_box_rgb(&b, 0.02f, y_hip + 0.36f, tz - 0.04f, 0.36f, y_shldr - 0.04f, tz + aw, arm_col);
-            mb_box_rgb(&b, 0.32f, y_hip + 0.32f, tz - 0.08f, 0.68f, y_hip + 0.50f,   tz + aw, fore_col);
-            mb_box_rgb(&b, 0.62f, y_hip + 0.32f, tz - 0.08f, 0.76f, y_hip + 0.48f,   tz + aw, skin);
-        }
-    } else {
-        /* Articulated Idle & Walking Arms:
-         * - Unarmed (!armed): relaxed arms hanging down at sides with natural walk counter-swing!
-         * - Armed (armed, hero 0..5): weapon arm raised & angled FORWARD so weapon is held clearly in front! */
-        bool bow_ready = (armed && style == 5);
-        bool r_ready   = (armed && style >= 0 && style <= 4);
-        /* Left arm */
-        if (bow_ready) {
-            /* Ranger holds left arm extended forward aiming Curved Recurve Bow! */
-            mb_box_rgb(&b, 0.02f, y_hip + 0.34f, -tz - aw, 0.34f, y_shldr - 0.04f, -tz + 0.02f, arm_col);
-            mb_box_rgb(&b, 0.28f, y_hip + 0.30f, -tz - aw, 0.64f, y_hip + 0.44f,   -tz + 0.02f, fore_col);
-            mb_box_rgb(&b, 0.60f, y_hip + 0.30f, -tz - aw, 0.72f, y_hip + 0.43f,   -tz + 0.02f, skin);
-        } else {
-            mb_box_rgb(&b, -0.10f + arm_sw_l * 0.45f, y_hip + 0.30f, -tz - aw, 0.12f + arm_sw_l * 0.45f, y_shldr - 0.04f, -tz, arm_col);
-            mb_box_rgb(&b, -0.06f + arm_sw_l,         y_hip + 0.12f, -tz - aw, 0.18f + arm_sw_l,         y_hip + 0.34f,   -tz, fore_col);
-            mb_box_rgb(&b,  0.04f + arm_sw_l,         y_hip + 0.02f, -tz - aw, 0.22f + arm_sw_l,         y_hip + 0.16f,   -tz, skin);
-        }
-        /* Right arm */
-        if (r_ready) {
-            /* Armed sword / staff / wrench arm angled forward holding weapon visibly out in front! */
-            mb_box_rgb(&b, -0.04f + arm_sw_r * 0.3f, y_hip + 0.30f, tz, 0.20f + arm_sw_r * 0.3f, y_shldr - 0.04f, tz + aw, arm_col);
-            mb_box_rgb(&b,  0.14f + arm_sw_r * 0.5f, y_hip + 0.24f, tz, 0.48f + arm_sw_r * 0.5f, y_hip + 0.40f,   tz + aw, fore_col);
-            mb_box_rgb(&b,  0.44f + arm_sw_r * 0.5f, y_hip + 0.24f, tz, 0.56f + arm_sw_r * 0.5f, y_hip + 0.38f,   tz + aw, skin);
-        } else {
-            mb_box_rgb(&b, -0.10f + arm_sw_r * 0.45f, y_hip + 0.30f, tz, 0.12f + arm_sw_r * 0.45f, y_shldr - 0.04f, tz + aw, arm_col);
-            mb_box_rgb(&b, -0.04f + arm_sw_r,         y_hip + 0.12f, tz, 0.22f + arm_sw_r,         y_hip + 0.34f,   tz + aw, fore_col);
-            mb_box_rgb(&b,  0.08f + arm_sw_r,         y_hip + 0.02f, tz, 0.26f + arm_sw_r,         y_hip + 0.16f,   tz + aw, skin);
-        }
+    /* 1-4. Unified Studio-Grade 50/50 Corridor 3D Human Master (Smooth 1,270t Female / 1,170t Male + Stride/Swing!) */
+    sp_mb_append_unified_human(&b, is_female, sc_h, sc_w, pose, armed, is_robe,
+                               prim, sec, acc, skin, hair, shoe);
+
+    /* Modular 3D Class Garment Layers (Flared Short Skirt / Flowing Robe / Fighter Cape / Pauldrons) */
+    if (is_robe) {
+        float hem_rx = (pose == 1 || pose == 2) ? 0.36f : 0.32f;
+        mb_taper_torso(&b, y_shoe + 0.02f, y_shoe + 0.14f, hem_rx, 0.34f, 0.29f, 0.31f, acc);
+        mb_taper_torso(&b, y_shoe + 0.14f, y_hip + 0.16f,  0.29f, 0.31f, is_female ? 0.16f : 0.21f, is_female ? 0.19f : 0.24f, prim);
+    } else if (is_female) {
+        /* Flared short anime skirt over leggings for Ranger & Mina! */
+        mb_taper_torso(&b, y_hip - 0.12f, y_hip + 0.18f, 0.26f, 0.29f, 0.14f, 0.16f, prim);
     }
-
-    /* 4. Chamfered Soft-Edge Head + Expressive 3D Face facing +X (Eyes, Brows, Nose, Mouth, Beard, Ears!) */
-    mb_chamfer_box_t(&b, -hr, y_head0, -hr, hr, y_head1, hr, 0.06f,
-                     (int)((skin >> 16) & 255), (int)((skin >> 8) & 255), (int)(skin & 255), 0, 64, 64, false);
-    /* Ears on left/right sides */
-    mb_box_rgb(&b, -0.04f, y_head0 + 0.14f, -hr - 0.03f, 0.06f, y_head0 + 0.25f, -hr + 0.01f, dim_rgb(skin, 90));
-    mb_box_rgb(&b, -0.04f, y_head0 + 0.14f,  hr - 0.01f, 0.06f, y_head0 + 0.25f,  hr + 0.03f, dim_rgb(skin, 90));
-    /* Crisp Eye Whites (Sclera) + Dark Pupils! */
-    mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.17f, -0.14f, hr + 0.025f, y_head0 + 0.25f, -0.03f, 0xF8FAFC);
-    mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.17f,  0.03f, hr + 0.025f, y_head0 + 0.25f,  0.14f, 0xF8FAFC);
-    mb_box_rgb(&b, hr + 0.015f, y_head0 + 0.18f, -0.105f, hr + 0.042f, y_head0 + 0.24f, -0.048f, 0x181422);
-    mb_box_rgb(&b, hr + 0.015f, y_head0 + 0.18f,  0.048f, hr + 0.042f, y_head0 + 0.24f,  0.105f, 0x181422);
-    /* Expressive Eyebrows matching hair */
-    mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.26f, -0.145f, hr + 0.038f, y_head0 + 0.295f, -0.025f, dim_rgb(hair, 86));
-    mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.26f,  0.025f, hr + 0.038f, y_head0 + 0.295f,  0.145f, dim_rgb(hair, 86));
-    /* Sculpted Nose Bridge */
-    mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.11f, -0.032f, hr + 0.052f, y_head0 + 0.185f,  0.032f, dim_rgb(skin, 88));
-    /* Warm Smile / Mouth + Distinct Facial Hair for Archmage, Bram, Kael & Gideon! */
-    if (style == 1 || style == 12) { /* Archmage & Gideon: distinguished silver/white wizard/innkeeper beard! */
-        mb_box_rgb(&b, hr - 0.01f, y_head0 - 0.10f, -0.12f, hr + 0.052f, y_head0 + 0.10f, 0.12f, hair);
-        mb_box_rgb(&b, hr + 0.02f, y_head0 + 0.06f, -0.06f, hr + 0.060f, y_head0 + 0.09f, 0.06f, 0x8A3E3C);
-    } else if (style == 8 || style == 11) { /* Bram & Kael: trim mustache & goatee */
-        mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.07f, -0.10f, hr + 0.042f, y_head0 + 0.105f, 0.10f, hair);
-        mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.01f, -0.06f, hr + 0.036f, y_head0 + 0.06f,  0.06f, hair);
-    } else {
-        uint32_t lip_col = is_female ? 0xC85A62 : 0x9C504A;
-        mb_box_rgb(&b, hr - 0.01f, y_head0 + 0.055f, -0.075f, hr + 0.034f, y_head0 + 0.095f, 0.075f, lip_col);
+    if (style == 0) { /* Fighter crimson battle cape + beveled shoulder pauldrons */
+        mb_box_rgb(&b, -tx - 0.14f, 0.42f, -tz - 0.02f, -tx, y_shldr, tz + 0.02f, acc);
+        mb_chamfer_box_t(&b, -0.15f, y_shldr - 0.10f, -tz - 0.10f, 0.15f, y_shldr + 0.06f, -tz + 0.02f, 0.04f, 178, 186, 202, 0, 64, 64, false);
+        mb_chamfer_box_t(&b, -0.15f, y_shldr - 0.10f,  tz - 0.02f, 0.15f, y_shldr + 0.06f,  tz + 0.10f, 0.04f, 178, 186, 202, 0, 64, 64, false);
+    } else if (style == 1) { /* Archmage gold pauldrons */
+        mb_chamfer_box_t(&b, -0.16f, y_shldr - 0.08f, -tz - 0.10f, 0.16f, y_shldr + 0.05f, -tz + 0.02f, 0.04f, 232, 184, 56, 0, 64, 64, false);
+        mb_chamfer_box_t(&b, -0.16f, y_shldr - 0.08f,  tz - 0.02f, 0.16f, y_shldr + 0.05f,  tz + 0.10f, 0.04f, 232, 184, 56, 0, 64, 64, false);
+    } else if (style == 1 || style == 12) { /* Archmage & Gideon wizard/innkeeper beard */
+        mb_box_rgb(&b, hr - 0.02f, y_head0 - 0.12f, -0.09f, hr + 0.04f, y_head0 + 0.08f, 0.09f, hair);
     }
 
     /* 5. Class Headgear / Hair (Polygonal Hats & Styled Hair — Open around face!) */
@@ -1096,28 +1673,23 @@ static e3d_mesh *build_rpg_char(int style, int pose, bool armed) {
                          (int)((prim >> 16) & 255), (int)((prim >> 8) & 255), (int)(prim & 255), 0, 64, 64, false);
         mb_box_rgb(&b, -hr - 0.04f, y_head1 - 0.04f, -hr - 0.05f, hr + 0.06f, y_head1 + 0.09f, hr + 0.05f, prim);
         mb_cone_t(&b, -0.16f, y_head1 + 0.04f, 0.0f, 0.20f, y_head1 + 0.26f, 6, 44, 102, 58, 0);
-    } else if (style == 4) { /* Gadgeteer brass goggles + hair */
-        mb_chamfer_box_t(&b, -hr - 0.03f, y_head1 - 0.06f, -hr - 0.03f, hr + 0.03f, y_head1 + 0.08f, hr + 0.03f, 0.05f,
-                         (int)((hair >> 16) & 255), (int)((hair >> 8) & 255), (int)(hair & 255), 0, 64, 64, false);
-        mb_box_rgb(&b, hr - 0.02f,  y_head1 - 0.10f, -0.16f, hr + 0.08f, y_head1 + 0.03f, -0.02f, acc);
-        mb_box_rgb(&b, hr - 0.02f,  y_head1 - 0.10f,  0.02f, hr + 0.08f, y_head1 + 0.03f,  0.16f, acc);
-        mb_box_rgb(&b, hr + 0.06f,  y_head1 - 0.08f, -0.13f, hr + 0.10f, y_head1,         -0.05f, 0x70E0FF);
-        mb_box_rgb(&b, hr + 0.06f,  y_head1 - 0.08f,  0.05f, hr + 0.10f, y_head1,          0.13f, 0x70E0FF);
-    } else if (style == 6) { /* Boxer crimson martial headband + hair */
-        mb_chamfer_box_t(&b, -hr - 0.03f, y_head1 - 0.08f, -hr - 0.03f, hr + 0.03f, y_head1 + 0.07f, hr + 0.03f, 0.05f,
-                         (int)((hair >> 16) & 255), (int)((hair >> 8) & 255), (int)(hair & 255), 0, 64, 64, false);
-        mb_chamfer_box_t(&b, -hr - 0.05f, y_head1 - 0.12f, -hr - 0.05f, hr + 0.05f, y_head1 - 0.02f, hr + 0.05f, 0.04f,
-                         216, 46, 54, 0, 64, 64, false);
-        mb_box_rgb(&b, -hr - 0.24f, y_head1 - 0.24f, -0.08f, -hr - 0.04f, y_head1 - 0.04f, 0.08f, 0xD82E36); /* headband tails */
+    } else if (style == 4) { /* Gadgeteer brass goggles seated cleanly on brow */
+        mb_box_rgb(&b, hr - 0.02f,  y_head1 - 0.14f, -0.11f, hr + 0.06f, y_head1 - 0.05f, -0.02f, acc);
+        mb_box_rgb(&b, hr - 0.02f,  y_head1 - 0.14f,  0.02f, hr + 0.06f, y_head1 - 0.05f,  0.11f, acc);
+        mb_box_rgb(&b, hr + 0.05f,  y_head1 - 0.13f, -0.09f, hr + 0.08f, y_head1 - 0.06f, -0.04f, 0x70E0FF);
+        mb_box_rgb(&b, hr + 0.05f,  y_head1 - 0.13f,  0.04f, hr + 0.08f, y_head1 - 0.06f,  0.09f, 0x70E0FF);
+    } else if (style == 6) { /* Boxer crimson martial headband */
+        mb_prism_t(&b, 0.0f, y_head1 - 0.13f, 0.0f, hr + 0.02f, hr + 0.02f, y_head1 - 0.06f, 8, 216, 46, 54, 0, 64, 64, false, false);
+        mb_box_rgb(&b, -hr - 0.18f, y_head1 - 0.22f, -0.05f, -hr - 0.02f, y_head1 - 0.08f, 0.05f, 0xD82E36);
     } else {
-        mb_chamfer_box_t(&b, -hr - 0.03f, y_head1 - 0.08f, -hr - 0.03f, hr + 0.03f, y_head1 + 0.07f, hr + 0.03f, 0.05f,
-                         (int)((hair >> 16) & 255), (int)((hair >> 8) & 255), (int)(hair & 255), 0, 64, 64, false);
-        mb_box_rgb(&b, -hr - 0.04f, y_head0 + 0.02f, -hr - 0.03f, 0.04f, y_head1, hr + 0.03f, hair);
-        if (is_female && style != 10) { /* Long flowing hair / ponytail for Priestess & Mina */
-            mb_box_rgb(&b, -hr - 0.22f, y_head0 - 0.22f, -0.11f, -hr - 0.04f, y_head0 + 0.22f, 0.11f, hair);
+        /* Real 3D scalp & back hair are already on the unified 50/50 head! Add flowing back hair for females or visor cap for Bram/Rowan */
+        if (is_female && style != 10) {
+            mb_prism_t(&b, -0.07f, y_head0 - 0.26f, 0.0f, 0.14f, 0.15f, y_head1 - 0.08f, 8,
+                       (int)((hair >> 16) & 255), (int)((hair >> 8) & 255), (int)(hair & 255), 0, 64, 64, false, false);
         } else if (style == 8 || style == 9) { /* Cap with front visor */
-            mb_box_rgb(&b, -hr - 0.04f, y_head1 - 0.02f, -hr - 0.04f, hr + 0.04f, y_head1 + 0.14f, hr + 0.04f, acc);
-            mb_box_rgb(&b,  hr - 0.02f, y_head1 - 0.02f, -hr,         hr + 0.24f, y_head1 + 0.04f, hr, dim_rgb(acc, 84));
+            mb_prism_t(&b, 0.0f, y_head1 - 0.05f, 0.0f, hr + 0.02f, hr + 0.02f, y_head1 + 0.06f, 8,
+                       (int)((acc >> 16) & 255), (int)((acc >> 8) & 255), (int)(acc & 255), 0, 64, 64, false, false);
+            mb_box_rgb(&b, hr - 0.02f, y_head1 - 0.06f, -hr * 0.85f, hr + 0.16f, y_head1 - 0.01f, hr * 0.85f, dim_rgb(acc, 84));
         }
     }
 
@@ -1285,21 +1857,29 @@ static e3d_mesh *build_fp_weapon(int style, bool active) {
         mb_box_rgb(&b, -0.04f,  0.02f, -0.035f, 0.84f,  0.10f,  0.035f, 0xECF4FF);/* Nocked arrow shaft */
         mb_box_rgb(&b, -0.12f, -0.02f, -0.055f, 0.06f,  0.14f,  0.055f, 0x62E884);/* Emerald fletching */
         mb_cone_t(&b, 0.86f, 0.06f, 0.0f, 0.075f, 0.22f, 4, 240, 248, 255, 0);     /* Steel broadhead */
-    } else { /* Boxer / Martial Chunky Taped Fist & Forearm (bobbing twin guard!) */
+    } else if (style == 6) { /* Boxer / Martial Chunky Taped Fist & Forearm (bobbing twin guard!) */
         (void)active;
         mb_box_rgb(&b, -0.34f, -0.14f, -0.085f, 0.02f,  0.04f,  0.085f, 0xEAB892); /* Forearm */
         mb_box_rgb(&b, -0.06f, -0.15f, -0.095f, 0.08f,  0.06f,  0.095f, 0xF0EDE6); /* White wrist wrap */
         mb_chamfer_box_t(&b, 0.02f, -0.16f, -0.15f, 0.34f, 0.16f, 0.15f, 0.055f, 214, 46, 54, 0, 64, 64, false); /* Padded fist */
         mb_box_rgb(&b, 0.10f, 0.10f, -0.12f, 0.30f, 0.18f, 0.12f, 0xF46E74); /* Knuckle highlight */
+    } else { /* Witch (style == 7) Enchanted Sapphire-Gold Arcane Wand! */
+        (void)active;
+        mb_prism_t(&b, 0.0f, -0.34f, 0.0f, 0.044f, 0.048f, 0.78f, 6, 54, 42, 74, 0, 64, 64, false, false);
+        mb_box_rgb(&b, -0.075f, 0.30f, -0.075f, 0.075f, 0.38f, 0.075f, 0xF0C240); /* Gold grip ring */
+        mb_box_rgb(&b, -0.095f, 0.72f, -0.095f, 0.095f, 0.84f, 0.095f, 0xF4C848); /* Ornate gold star collar */
+        mb_box_rgb(&b, -0.16f,  0.84f, -0.04f,  0.16f,  0.96f, 0.04f,  0x2E58B8); /* Royal sapphire wing-guard */
+        mb_box_rgb(&b, -0.04f,  0.84f, -0.16f,  0.04f,  0.96f, 0.16f,  0x2E58B8); /* Cross wing-guard */
+        mb_cone_t(&b, 0.0f, 0.88f, 0.0f, 0.15f, 1.28f, 6, 118, 214, 255, 0);      /* Radiant witch crystal spire! */
     }
     return mb_finish(&b, 25.0f);
 }
 
-/* ── 7 Class-Unique 24x24 Full-Color RGB565 Animated Magic & Slash Sprites! ── */
+/* ── 8 Class-Unique 24x24 Full-Color RGB565 Animated Magic & Slash Sprites! ── */
 static void gen_magic_sprites(void) {
     const int S = 24;
     const float C = 11.5f;
-    for (int cls = 0; cls < 7; cls++) {
+    for (int cls = 0; cls < 8; cls++) {
         for (int fr = 0; fr < 2; fr++) {
             uint16_t *px = s_magic_px[cls][fr];
             memset(px, 0, S * S * sizeof(uint16_t));
@@ -1353,7 +1933,7 @@ static void gen_magic_sprites(void) {
                         float swirl = sinf(r * 0.85f - ang * 2.0f + (fr ? 1.57f : 0.0f));
                         if (r < 3.0f) col = sp_rgb565(232, 255, 236);
                         else if (r < 9.8f && swirl > 0.22f) col = (r < 6.4f) ? sp_rgb565(120, 248, 156) : sp_rgb565(72, 204, 126);
-                    } else {
+                    } else if (cls == 6) {
                         /* Boxer: Explosive 8-Spike Crimson-Gold Sonic Punch Star! */
                         float a = ang + (fr ? 0.3927f : 0.0f);
                         float spk = fabsf(cosf(4.0f * a));
@@ -1361,6 +1941,14 @@ static void gen_magic_sprites(void) {
                         if (r < 3.8f) col = sp_rgb565(255, 252, 212);
                         else if (r < lim * 0.72f) col = sp_rgb565(255, 204, 58);
                         else if (r < lim) col = sp_rgb565(232, 64, 58);
+                    } else {
+                        /* Witch: Spinning 5-Point Sapphire-Gold Arcane Starbolt! */
+                        float a = ang + (fr ? 0.6283f : 0.0f);
+                        float spk = fabsf(cosf(2.5f * a));
+                        float lim = 4.0f + 7.2f * spk * spk;
+                        if (r < 3.4f) col = sp_rgb565(255, 248, 186);
+                        else if (r < lim * 0.68f) col = sp_rgb565(118, 210, 255);
+                        else if (r < lim) col = sp_rgb565(52, 92, 218);
                     }
                     px[y * S + x] = col;
                 }
@@ -1479,16 +2067,27 @@ void sp_meshes_init(e3d_t *e) {
     memset(&g_mesh, 0, sizeof(g_mesh));
     gen_textures(e);
 
-    /* Characters: 7 Articulated Fantasy Hero Classes (Armed, Unarmed, Walk Stride, 2-Stage Attacks + FP Viewmodels!) */
-    for (int i = 0; i < 7; i++) {
-        g_mesh.hero_cls[i]        = build_rpg_char(i, 0, true);
-        g_mesh.hero_walk_l[i]     = build_rpg_char(i, 1, true);
-        g_mesh.hero_walk_r[i]     = build_rpg_char(i, 2, true);
-        g_mesh.hero_unarmed[i]    = build_rpg_char(i, 0, false);
-        g_mesh.hero_unarmed_wl[i] = build_rpg_char(i, 1, false);
-        g_mesh.hero_unarmed_wr[i] = build_rpg_char(i, 2, false);
-        g_mesh.hero_swing[i]      = build_rpg_char(i, 3, true);
-        g_mesh.hero_swing2[i]     = build_rpg_char(i, 4, true);
+    /* Characters: 8 Articulated Fantasy Hero Classes (including Pure-Quad Playable Witch!) */
+    for (int i = 0; i < 8; i++) {
+        if (i == CLASS_WITCH) {
+            g_mesh.hero_cls[i]        = sp_build_witch_mesh(1.0f, 0);
+            g_mesh.hero_walk_l[i]     = sp_build_witch_mesh(1.0f, 1);
+            g_mesh.hero_walk_r[i]     = sp_build_witch_mesh(1.0f, 2);
+            g_mesh.hero_unarmed[i]    = sp_build_witch_mesh(1.0f, 0);
+            g_mesh.hero_unarmed_wl[i] = sp_build_witch_mesh(1.0f, 1);
+            g_mesh.hero_unarmed_wr[i] = sp_build_witch_mesh(1.0f, 2);
+            g_mesh.hero_swing[i]      = sp_build_witch_mesh(1.0f, 3);
+            g_mesh.hero_swing2[i]     = sp_build_witch_mesh(1.0f, 4);
+        } else {
+            g_mesh.hero_cls[i]        = build_rpg_char(i, 0, true);
+            g_mesh.hero_walk_l[i]     = build_rpg_char(i, 1, true);
+            g_mesh.hero_walk_r[i]     = build_rpg_char(i, 2, true);
+            g_mesh.hero_unarmed[i]    = build_rpg_char(i, 0, false);
+            g_mesh.hero_unarmed_wl[i] = build_rpg_char(i, 1, false);
+            g_mesh.hero_unarmed_wr[i] = build_rpg_char(i, 2, false);
+            g_mesh.hero_swing[i]      = build_rpg_char(i, 3, true);
+            g_mesh.hero_swing2[i]     = build_rpg_char(i, 4, true);
+        }
         g_mesh.fp_weapon[i]       = build_fp_weapon(i, false);
         g_mesh.fp_weapon_act[i]   = build_fp_weapon(i, true);
     }
@@ -2110,78 +2709,58 @@ void sp_meshes_init(e3d_t *e) {
         g_mesh.portal = mb_finish(&b, 20.0f);
     }
 
-    /* 4-Side Asymmetrical Trees (Oak, Pine, Palm, Cherry, Willow) — Rotating 0/90/180/270 creates 4 distinct silhouettes per mesh! */
+    /* Procedural Parametric Trees (Weber & Penn 1995 + L-Systems 1990) — 4 Organic Variants + Far LOD each! */
     {
-        /* OAK TREE: leaning 2-part trunk + side branch stub + exposed root + 3 staggered uneven canopy lobes */
-        mb_t b; mb_init(&b, 220, 320);
-        mb_prism_t(&b, 0.0f,  0.0f,  0.0f,  0.40f, 0.28f, 1.35f, 6, 114, 74, 42, TEX_BARK, 32, 64, true, true);
-        mb_prism_t(&b, 0.14f, 1.25f,-0.08f, 0.28f, 0.20f, 2.55f, 6, 122, 82, 46, TEX_BARK, 32, 64, true, true);
-        /* Exposed root knee (-Z) & visible side limb (+X) */
-        mb_box_t(&b, -0.18f, 0.0f, -0.78f,  0.16f, 0.34f, -0.22f, 102, 66, 36, TEX_BARK, 32, 32, true);
-        mb_box_t(&b,  0.18f, 1.68f,-0.16f,  0.98f, 2.02f,  0.14f, 112, 74, 42, TEX_BARK, 32, 32, false);
-        /* Primary mid canopy shifted slightly (-X, +Z) */
-        mb_chamfer_box_t(&b, -1.58f, 2.08f, -1.24f,  1.28f, 3.58f, 1.56f, 0.46f, 54, 132, 56, TEX_LEAVES, 96, 64, false);
-        /* High domed crown peak offset to (+X, -Z) */
-        mb_chamfer_box_t(&b, -0.58f, 3.18f, -1.26f,  1.38f, 4.72f, 0.68f, 0.36f, 74, 158, 70, TEX_LEAVES, 64, 64, true);
-        /* Low overhanging bough lobe jutting out (-X, +Z) */
-        mb_chamfer_box_t(&b, -1.82f, 1.72f, -0.12f, -0.32f, 2.94f, 1.48f, 0.32f, 46, 118, 52, TEX_LEAVES, 64, 64, false);
-        g_mesh.tree = mb_finish(&b, 28.0f);
-    }
-    {
-        /* PINE TREE: wind-sculpted offset tiers + leaning spire + low asymmetrical side bough */
-        mb_t b; mb_init(&b, 180, 260);
-        mb_prism_t(&b, 0.0f,  0.0f,  0.0f, 0.32f, 0.22f, 1.55f, 6, 102, 66, 36, TEX_BARK, 32, 64, true, true);
-        mb_box_t(&b, -0.14f, 0.0f, 0.20f, 0.16f, 0.32f, 0.64f, 92, 58, 32, TEX_BARK, 32, 32, true);
-        mb_cone_t(&b, -0.18f, 1.05f,  0.14f, 1.72f, 3.18f, 6, 36,  96, 54, TEX_PINE_NEEDLES);
-        mb_cone_t(&b,  0.18f, 2.28f, -0.12f, 1.32f, 4.48f, 6, 48, 116, 66, TEX_PINE_NEEDLES);
-        mb_cone_t(&b,  0.34f, 3.48f,  0.18f, 0.88f, 5.72f, 6, 64, 138, 80, TEX_PINE_NEEDLES);
-        /* Low overhanging alpine bough on (-X, -Z) side */
-        mb_cone_t(&b, -0.86f, 1.42f, -0.48f, 0.86f, 2.86f, 6, 42, 108, 60, TEX_PINE_NEEDLES);
-        g_mesh.pine = mb_finish(&b, 25.0f);
-    }
-    {
-        /* PALM TREE: sweeping curved trunk + 4 uneven-length staggered fronds + coconut cluster on +X/+Z side */
-        mb_t b; mb_init(&b, 200, 280);
-        mb_prism_t(&b, 0.00f, 0.0f, 0.00f, 0.30f, 0.24f, 1.65f, 6, 138, 98, 56, TEX_BARK, 32, 64, true, true);
-        mb_prism_t(&b, 0.20f, 1.55f, 0.08f, 0.24f, 0.19f, 3.25f, 6, 148, 108, 64, TEX_BARK, 32, 64, true, true);
-        mb_prism_t(&b, 0.48f, 3.15f, 0.16f, 0.19f, 0.15f, 4.72f, 6, 138, 98, 56, TEX_BARK, 32, 64, true, false);
-        /* 4 Distinctly Uneven Fronds (long drooping +X, high arched -Z, medium +Z, short perked -X) */
-        mb_box_t(&b,  0.35f, 4.55f, -0.22f,  2.75f, 4.86f,  0.54f, 64, 158, 60, TEX_LEAVES, 128, 32, false);
-        mb_box_t(&b,  2.25f, 4.10f, -0.14f,  2.98f, 4.62f,  0.46f, 56, 146, 54, TEX_LEAVES, 64, 32, false);
-        mb_box_t(&b,  0.16f, 4.74f, -2.35f,  0.84f, 5.08f,  0.32f, 78, 174, 68, TEX_LEAVES, 32, 128, false);
-        mb_box_t(&b,  0.12f, 4.48f,  0.04f,  0.80f, 4.80f,  2.15f, 70, 166, 62, TEX_LEAVES, 32, 96, false);
-        mb_box_t(&b, -1.48f, 4.64f, -0.20f,  0.56f, 4.94f,  0.48f, 82, 178, 72, TEX_LEAVES, 96, 32, false);
-        /* Pair of coconuts tucked asymmetrically under (+X, +Z) crown */
-        mb_box(&b, 0.56f, 4.28f, 0.24f, 0.84f, 4.56f, 0.52f, 108, 70, 38);
-        mb_box(&b, 0.28f, 4.24f, 0.34f, 0.54f, 4.50f, 0.60f, 96, 60, 32);
-        g_mesh.palm = mb_finish(&b, 25.0f);
-    }
-    {
-        /* CHERRY BLOSSOM / SAKURA: gnarled leaning trunk + bonsai side branch + 3 uneven pink blossom clouds */
-        mb_t b; mb_init(&b, 220, 320);
-        mb_prism_t(&b,  0.00f, 0.0f,  0.00f, 0.38f, 0.28f, 1.30f, 6, 86, 56, 46, TEX_BARK, 32, 64, true, true);
-        mb_prism_t(&b, -0.18f, 1.20f, 0.14f, 0.26f, 0.18f, 2.48f, 6, 92, 62, 50, TEX_BARK, 32, 64, true, true);
-        mb_box_t(&b, -0.04f, 1.56f, 0.04f, 0.96f, 1.88f, 0.42f, 84, 54, 44, TEX_BARK, 32, 32, false);
-        /* 3 Staggered Billowing Blossom Clouds */
-        mb_chamfer_box_t(&b, -1.78f, 2.06f, -1.16f,  1.06f, 3.52f, 1.56f, 0.48f, 242, 152, 184, TEX_BLOSSOM, 96, 64, false);
-        mb_chamfer_box_t(&b, -1.12f, 3.22f, -1.52f,  0.84f, 4.76f, 0.44f, 0.36f, 252, 186, 210, TEX_BLOSSOM, 64, 64, true);
-        mb_chamfer_box_t(&b,  0.22f, 1.68f, -0.34f,  1.86f, 2.86f, 1.18f, 0.34f, 248, 168, 198, TEX_BLOSSOM, 64, 64, false);
-        g_mesh.cherry_tree = mb_finish(&b, 28.0f);
-    }
-    {
-        /* WEEPING WILLOW: leaning trunk + uneven twin crown + 4 different-length hanging vine curtains! */
-        mb_t b; mb_init(&b, 220, 320);
-        mb_prism_t(&b, 0.00f, 0.0f,  0.00f, 0.48f, 0.34f, 1.45f, 6, 94, 70, 46, TEX_BARK, 32, 64, true, true);
-        mb_prism_t(&b, 0.20f, 1.35f,-0.14f, 0.32f, 0.24f, 2.75f, 6, 102, 76, 52, TEX_BARK, 32, 64, true, true);
-        /* Uneven 2-tier canopy */
-        mb_chamfer_box_t(&b, -1.88f, 2.40f, -1.62f,  1.58f, 4.18f, 1.84f, 0.54f, 92, 146, 84, TEX_WILLOW_LEAVES, 96, 64, false);
-        mb_chamfer_box_t(&b, -0.45f, 3.55f, -1.42f,  1.52f, 4.85f, 0.62f, 0.38f, 106, 162, 96, TEX_WILLOW_LEAVES, 64, 64, true);
-        /* 4 Distinct Hanging Vine Drapes (West sweeps ground, East arches high showing trunk, North split left, South low right!) */
-        mb_box_t(&b, -1.96f, 0.35f, -1.40f, -1.52f, 2.55f, 1.55f, 78, 132, 70, TEX_WILLOW_LEAVES, 64, 96, true);
-        mb_box_t(&b,  1.26f, 1.48f, -1.10f,  1.66f, 2.68f, 1.32f, 88, 142, 78, TEX_WILLOW_LEAVES, 64, 48, false);
-        mb_box_t(&b, -1.62f, 0.78f, -1.78f,  0.48f, 2.58f,-1.38f, 84, 138, 74, TEX_WILLOW_LEAVES, 64, 64, true);
-        mb_box_t(&b, -0.48f, 0.56f,  1.50f,  1.58f, 2.52f, 1.92f, 82, 136, 72, TEX_WILLOW_LEAVES, 64, 64, true);
-        g_mesh.willow_tree = mb_finish(&b, 28.0f);
+        static const wp_species_t sp_oak = {
+            .trunk_h = 2.95f, .base_r = 0.34f, .taper = 0.44f, .curve_deg = 16.0f, .flare = 1.26f,
+            .trunk_segs = 3, .n_branches = 4, .sub_forks = 1, .style = 0,
+            .split_min = 0.46f, .down_angle = 52.0f, .rotate_deg = 137.5f, .branch_len = 0.54f,
+            .puff_r = 1.32f, .puff_flat = 0.68f,
+            .bark_r = 116, .bark_g = 76, .bark_b = 44, .leaf_r = 58, .leaf_g = 138, .leaf_b = 58, .leaf_tex = TEX_LEAVES
+        };
+        static const wp_species_t sp_pine = {
+            .trunk_h = 4.65f, .base_r = 0.28f, .taper = 0.28f, .curve_deg = 8.0f, .flare = 1.20f,
+            .trunk_segs = 3, .n_branches = 4, .sub_forks = 0, .style = 1,
+            .split_min = 0.22f, .down_angle = 65.0f, .rotate_deg = 137.5f, .branch_len = 0.40f,
+            .puff_r = 1.65f, .puff_flat = 0.90f,
+            .bark_r = 98, .bark_g = 64, .bark_b = 36, .leaf_r = 44, .leaf_g = 112, .leaf_b = 62, .leaf_tex = TEX_PINE_NEEDLES
+        };
+        static const wp_species_t sp_palm = {
+            .trunk_h = 4.75f, .base_r = 0.27f, .taper = 0.52f, .curve_deg = 22.0f, .flare = 1.18f,
+            .trunk_segs = 4, .n_branches = 6, .sub_forks = 0, .style = 2,
+            .split_min = 0.95f, .down_angle = 72.0f, .rotate_deg = 60.0f, .branch_len = 0.48f,
+            .puff_r = 1.0f, .puff_flat = 0.40f,
+            .bark_r = 142, .bark_g = 102, .bark_b = 58, .leaf_r = 70, .leaf_g = 164, .leaf_b = 62, .leaf_tex = TEX_LEAVES
+        };
+        static const wp_species_t sp_cherry = {
+            .trunk_h = 2.85f, .base_r = 0.32f, .taper = 0.42f, .curve_deg = 22.0f, .flare = 1.24f,
+            .trunk_segs = 3, .n_branches = 4, .sub_forks = 1, .style = 0,
+            .split_min = 0.42f, .down_angle = 62.0f, .rotate_deg = 137.5f, .branch_len = 0.62f,
+            .puff_r = 1.36f, .puff_flat = 0.56f,
+            .bark_r = 88, .bark_g = 58, .bark_b = 48, .leaf_r = 244, .leaf_g = 158, .leaf_b = 190, .leaf_tex = TEX_BLOSSOM
+        };
+        static const lsys_plant_t lp_willow = {
+            .axiom = "F[&X]/[-&X]/[+&X]/[&X]FL",
+            .rule_x = "F[&FV]L[/+FV]",
+            .rule_f = NULL,
+            .iters = 2, .step_len = 1.65f, .len_decay = 0.72f, .base_r = 0.40f, .r_decay = 0.64f,
+            .angle_deg = 46.0f, .puff_r = 1.18f,
+            .bark_r = 96, .bark_g = 72, .bark_b = 48, .leaf_r = 90, .leaf_g = 148, .leaf_b = 82,
+            .leaf_tex = TEX_WILLOW_LEAVES, .with_berries = false
+        };
+        for (int vi = 0; vi < SP_TREE_VARIANTS; vi++) {
+            uint32_t sd = 0x13579BDFu + (uint32_t)vi * 0x2468ACE1u;
+            g_mesh.tree[vi]        = build_weber_penn_tree(&sp_oak,    sd + 11u, false);
+            g_mesh.pine[vi]        = build_weber_penn_tree(&sp_pine,   sd + 23u, false);
+            g_mesh.palm[vi]        = build_weber_penn_tree(&sp_palm,   sd + 37u, false);
+            g_mesh.cherry_tree[vi] = build_weber_penn_tree(&sp_cherry, sd + 53u, false);
+            g_mesh.willow_tree[vi] = build_lsystem_plant(&lp_willow,   sd + 71u, false);
+        }
+        g_mesh.tree_lod        = build_weber_penn_tree(&sp_oak,    0xAAA1u, true);
+        g_mesh.pine_lod        = build_weber_penn_tree(&sp_pine,   0xBBB2u, true);
+        g_mesh.palm_lod        = build_weber_penn_tree(&sp_palm,   0xCCC3u, true);
+        g_mesh.cherry_tree_lod = build_weber_penn_tree(&sp_cherry, 0xDDD4u, true);
+        g_mesh.willow_tree_lod = build_lsystem_plant(&lp_willow,   0xEEE5u, true);
     }
 
     /* Village & Wild Animals (Cat, Dog, Sheep, Chicken, Deer!) */
@@ -2244,27 +2823,26 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b,  0.56f, 1.92f,  0.12f, 0.66f, 2.38f,  0.34f, 212, 194, 162);
         g_mesh.animal_deer = mb_finish(&b, 25.0f);
     }
+    /* Procedural L-System Wild Bushes & Berry Bushes (4 Variants + Far LOD!) */
     {
-        /* 4-Side Asymmetrical PLAIN LEAFY BUSH (No Berries — also shown after foraging a Berry Bush!) */
-        mb_t b; mb_init(&b, 140, 200);
-        mb_chamfer_box_t(&b, -0.92f, 0.0f, -0.78f,  0.54f, 1.06f, 0.58f, 0.26f, 54, 128, 56, TEX_LEAVES, 64, 64, true);
-        mb_chamfer_box_t(&b, -0.06f, 0.0f, -0.86f,  0.88f, 1.34f, 0.14f, 0.22f, 68, 148, 66, TEX_LEAVES, 64, 64, true);
-        mb_chamfer_box_t(&b, -0.62f, 0.0f,  0.12f,  0.66f, 0.68f, 0.96f, 0.20f, 48, 118, 52, TEX_LEAVES, 64, 48, true);
-        g_mesh.bush = mb_finish(&b, 30.0f);
-    }
-    {
-        /* 4-Side Asymmetrical WILD BERRY BUSH (Plump Crimson & Bright Golden Berry Clusters — press ACT [A] to pick!) */
-        mb_t b; mb_init(&b, 200, 290);
-        mb_chamfer_box_t(&b, -0.92f, 0.0f, -0.78f,  0.54f, 1.06f, 0.58f, 0.26f, 50, 122, 54, TEX_LEAVES, 64, 64, true);
-        mb_chamfer_box_t(&b, -0.06f, 0.0f, -0.86f,  0.88f, 1.34f, 0.14f, 0.22f, 62, 142, 62, TEX_LEAVES, 64, 64, true);
-        mb_chamfer_box_t(&b, -0.62f, 0.0f,  0.12f,  0.66f, 0.68f, 0.96f, 0.20f, 46, 114, 50, TEX_LEAVES, 64, 48, true);
-        /* Distinct raised wild berry clusters on multiple flanks (easy to spot by shape & bright contrast!) */
-        mb_box(&b,  0.50f, 0.60f,  0.12f,  0.76f, 0.86f,  0.38f, 224,  48,  86);
-        mb_box(&b,  0.22f, 1.18f, -0.46f,  0.48f, 1.44f, -0.20f, 250, 204,  76);
-        mb_box(&b, -0.84f, 0.72f, -0.22f, -0.58f, 0.98f,  0.04f, 232,  56,  92);
-        mb_box(&b, -0.26f, 0.56f,  0.76f,  0.02f, 0.82f,  1.02f, 252, 214,  88);
-        mb_box(&b, -0.34f, 0.98f, -0.68f, -0.08f, 1.24f, -0.42f, 224,  48,  86);
-        g_mesh.bush_berries = mb_finish(&b, 30.0f);
+        static const lsys_plant_t lp_bush = {
+            .axiom = "[&FLB]/[&FLB]/[&FLB]FL",
+            .rule_x = NULL,
+            .rule_f = "F[+&L]",
+            .iters = 1, .step_len = 0.58f, .len_decay = 0.72f, .base_r = 0.08f, .r_decay = 0.65f,
+            .angle_deg = 52.0f, .puff_r = 0.56f,
+            .bark_r = 96, .bark_g = 66, .bark_b = 40, .leaf_r = 56, .leaf_g = 136, .leaf_b = 58,
+            .leaf_tex = TEX_LEAVES, .with_berries = false
+        };
+        lsys_plant_t lp_berry = lp_bush;
+        lp_berry.with_berries = true;
+        lp_berry.leaf_r = 50; lp_berry.leaf_g = 126; lp_berry.leaf_b = 54;
+        for (int vi = 0; vi < SP_TREE_VARIANTS; vi++) {
+            uint32_t sd = 0x77112233u + (uint32_t)vi * 0x19283746u;
+            g_mesh.bush[vi]         = build_lsystem_plant(&lp_bush,  sd, false);
+            g_mesh.bush_berries[vi] = build_lsystem_plant(&lp_berry, sd, false);
+        }
+        g_mesh.bush_lod = build_lsystem_plant(&lp_bush, 0x9988u, true);
     }
     /* Small Seafoa Antidote Herb Plant (Distinct emerald star leaves + bright pale-cyan blossom!) */
     {
@@ -2417,150 +2995,17 @@ void sp_meshes_init(e3d_t *e) {
         }
     }
 
-    /* 3D Textured Merfolk Family (Iridescent Scaled Tail & Armor!) */
-    for (int mf = 0; mf < 4; mf++) {
-        bool is_fem = (mf == 1);
-        float sc = (mf == 3) ? 1.72f : (mf == 2 ? 1.38f : 1.02f);
-        int sr = (mf == 3) ? 198 : (mf == 2 ? 212 : (mf == 1 ? 76 : 64));
-        int sg = (mf == 3) ?  78 : (mf == 2 ? 178 : (mf == 1 ? 198 : 168));
-        int sb = (mf == 3) ?  88 : (mf == 2 ?  66 : (mf == 1 ? 172 : 226));
-        int tr = (mf == 3) ? 168 : (mf == 2 ?  64 : (mf == 1 ? 52 : 46));
-        int tg = (mf == 3) ?  58 : (mf == 2 ? 156 : (mf == 1 ? 162 : 126));
-        int tb = (mf == 3) ?  72 : (mf == 2 ? 102 : (mf == 1 ? 142 : 196));
-        mb_t b; mb_init(&b, 420, 580);
-        /* Sweeping Textured Scaled Fish Tail + Lower Tail + Forked Tail Fluke! */
-        mb_box_t(&b, -0.26f*sc, 0.42f*sc, -0.24f*sc,  0.26f*sc, 0.94f*sc, 0.24f*sc, tr, tg, tb, TEX_MERFOLK_SCALE, 64, 64, false);
-        mb_box_t(&b, -0.58f*sc, 0.14f*sc, -0.20f*sc,  0.06f*sc, 0.52f*sc, 0.20f*sc, tr, tg, tb, TEX_MERFOLK_SCALE, 64, 64, false);
-        mb_box_t(&b, -0.96f*sc, 0.04f*sc, -0.44f*sc, -0.52f*sc, 0.24f*sc, -0.06f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 32, 32, false);
-        mb_box_t(&b, -0.96f*sc, 0.04f*sc,  0.06f*sc, -0.52f*sc, 0.24f*sc,  0.44f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 32, 32, false);
-        /* Side Hip Fins (Textured scales) */
-        mb_box_t(&b, -0.08f*sc, 0.58f*sc, -0.42f*sc,  0.10f*sc, 0.88f*sc, -0.24f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 32, 32, false);
-        mb_box_t(&b, -0.08f*sc, 0.58f*sc,  0.24f*sc,  0.10f*sc, 0.88f*sc,  0.42f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 32, 32, false);
-        /* Torso (Textured scaly Merman vs Sculpted shell-top Merwoman!) */
-        if (is_fem) {
-            mb_box_t(&b, -0.20f*sc, 0.94f*sc, -0.24f*sc, 0.20f*sc, 1.56f*sc, 0.24f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 48, 48, false);
-            mb_box(&b,  0.14f*sc, 1.24f*sc, -0.22f*sc, 0.30f*sc, 1.44f*sc, 0.22f*sc, 242, 186, 132); /* Shell top */
-        } else {
-            mb_box_t(&b, -0.26f*sc, 0.94f*sc, -0.34f*sc, 0.26f*sc, 1.66f*sc, 0.34f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 64, 64, false);
-            mb_box(&b, -0.22f*sc, 1.48f*sc, -0.48f*sc, 0.22f*sc, 1.74f*sc, -0.24f*sc, 232, 198, 126);
-            mb_box(&b, -0.22f*sc, 1.48f*sc,  0.24f*sc, 0.22f*sc, 1.74f*sc,  0.48f*sc, 232, 198, 126);
-        }
-        /* Shell Belt */
-        mb_box(&b, -0.28f*sc, 0.88f*sc, -0.32f*sc, 0.28f*sc, 1.00f*sc, 0.32f*sc, 236, 196, 108);
-        /* Arms */
-        mb_box_t(&b, -0.14f*sc, 1.06f*sc, -0.50f*sc, 0.24f*sc, 1.52f*sc, -0.30f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 32, 32, false);
-        mb_box_t(&b, -0.14f*sc, 1.06f*sc,  0.30f*sc, 0.34f*sc, 1.52f*sc,  0.50f*sc, sr, sg, sb, TEX_MERFOLK_SCALE, 32, 32, false);
-        /* Head + Expressive Merfolk Face (Eyes, Pupils, Brow, Nose, Lips/Jaw, Cheek Gill-Fins!) */
-        mb_box(&b, -0.22f*sc, 1.62f*sc, -0.22f*sc, 0.24f*sc, 2.08f*sc, 0.22f*sc, sr + 14, sg + 14, sb + 12);
-        /* Cheek Ear-Fins */
-        mb_box(&b, -0.12f*sc, 1.74f*sc, -0.36f*sc, 0.08f*sc, 1.98f*sc, -0.21f*sc, tr, tg + 22, tb + 22);
-        mb_box(&b, -0.12f*sc, 1.74f*sc,  0.21f*sc, 0.08f*sc, 1.98f*sc,  0.36f*sc, tr, tg + 22, tb + 22);
-        /* Glowing Aquatic Eye Whites + Dark Pupils + Brow Ridges */
-        mb_box(&b, 0.22f*sc, 1.81f*sc, -0.16f*sc, 0.265f*sc, 1.91f*sc, -0.04f*sc, 224, 252, 255);
-        mb_box(&b, 0.22f*sc, 1.81f*sc,  0.04f*sc, 0.265f*sc, 1.91f*sc,  0.16f*sc, 224, 252, 255);
-        mb_box(&b, 0.25f*sc, 1.825f*sc, -0.125f*sc, 0.285f*sc, 1.895f*sc, -0.065f*sc, 18, 32, 54);
-        mb_box(&b, 0.25f*sc, 1.825f*sc,  0.065f*sc, 0.285f*sc, 1.895f*sc,  0.125f*sc, 18, 32, 54);
-        mb_box(&b, 0.22f*sc, 1.92f*sc, -0.17f*sc, 0.275f*sc, 1.96f*sc, -0.03f*sc, tr, tg, tb);
-        mb_box(&b, 0.22f*sc, 1.92f*sc,  0.03f*sc, 0.275f*sc, 1.96f*sc,  0.17f*sc, tr, tg, tb);
-        /* Sculpted Nose + Mouth (Coral lips on Merwoman, fierce grimace on Merman/Boss!) */
-        mb_box(&b, 0.22f*sc, 1.75f*sc, -0.035f*sc, 0.29f*sc, 1.82f*sc, 0.035f*sc, sr, sg, sb);
-        if (is_fem) {
-            mb_box(&b, 0.22f*sc, 1.67f*sc, -0.075f*sc, 0.275f*sc, 1.72f*sc, 0.075f*sc, 218, 102, 114);
-        } else {
-            mb_box(&b, 0.22f*sc, 1.67f*sc, -0.10f*sc, 0.275f*sc, 1.725f*sc, 0.10f*sc, 34, 42, 62);
-            mb_box(&b, 0.25f*sc, 1.68f*sc, -0.075f*sc, 0.285f*sc, 1.71f*sc, -0.045f*sc, 240, 246, 255); /* fang */
-            mb_box(&b, 0.25f*sc, 1.68f*sc,  0.045f*sc, 0.285f*sc, 1.71f*sc,  0.075f*sc, 240, 246, 255);
-        }
-        if (is_fem) {
-            mb_box(&b, -0.44f*sc, 1.24f*sc, -0.26f*sc, -0.14f*sc, 2.12f*sc, 0.26f*sc, 38, 138, 168);
-            mb_box(&b, -0.24f*sc, 1.98f*sc, -0.25f*sc,  0.22f*sc, 2.18f*sc, 0.25f*sc, 44, 152, 182);
-            mb_box(&b, 0.38f*sc, 0.96f*sc, 0.24f*sc, 0.56f*sc, 1.96f*sc, 0.38f*sc, 224, 104, 86);
-            mb_box(&b, 0.24f*sc, 1.38f*sc, 0.28f*sc, 0.72f*sc, 1.46f*sc, 0.36f*sc, 238, 246, 255);
-        } else {
-            mb_box(&b, -0.34f*sc, 2.00f*sc, -0.06f*sc, 0.16f*sc, 2.42f*sc, 0.06f*sc, mf >= 2 ? 248 : 228, mf >= 2 ? 202 : 98, mf >= 2 ? 64 : 78);
-            mb_box(&b, 0.34f*sc, 0.42f*sc, 0.36f*sc, 0.48f*sc, 2.48f*sc, 0.50f*sc, 146, 98, 56);
-            mb_box(&b, 0.30f*sc, 2.38f*sc, 0.20f*sc, 0.52f*sc, 2.84f*sc, 0.66f*sc, mf == 2 ? 244 : 232, mf == 2 ? 196 : 96, mf == 2 ? 68 : 74);
-            mb_box(&b, 0.08f*sc, 1.00f*sc, -0.62f*sc, 0.34f*sc, 1.56f*sc, -0.44f*sc, 232, 206, 144);
-        }
-        e3d_mesh *mm = mb_finish(&b, 35.0f);
-        if (mf == 0) g_mesh.merman = mm;
-        else if (mf == 1) g_mesh.merwoman = mm;
-        else if (mf == 2) g_mesh.merfolk_mb = mm;
-        else g_mesh.merfolk_boss = mm;
-    }
+    /* 3D Pure-Quad Merfolk Family (Sculpted Scales, Fin Ears, Shell Armor & Forked Tail Fluke!) */
+    g_mesh.merman       = sp_build_mer_m_mesh(1.02f, 0);
+    g_mesh.merwoman     = sp_build_mer_f_mesh(1.02f, 0);
+    g_mesh.merfolk_mb   = sp_build_mer_m_mesh(1.38f, 0);
+    g_mesh.merfolk_boss = sp_build_mer_f_mesh(1.68f, 0);
 
-    /* 3D Desert Lamia (Snake People with Sculpted Reptilian LIZARD FACES!)
-     * Coiled diamondback serpent tail + Cobra Hood + Protruding Lizard Snout, Slit Eyes, Fangs & Forked Tongue! */
-    for (int lm = 0; lm < 4; lm++) {
-        bool is_fem = (lm == 1 || lm == 3);
-        float sc = (lm == 3) ? 1.72f : (lm == 2 ? 1.38f : 1.02f);
-        int sr = (lm == 3) ? 216 : (lm == 2 ? 186 : 204);
-        int sg = (lm == 3) ? 168 : (lm == 2 ? 148 : 164);
-        int sb = (lm == 3) ?  96 : (lm == 2 ?  82 : 108);
-        mb_t b; mb_init(&b, 440, 620);
-        /* Sinuous S-Curved Coiled Serpent Tail (Textured with TEX_LAMIA_SCALE!) */
-        mb_box_t(&b, -0.26f*sc, 0.36f*sc, -0.26f*sc,  0.26f*sc, 0.94f*sc,  0.26f*sc, 210, 174, 92, TEX_LAMIA_SCALE, 64, 64, false);
-        mb_box_t(&b, -0.68f*sc, 0.08f*sc, -0.42f*sc, -0.02f*sc, 0.44f*sc,  0.14f*sc, 204, 166, 86, TEX_LAMIA_SCALE, 64, 48, false);
-        mb_box_t(&b, -1.16f*sc, 0.02f*sc, -0.10f*sc, -0.54f*sc, 0.28f*sc,  0.34f*sc, 194, 152, 78, TEX_LAMIA_SCALE, 64, 32, false);
-        mb_box(&b,   -1.46f*sc, 0.04f*sc,  0.04f*sc, -1.12f*sc, 0.18f*sc,  0.22f*sc, 236, 210, 124);
-        /* Golden Desert Sash & Waist Scale Ring */
-        mb_box(&b,   -0.28f*sc, 0.88f*sc, -0.32f*sc,  0.28f*sc, 1.02f*sc,  0.32f*sc, 238, 192, 62);
-        /* Upper Torso (Textured scaly desert serpent body!) */
-        if (is_fem) {
-            mb_box_t(&b, -0.20f*sc, 0.98f*sc, -0.24f*sc, 0.20f*sc, 1.58f*sc, 0.24f*sc, sr, sg, sb, TEX_LAMIA_SCALE, 48, 48, false);
-            mb_box(&b,  0.14f*sc, 1.24f*sc, -0.22f*sc, 0.30f*sc, 1.44f*sc, 0.22f*sc, 238, 190, 62);
-        } else {
-            mb_box_t(&b, -0.26f*sc, 0.98f*sc, -0.34f*sc, 0.26f*sc, 1.66f*sc, 0.34f*sc, sr, sg, sb, TEX_LAMIA_SCALE, 48, 48, false);
-            mb_box(&b, -0.22f*sc, 1.48f*sc, -0.48f*sc, 0.22f*sc, 1.74f*sc, -0.24f*sc, 238, 188, 56);
-            mb_box(&b, -0.22f*sc, 1.48f*sc,  0.24f*sc, 0.22f*sc, 1.74f*sc,  0.48f*sc, 238, 188, 56);
-        }
-        /* Flared Cobra Hood Behind Neck & Shoulders */
-        mb_box_t(&b, -0.30f*sc, 1.44f*sc, -0.48f*sc, -0.14f*sc, 2.18f*sc,  0.48f*sc, 212, 168, 72, TEX_LAMIA_SCALE, 48, 48, false);
-        mb_box(&b,   -0.28f*sc, 1.56f*sc, -0.42f*sc, -0.12f*sc, 2.10f*sc,  0.42f*sc, 188, 66, 44);
-        /* Arms */
-        mb_box_t(&b, -0.14f*sc, 1.06f*sc, -0.50f*sc, 0.24f*sc, 1.52f*sc, -0.30f*sc, sr, sg, sb, TEX_LAMIA_SCALE, 32, 32, false);
-        mb_box_t(&b, -0.14f*sc, 1.06f*sc,  0.30f*sc, 0.34f*sc, 1.52f*sc,  0.50f*sc, sr, sg, sb, TEX_LAMIA_SCALE, 32, 32, false);
-        /* ── SCULPTED REPTILIAN LIZARD FACE (Snout, Jaw, Vertical-Slit Eyes, Nostrils, Fangs & Forked Tongue!) ── */
-        /* Scaly Reptilian Cranium */
-        mb_box_t(&b, -0.22f*sc, 1.66f*sc, -0.23f*sc, 0.20f*sc, 2.08f*sc, 0.23f*sc, sr, sg, sb, TEX_LAMIA_SCALE, 48, 48, false);
-        /* Protruding Tapered Lizard Upper Snout / Muzzle extending cleanly forward (+X)! */
-        mb_box_t(&b,  0.16f*sc, 1.76f*sc, -0.17f*sc, 0.44f*sc, 1.94f*sc, 0.17f*sc, sr + 10, sg + 8, sb, TEX_LAMIA_SCALE, 48, 32, false);
-        mb_box_t(&b,  0.36f*sc, 1.77f*sc, -0.13f*sc, 0.52f*sc, 1.90f*sc, 0.13f*sc, sr + 12, sg + 10, sb, TEX_LAMIA_SCALE, 32, 32, false);
-        /* Dark Nostril Slits on Snout Tip */
-        mb_box(&b,    0.44f*sc, 1.84f*sc, -0.11f*sc, 0.53f*sc, 1.89f*sc, -0.05f*sc, 38, 28, 18);
-        mb_box(&b,    0.44f*sc, 1.84f*sc,  0.05f*sc, 0.53f*sc, 1.89f*sc,  0.11f*sc, 38, 28, 18);
-        /* Lower Lizard Jaw slightly parted + Dark Maw + Twin White Viper Fangs! */
-        mb_box(&b,    0.16f*sc, 1.70f*sc, -0.13f*sc, 0.42f*sc, 1.77f*sc, 0.13f*sc, 78, 22, 26); /* Open maw */
-        mb_box_t(&b,  0.14f*sc, 1.62f*sc, -0.15f*sc, 0.46f*sc, 1.71f*sc, 0.15f*sc, sr - 12, sg - 10, sb - 8, TEX_LAMIA_SCALE, 32, 24, false);
-        mb_box(&b,    0.36f*sc, 1.71f*sc, -0.11f*sc, 0.43f*sc, 1.78f*sc, -0.07f*sc, 250, 248, 236); /* Left fang */
-        mb_box(&b,    0.36f*sc, 1.71f*sc,  0.07f*sc, 0.43f*sc, 1.78f*sc,  0.11f*sc, 250, 248, 236); /* Right fang */
-        /* Flicking Forked Crimson Lizard Tongue! */
-        mb_box(&b,    0.44f*sc, 1.72f*sc, -0.025f*sc, 0.58f*sc, 1.755f*sc, 0.025f*sc, 228, 42, 56);
-        mb_box(&b,    0.56f*sc, 1.71f*sc, -0.075f*sc, 0.65f*sc, 1.745f*sc, -0.025f*sc, 228, 42, 56);
-        mb_box(&b,    0.56f*sc, 1.71f*sc,  0.025f*sc, 0.65f*sc, 1.745f*sc,  0.075f*sc, 228, 42, 56);
-        /* Heavy Scaly Lizard Brow Ridges + Glowing Golden-Amber Eyes with Vertical Black Reptile Slit Pupils! */
-        mb_box(&b,    0.08f*sc, 1.98f*sc, -0.25f*sc, 0.30f*sc, 2.05f*sc, -0.06f*sc, 132, 98, 44);
-        mb_box(&b,    0.08f*sc, 1.98f*sc,  0.06f*sc, 0.30f*sc, 2.05f*sc,  0.25f*sc, 132, 98, 44);
-        mb_box(&b,    0.16f*sc, 1.88f*sc, -0.24f*sc, 0.29f*sc, 1.99f*sc, -0.10f*sc, 255, 224, 52); /* Left yellow eye */
-        mb_box(&b,    0.16f*sc, 1.88f*sc,  0.10f*sc, 0.29f*sc, 1.99f*sc,  0.24f*sc, 255, 224, 52); /* Right yellow eye */
-        mb_box(&b,    0.26f*sc, 1.89f*sc, -0.19f*sc, 0.31f*sc, 1.98f*sc, -0.15f*sc, 16, 14, 18);   /* Vertical slit pupil */
-        mb_box(&b,    0.26f*sc, 1.89f*sc,  0.15f*sc, 0.31f*sc, 1.98f*sc,  0.19f*sc, 16, 14, 18);   /* Vertical slit pupil */
-        /* Golden Sun-Serpent Head Crest / Crown */
-        mb_box(&b,   -0.24f*sc, 2.06f*sc, -0.24f*sc, 0.22f*sc, 2.22f*sc, 0.24f*sc, 244, 198, 56);
-        if (lm == 1) {
-            mb_box(&b, 0.38f*sc, 0.96f*sc, 0.24f*sc, 0.56f*sc, 1.96f*sc, 0.38f*sc, 226, 178, 72);
-            mb_box(&b, 0.24f*sc, 1.38f*sc, 0.28f*sc, 0.74f*sc, 1.46f*sc, 0.36f*sc, 168, 255, 84);
-        } else {
-            mb_box(&b, 0.32f*sc, 0.96f*sc, 0.36f*sc, 0.50f*sc, 2.48f*sc, 0.50f*sc, 228, 232, 240);
-            mb_box(&b, 0.28f*sc, 2.24f*sc, 0.34f*sc, 0.74f*sc, 2.66f*sc, 0.52f*sc, 248, 206, 72);
-            mb_box(&b, 0.08f*sc, 1.00f*sc, -0.62f*sc, 0.34f*sc, 1.56f*sc, -0.44f*sc, 214, 162, 62);
-        }
-        e3d_mesh *lm_m = mb_finish(&b, 35.0f);
-        if (lm == 0) g_mesh.lamia_m = lm_m;
-        else if (lm == 1) g_mesh.lamia_f = lm_m;
-        else if (lm == 2) g_mesh.lamia_mb = lm_m;
-        else g_mesh.lamia_boss = lm_m;
-    }
+    /* 3D Pure-Quad Desert Lamia Family (Sculpted Coiled Serpent Tail, Cobra Hood & Golden Circlet!) */
+    g_mesh.lamia_m      = sp_build_lamia_m_mesh(1.02f, 0);
+    g_mesh.lamia_f      = sp_build_lamia_f_mesh(1.02f, 0);
+    g_mesh.lamia_mb     = sp_build_lamia_m_mesh(1.38f, 0);
+    g_mesh.lamia_boss   = sp_build_lamia_f_mesh(1.68f, 0);
 
     /* 3D Arrow, Magic Bolt, Spider Venom Spit & Bone-Quake Shockwave Ring */
     {
@@ -2823,11 +3268,14 @@ void sp_meshes_init(e3d_t *e) {
 
     /* ── Solid 6m Stone Ring Curtain Wall with Crenellated Battlements! ── */
     {
-        mb_t b; mb_init(&b, 160, 240);
-        /* Thick battered stone curtain wall body (6.2m wide x 1.8m thick x 4.6m tall) */
-        mb_box_t(&b, -3.10f, -0.40f, -0.92f, 3.10f, 4.55f, 0.92f, 112, 112, 124, TEX_CASTLE_WALL, 64, 64, true);
-        /* Overhanging stone parapet walkway ledge */
-        mb_box_t(&b, -3.12f, 4.45f, -1.08f, 3.12f, 4.78f, 1.08f, 92, 94, 106, TEX_STONE_WALL, 64, 16, true);
+        mb_t b; mb_init(&b, 260, 380);
+        /* 4 subdivided 1.55m bays so even wide stretched walls stay crisp with zero texture warping! */
+        for (int s = 0; s < 4; s++) {
+            float sx0 = -3.10f + (float)s * 1.55f;
+            float sx1 = sx0 + 1.55f;
+            mb_box_t(&b, sx0, -0.40f, -0.92f, sx1, 4.55f, 0.92f, 112, 112, 124, TEX_CASTLE_WALL, 32, 64, true);
+            mb_box_t(&b, sx0,  4.45f, -1.08f, sx1, 4.78f, 1.08f,  92,  94, 106, TEX_STONE_WALL,  32, 16, true);
+        }
         /* Crenellated Battlements (4 merlons on front & back parapet with crisp embrasure gaps!) */
         for (int m = 0; m < 4; m++) {
             float x0 = -2.85f + (float)m * 1.56f;
@@ -2835,7 +3283,7 @@ void sp_meshes_init(e3d_t *e) {
             mb_box_t(&b, x0, 4.78f,  0.66f, x1, 5.55f,  1.06f, 118, 118, 130, TEX_CASTLE_WALL, 32, 32, true);
             mb_box_t(&b, x0, 4.78f, -1.06f, x1, 5.55f, -0.66f, 118, 118, 130, TEX_CASTLE_WALL, 32, 32, true);
         }
-        g_mesh.castle_wall = mb_finish(&b, 20.0f);
+        g_mesh.castle_wall = mb_finish(&b, 85.0f);
     }
 
     /* ── Massive Square Corner Castle Tower with 4-Sided Battlements & Crimson Banner! ── */
@@ -3115,134 +3563,155 @@ void sp_meshes_init(e3d_t *e) {
      * Riveted Victorian Brick, Verdigris Copper Roofs, Brass Gears, Amber Portholes & Steam Vents!
      * ══════════════════════════════════════════════════════════════════════════ */
     /* Helper lambda-style block builder via local static helper? Inline clean blocks! */
-        /* 1. Steampunk Cottage (Warm Victorian Brick & Brass Townhome w/ Verdigris Copper Roof & Mullioned Windows!) */
+        /* 1. Steampunk Cottage (Stone Plinth, Brick & Brass Cornice Collar, Copper Roof, Flanged Steam Stack!) */
     {
-        mb_t b; mb_init(&b, 220, 320);
-        mb_box_t(&b, -2.55f, 0.0f, -2.25f, 2.55f, 3.15f, 2.25f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
-        mb_roof_t(&b, -2.85f, 3.10f, -2.55f, 2.85f, 5.25f, 2.55f, 216, 238, 232, TEX_SP_COPPER);
-        /* Brass archway door (+Z) + 2 mullioned arched windows */
-        mb_box_t(&b, -0.78f, 0.0f, 2.22f, 0.78f, 2.15f, 2.38f, 228, 204, 152, TEX_SP_BRASS, 32, 48, true);
-        mb_box(&b, -0.58f, 0.0f, 2.36f, 0.58f, 1.96f, 2.42f, 64, 42, 28);
-        mb_box_t(&b, -2.05f, 1.25f, 2.24f, -1.20f, 2.20f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b,  1.20f, 1.25f, 2.24f,  2.05f, 2.20f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        /* Roof Brass Steam Vent Chimney */
-        mb_box_t(&b, 1.45f, 3.80f, -1.15f, 2.05f, 6.15f, -0.55f, 228, 206, 156, TEX_SP_BRASS, 32, 64, true);
-        mb_box(&b, 1.32f, 5.95f, -1.28f, 2.18f, 6.28f, -0.42f, 232, 182, 74);
+        mb_t b; mb_init(&b, 260, 380);
+        mb_box_t(&b, -2.68f, -0.35f, -2.38f, 2.68f, 0.36f, 2.38f, 112, 110, 118, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -2.55f,  0.36f, -2.25f, 2.55f, 3.15f, 2.25f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -2.72f,  3.02f, -2.40f, 2.72f, 3.30f, 2.40f, 224, 198, 146, TEX_SP_BRASS, 96, 16, false); /* Cornice collar */
+        mb_roof_t(&b, -2.85f, 3.24f, -2.55f, 2.85f, 5.32f, 2.55f, 216, 238, 232, TEX_SP_COPPER);
+        /* Crisp 64x64 Double Riveted Brass Vault Door (+Z) + Arched Windows */
+        mb_box_t(&b, -0.86f, 0.36f, 2.22f, 0.86f, 2.28f, 2.42f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box_t(&b, -2.08f, 1.32f, 2.24f, -1.16f, 2.34f, 2.38f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.16f, 1.32f, 2.24f,  2.08f, 2.34f, 2.38f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        /* Cylindrical Flanged Brass Steam Stack + Exhaust Cowl */
+        mb_prism_t(&b, 1.65f, 3.80f, -0.85f, 0.36f, 0.30f, 6.05f, 6, 224, 200, 148, TEX_SP_BRASS, 32, 64, true, false);
+        mb_prism_t(&b, 1.65f, 5.75f, -0.85f, 0.48f, 0.44f, 6.22f, 6, 232, 182, 74, 0, 16, 16, false, false);
         g_mesh.sp_cottage = mb_finish(&b, 20.0f);
     }
 
-    /* 2. Steampunk Coastal Manor (Copper-Domed Brass & Brick Residence w/ Covered Brass Porch!) */
+    /* 2. Steampunk Coastal Manor (Octagonal Copper Cupola Dome + Brass Porch Columns & Finial!) */
     {
-        mb_t b; mb_init(&b, 240, 340);
-        mb_box_t(&b, -2.95f, 0.0f, -2.45f, 2.95f, 0.42f, 3.35f, 126, 124, 132, TEX_STONE_WALL, 64, 16, true);
-        mb_box_t(&b, -2.85f, 0.42f, -2.35f, 2.85f, 3.65f, 2.25f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
-        mb_box_t(&b, -3.15f, 3.55f, -2.65f, 3.15f, 4.10f, 3.45f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
-        /* Steampunk Copper Barrel Dome Crown */
-        mb_box_t(&b, -2.25f, 4.10f, -1.75f, 2.25f, 5.35f, 1.75f, 216, 238, 232, TEX_SP_COPPER, 64, 48, true);
-        mb_box_t(&b, -1.15f, 5.35f, -0.85f, 1.15f, 6.05f, 0.85f, 228, 204, 154, TEX_SP_BRASS, 32, 32, true);
-        /* Brass porch columns + brass door + mullioned windows */
-        mb_box(&b, -2.80f, 0.42f, 3.00f, -2.52f, 3.55f, 3.28f, 206, 156, 58);
-        mb_box(&b,  2.52f, 0.42f, 3.00f,  2.80f, 3.55f, 3.28f, 206, 156, 58);
-        mb_box_t(&b, -0.78f, 0.42f, 2.22f, 0.78f, 2.45f, 2.38f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
-        mb_box_t(&b, -2.20f, 1.55f, 2.24f, -1.25f, 2.55f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b,  1.25f, 1.55f, 2.24f,  2.20f, 2.55f, 2.36f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_t b; mb_init(&b, 280, 400);
+        mb_box_t(&b, -3.02f, -0.35f, -2.52f, 3.02f, 0.44f, 3.38f, 118, 116, 124, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -2.85f,  0.44f, -2.35f, 2.85f, 3.65f, 2.25f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -3.15f,  3.55f, -2.65f, 3.15f, 4.10f, 3.45f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
+        /* True Octagonal Verdigris Copper Cupola Dome + Brass Lantern Finial */
+        mb_prism_t(&b, 0.0f, 4.10f, -0.05f, 2.35f, 2.10f, 5.15f, 8, 216, 238, 232, TEX_SP_COPPER, 64, 32, true, false);
+        mb_cone_t(&b,  0.0f, 5.15f, -0.05f, 2.22f, 6.65f, 8, 216, 238, 232, TEX_SP_COPPER);
+        mb_prism_t(&b, 0.0f, 6.55f, -0.05f, 0.34f, 0.14f, 7.35f, 6, 232, 184, 72, 0, 16, 16, true, false);
+        /* Hexagonal brass porch columns + brass door + crisp 64x64 windows */
+        mb_prism_t(&b, -2.65f, 0.44f, 3.12f, 0.22f, 0.18f, 3.55f, 6, 212, 162, 62, 0, 16, 32, true, true);
+        mb_prism_t(&b,  2.65f, 0.44f, 3.12f, 0.22f, 0.18f, 3.55f, 6, 212, 162, 62, 0, 16, 32, true, true);
+        mb_box_t(&b, -0.86f, 0.44f, 2.22f, 0.86f, 2.48f, 2.42f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box_t(&b, -2.22f, 1.55f, 2.24f, -1.24f, 2.62f, 2.38f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.24f, 1.55f, 2.24f,  2.22f, 2.62f, 2.38f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_house_coastal = mb_finish(&b, 20.0f);
     }
 
-    /* 3. Steampunk Clockwork Chalet (Tall Brick & Burnished Brass Workshop-House w/ Gable Clockface!) */
+    /* 3. Steampunk Clockwork Chalet (Brick & Riveted Brass Workshop-House w/ Flanged Smokestack & 64x64 Clock!) */
     {
-        mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -2.85f, 0.00f, -2.55f, 2.85f, 2.25f, 2.55f, 238, 224, 214, TEX_SP_BRICK, 96, 48, true);
-        mb_box_t(&b, -3.02f, 2.25f, -2.68f, 3.02f, 3.95f, 2.68f, 228, 206, 158, TEX_SP_BRASS, 96, 48, true);
-        mb_roof_t(&b, -3.35f, 3.90f, -2.98f, 3.35f, 6.45f, 2.98f, 216, 238, 232, TEX_SP_COPPER);
-        /* Tall Industrial Smokestack + Gable Clockface + Door + Mullioned Windows */
-        mb_box_t(&b, -3.55f, 0.00f, -0.85f, -2.75f, 7.15f, 0.55f, 88, 90, 98, TEX_CASTLE_WALL, 32, 96, true);
-        mb_box(&b, -3.68f, 6.85f, -0.98f, -2.62f, 7.30f, 0.68f, 224, 172, 68);
-        mb_box_t(&b, -0.78f, 0.00f, 2.52f, 0.78f, 2.12f, 2.68f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
-        mb_box_t(&b, -2.25f, 2.60f, 2.66f, -1.25f, 3.55f, 2.78f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b,  1.25f, 2.60f, 2.66f,  2.25f, 3.55f, 2.78f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b, -0.58f, 4.35f, 2.68f,  0.58f, 5.45f, 2.82f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_t b; mb_init(&b, 280, 400);
+        mb_box_t(&b, -2.98f, -0.35f, -2.68f, 2.98f, 0.36f, 2.68f, 114, 112, 120, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -2.85f,  0.36f, -2.55f, 2.85f, 2.32f, 2.55f, 238, 224, 214, TEX_SP_BRICK, 96, 48, true);
+        mb_box_t(&b, -3.05f,  2.32f, -2.72f, 3.05f, 4.02f, 2.72f, 228, 206, 158, TEX_SP_BRASS, 96, 48, true);
+        mb_roof_t(&b, -3.38f, 3.96f, -3.02f, 3.38f, 6.52f, 3.02f, 216, 238, 232, TEX_SP_COPPER);
+        /* Cylindrical Iron Smokestack w/ Flanged Brass Collar Rings + Single 64x64 Gable Clockface */
+        mb_prism_t(&b, -3.22f, -0.20f, -0.15f, 0.56f, 0.42f, 7.25f, 6, 86, 88, 98, TEX_CASTLE_WALL, 32, 96, true, false);
+        mb_prism_t(&b, -3.22f,  6.78f, -0.15f, 0.62f, 0.58f, 7.28f, 6, 224, 172, 68, 0, 16, 16, false, false);
+        mb_prism_t(&b, -3.22f,  3.85f, -0.15f, 0.64f, 0.64f, 4.18f, 6, 212, 162, 62, 0, 16, 16, false, false);
+        mb_box_t(&b, -0.84f, 0.36f, 2.52f, 0.84f, 2.22f, 2.72f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box_t(&b, -2.28f, 2.66f, 2.70f, -1.24f, 3.64f, 2.82f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.24f, 2.66f, 2.70f,  2.28f, 3.64f, 2.82f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b, -0.62f, 4.42f, 2.70f,  0.62f, 5.66f, 2.84f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
         g_mesh.sp_house_chalet = mb_finish(&b, 20.0f);
     }
 
-    /* 4. Steampunk Coffee Shop ("The Brass Kettle" — Rooftop Brass Espresso Boiler + Copper Awning!) */
+    /* 4. Steampunk Coffee Shop ("The Brass Kettle" — Octagonal Rooftop Brass Espresso Boiler + Copper Awning!) */
     {
-        mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -3.40f, 0.0f, -2.60f, 3.40f, 3.65f, 2.60f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
-        mb_box_t(&b, -3.65f, 3.60f, -2.85f, 3.65f, 4.35f, 2.85f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
-        /* Giant Rooftop Burnished Brass Steam-Kettle Tank & Chimney! */
-        mb_box_t(&b, -1.65f, 4.35f, -1.25f, 1.65f, 6.25f, 1.25f, 232, 210, 160, TEX_SP_BRASS, 64, 48, true);
-        mb_box(&b, -0.42f, 6.25f, -0.42f, 0.42f, 7.25f, 0.42f, 74, 148, 134);
-        /* Copper Awning + Warm Mullioned Cafe Windows + Door */
-        mb_box_t(&b, -3.55f, 2.45f, 2.60f, 3.55f, 2.88f, 3.75f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
-        mb_box_t(&b, -0.82f, 0.0f, 2.58f, 0.82f, 2.25f, 2.74f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
-        mb_box_t(&b, -2.85f, 1.15f, 2.60f, -1.35f, 2.25f, 2.72f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b,  1.35f, 1.15f, 2.60f,  2.85f, 2.25f, 2.72f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_t b; mb_init(&b, 300, 420);
+        mb_box_t(&b, -3.52f, -0.35f, -2.72f, 3.52f, 0.36f, 2.72f, 114, 112, 120, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -3.40f,  0.36f, -2.60f, 3.40f, 3.72f, 2.60f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -3.68f,  3.66f, -2.88f, 3.68f, 4.38f, 2.88f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
+        /* Cylindrical Octagonal Rooftop Brass Espresso Boiler + Pressure Ring + Copper Dome Cap! */
+        mb_prism_t(&b, 0.0f, 4.38f, 0.0f, 1.62f, 1.56f, 6.25f, 8, 232, 210, 160, TEX_SP_BRASS, 64, 48, true, false);
+        mb_prism_t(&b, 0.0f, 5.18f, 0.0f, 1.72f, 1.72f, 5.45f, 8, 72, 150, 134, 0, 16, 16, false, false);
+        mb_cone_t(&b,  0.0f, 6.25f, 0.0f, 1.68f, 7.25f, 8, 216, 238, 232, TEX_SP_COPPER);
+        mb_prism_t(&b, 0.0f, 7.10f, 0.0f, 0.32f, 0.28f, 7.85f, 6, 224, 174, 68, 0, 16, 16, true, false);
+        /* Sloped Copper Awning + Warm 64x64 Cafe Windows + Door */
+        mb_box_t(&b, -3.55f, 2.48f, 2.60f, 3.55f, 2.90f, 3.75f, 216, 238, 232, TEX_SP_COPPER, 96, 32, false);
+        mb_box_t(&b, -0.88f, 0.36f, 2.58f, 0.88f, 2.34f, 2.78f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box_t(&b, -2.88f, 1.18f, 2.60f, -1.34f, 2.34f, 2.74f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.34f, 1.18f, 2.60f,  2.88f, 2.34f, 2.74f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_coffee_shop = mb_finish(&b, 20.0f);
     }
 
-    /* 5. Steampunk General Shop ("Cogsworth & Co. Emporium" — Clean Brick/Brass + Sleek Clock Medallion!) */
+    /* 5. Steampunk General Shop ("Cogsworth & Co. Emporium" — Brick/Brass Cornice + Crisp 64x64 Clock Medallion!) */
     {
-        mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -3.55f, 0.0f, -2.65f, 3.55f, 3.85f, 2.65f, 236, 222, 212, TEX_SP_BRICK, 96, 64, true);
-        mb_roof_t(&b, -3.85f, 3.80f, -2.95f, 3.85f, 5.85f, 2.95f, 216, 238, 232, TEX_SP_COPPER);
-        /* Clean Brass Gable Medallion Signboard (de-cluttered!) */
-        mb_box_t(&b, -0.95f, 4.15f, 2.62f, 0.95f, 5.75f, 2.84f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        mb_box_t(&b, -0.85f, 0.0f, 2.62f, 0.85f, 2.35f, 2.78f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
-        mb_box_t(&b, -3.05f, 1.10f, 2.64f, -1.45f, 2.45f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b,  1.45f, 1.10f, 2.64f,  3.05f, 2.45f, 2.76f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_t b; mb_init(&b, 280, 380);
+        mb_box_t(&b, -3.68f, -0.35f, -2.78f, 3.68f, 0.36f, 2.78f, 114, 112, 120, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -3.55f,  0.36f, -2.65f, 3.55f, 3.88f, 2.65f, 236, 222, 212, TEX_SP_BRICK, 96, 64, true);
+        mb_box_t(&b, -3.72f,  3.70f, -2.82f, 3.72f, 4.02f, 2.82f, 224, 198, 148, TEX_SP_BRASS, 96, 16, false);
+        mb_roof_t(&b, -3.88f, 3.96f, -2.98f, 3.88f, 6.02f, 2.98f, 216, 238, 232, TEX_SP_COPPER);
+        /* Crisp Single 64x64 Brass Gable Clock Medallion + Door + 64x64 Shopfront Windows */
+        mb_box_t(&b, -0.95f, 4.22f, 2.62f, 0.95f, 5.88f, 2.86f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -0.90f, 0.36f, 2.62f, 0.90f, 2.42f, 2.82f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box_t(&b, -3.08f, 1.12f, 2.64f, -1.44f, 2.50f, 2.78f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  1.44f, 1.12f, 2.64f,  3.08f, 2.50f, 2.78f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_gen_shop = mb_finish(&b, 20.0f);
     }
 
-    /* 6. Steampunk 2-Story Inn ("The Copper Boiler Inn" — Twin Chimneys + Warm Mullioned Windows!) */
+    /* 6. Steampunk 2-Story Inn ("The Copper Boiler Inn" — Twin Flanged Smokestacks + Brass Belt Collar!) */
     {
-        mb_t b; mb_init(&b, 280, 380);
-        mb_box_t(&b, -4.15f, 0.0f, -3.15f, 4.15f, 3.15f, 3.15f, 238, 224, 214, TEX_SP_BRICK, 128, 64, true);
-        mb_box_t(&b, -4.32f, 3.15f, -3.32f, 4.32f, 5.65f, 3.32f, 228, 206, 158, TEX_SP_BRASS, 128, 48, true);
-        mb_roof_t(&b, -4.60f, 5.60f, -3.60f, 4.60f, 7.85f, 3.60f, 216, 238, 232, TEX_SP_COPPER);
-        /* Twin Brass Boiler Smokestacks */
-        mb_box_t(&b, -3.45f, 6.20f, -1.25f, -2.75f, 8.65f, -0.55f, 228, 206, 158, TEX_SP_BRASS, 32, 64, true);
-        mb_box_t(&b,  2.75f, 6.20f, -1.25f,  3.45f, 8.65f, -0.55f, 228, 206, 158, TEX_SP_BRASS, 32, 64, true);
-        /* Mullioned Inn Windows & Archway Door */
-        mb_box_t(&b, -0.95f, 0.0f, 3.12f, 0.95f, 2.45f, 3.30f, 228, 206, 158, TEX_SP_BRASS, 32, 48, true);
+        mb_t b; mb_init(&b, 320, 440);
+        mb_box_t(&b, -4.28f, -0.35f, -3.28f, 4.28f, 0.38f, 3.28f, 114, 112, 120, TEX_STONE_WALL, 96, 16, true);
+        mb_box_t(&b, -4.15f,  0.38f, -3.15f, 4.15f, 3.20f, 3.15f, 238, 224, 214, TEX_SP_BRICK, 128, 64, true);
+        mb_box_t(&b, -4.38f,  3.08f, -3.38f, 4.38f, 3.40f, 3.38f, 224, 180, 78, 0, 16, 16, false); /* Brass belt collar */
+        mb_box_t(&b, -4.32f,  3.32f, -3.32f, 4.32f, 5.72f, 3.32f, 228, 206, 158, TEX_SP_BRASS, 128, 48, true);
+        mb_roof_t(&b, -4.62f, 5.66f, -3.62f, 4.62f, 7.95f, 3.62f, 216, 238, 232, TEX_SP_COPPER);
+        /* Twin Cylindrical Flanged Brass Boiler Smokestacks */
+        mb_prism_t(&b, -3.10f, 6.20f, -0.90f, 0.42f, 0.34f, 8.75f, 6, 228, 206, 158, TEX_SP_BRASS, 32, 64, true, false);
+        mb_prism_t(&b, -3.10f, 8.45f, -0.90f, 0.52f, 0.48f, 8.88f, 6, 228, 178, 70, 0, 16, 16, false, false);
+        mb_prism_t(&b,  3.10f, 6.20f, -0.90f, 0.42f, 0.34f, 8.75f, 6, 228, 206, 158, TEX_SP_BRASS, 32, 64, true, false);
+        mb_prism_t(&b,  3.10f, 8.45f, -0.90f, 0.52f, 0.48f, 8.88f, 6, 228, 178, 70, 0, 16, 16, false, false);
+        /* Crisp 64x64 Mullioned Inn Windows & Archway Door */
+        mb_box_t(&b, -1.00f, 0.38f, 3.12f, 1.00f, 2.56f, 3.34f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
         for (int wx = -1; wx <= 1; wx += 2) {
-            mb_box_t(&b, (float)wx * 2.65f - 0.65f, 1.25f, 3.14f, (float)wx * 2.65f + 0.65f, 2.35f, 3.26f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-            mb_box_t(&b, (float)wx * 2.65f - 0.65f, 3.85f, 3.30f, (float)wx * 2.65f + 0.65f, 4.95f, 3.42f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b, (float)wx * 2.65f - 0.65f, 1.32f, 3.14f, (float)wx * 2.65f + 0.65f, 2.44f, 3.28f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+            mb_box_t(&b, (float)wx * 2.65f - 0.65f, 3.92f, 3.30f, (float)wx * 2.65f + 0.65f, 5.04f, 3.44f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         }
-        mb_box_t(&b, -0.65f, 3.85f, 3.30f, 0.65f, 4.95f, 3.42f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b, -0.65f, 3.92f, 3.30f, 0.65f, 5.04f, 3.44f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_inn_ext = mb_finish(&b, 20.0f);
     }
 
-    /* 7. Steampunk Forge & Steam Foundry (Heavy Iron-Clad Furnace + Colossal Brass Stack!) */
+    /* 7. Steampunk Forge & Steam Foundry (Heavy Iron Furnace + Cylindrical Flanged Blast Stack!) */
     {
-        mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -3.55f, 0.0f, -2.85f, 3.55f, 3.95f, 2.85f, 108, 102, 108, TEX_CASTLE_WALL, 96, 64, true);
-        mb_roof_t(&b, -3.85f, 3.90f, -3.15f, 3.85f, 5.95f, 3.15f, 228, 204, 154, TEX_SP_BRASS);
-        /* Colossal Steampunk Furnace Boiler Tower on Left */
-        mb_box_t(&b, -4.55f, 0.0f, -1.65f, -3.25f, 7.65f, 1.45f, 224, 208, 198, TEX_SP_BRICK, 48, 96, true);
-        mb_box(&b, -4.70f, 7.35f, -1.78f, -3.10f, 7.85f, 1.58f, 224, 174, 68);
-        mb_box(&b, -4.62f, 0.75f, -0.75f, -4.46f, 2.05f, 0.75f, 255, 134, 42); /* Roaring firebox glow! */
-        mb_box_t(&b, -0.95f, 0.0f, 2.82f, 0.95f, 2.55f, 3.00f, 228, 206, 158, TEX_SP_BRASS, 32, 48, true);
-        mb_box_t(&b,  1.45f, 1.45f, 2.84f, 2.75f, 2.55f, 2.98f, 255, 228, 178, TEX_WINDOW_WARM, 63, 63, true);
+        mb_t b; mb_init(&b, 300, 420);
+        mb_box_t(&b, -3.68f, -0.35f, -2.98f, 3.68f, 0.38f, 2.98f, 92, 90, 98, TEX_STONE_WALL, 64, 16, true);
+        mb_box_t(&b, -3.55f,  0.38f, -2.85f, 3.55f, 3.98f, 2.85f, 108, 102, 108, TEX_CASTLE_WALL, 96, 64, true);
+        mb_roof_t(&b, -3.88f, 3.92f, -3.18f, 3.88f, 6.02f, 3.18f, 228, 204, 154, TEX_SP_BRASS);
+        /* Cylindrical Industrial Blast Furnace Stack + Brass Heat Collars + Glowing Firebox! */
+        mb_prism_t(&b, -3.95f, -0.20f, -0.10f, 1.15f, 0.78f, 7.95f, 8, 224, 208, 198, TEX_SP_BRICK, 64, 96, true, false);
+        mb_prism_t(&b, -3.95f,  4.20f, -0.10f, 1.05f, 1.05f, 4.55f, 8, 224, 174, 68, 0, 16, 16, false, false);
+        mb_prism_t(&b, -3.95f,  7.55f, -0.10f, 0.98f, 0.92f, 8.08f, 8, 224, 174, 68, 0, 16, 16, false, false);
+        mb_box(&b, -5.06f, 0.78f, -0.72f, -4.82f, 2.08f, 0.72f, 255, 134, 42); /* Roaring firebox glow! */
+        mb_box_t(&b, -1.00f, 0.38f, 2.82f, 1.00f, 2.62f, 3.04f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box_t(&b,  1.45f, 1.48f, 2.84f, 2.78f, 2.60f, 2.98f, 255, 228, 178, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_forge = mb_finish(&b, 20.0f);
     }
 
-    /* 8. Steampunk Grand Merchants' & Inventors' Guild Hall (Copper Dome + Victorian Clockface + Pillars!) */
+    /* 8. Steampunk Grand Guild Hall (Octagonal Verdigris Rotunda Dome + 4 Hex Brass Columns + 64x64 Clock!) */
     {
-        mb_t b; mb_init(&b, 300, 420);
-        mb_box_t(&b, -5.10f, 0.0f, -3.50f, 5.10f, 4.45f, 3.50f, 236, 222, 212, TEX_SP_BRICK, 128, 64, true);
-        mb_box_t(&b, -5.35f, 4.40f, -3.75f, 5.35f, 4.95f, 3.75f, 228, 206, 158, TEX_SP_BRASS, 128, 16, false);
-        /* Grand Steampunk Verdigris Copper Dome & Brass Spire */
-        mb_box_t(&b, -3.35f, 4.95f, -2.45f, 3.35f, 6.65f, 2.45f, 216, 238, 232, TEX_SP_COPPER, 96, 48, true);
-        mb_box_t(&b, -2.05f, 6.65f, -1.55f, 2.05f, 7.65f, 1.55f, 216, 238, 232, TEX_SP_COPPER, 64, 32, true);
-        mb_box(&b, -0.18f, 7.65f, -0.18f, 0.18f, 9.25f, 0.18f, 232, 182, 72);
-        /* 4 Front Brass Columns + Crisp Victorian Clockface Crest */
+        mb_t b; mb_init(&b, 360, 500);
+        mb_box_t(&b, -5.28f, -0.35f, -3.68f, 5.28f, 0.44f, 4.30f, 116, 114, 124, TEX_STONE_WALL, 96, 16, true);
+        mb_box_t(&b, -5.10f,  0.44f, -3.50f, 5.10f, 4.48f, 3.50f, 236, 222, 212, TEX_SP_BRICK, 128, 64, true);
+        mb_box_t(&b, -5.38f,  4.42f, -3.78f, 5.38f, 5.02f, 4.20f, 228, 206, 158, TEX_SP_BRASS, 128, 16, false);
+        /* Grand Octagonal Verdigris Copper Rotunda Dome + Brass Lantern Cupola + Spire! */
+        mb_prism_t(&b, 0.0f, 5.02f, 0.0f, 3.65f, 3.25f, 6.85f, 8, 216, 238, 232, TEX_SP_COPPER, 96, 48, true, false);
+        mb_cone_t(&b,  0.0f, 6.85f, 0.0f, 3.45f, 8.95f, 8, 216, 238, 232, TEX_SP_COPPER);
+        mb_prism_t(&b, 0.0f, 8.65f, 0.0f, 0.55f, 0.16f, 10.25f, 6, 232, 182, 72, 0, 16, 16, true, false);
+        /* 4 Hexagonal Front Brass Portico Columns w/ Capitals + Crisp 64x64 Victorian Clock Crest */
         for (int k = 0; k < 4; k++) {
             float cx_p = -4.20f + (float)k * 2.80f;
-            mb_box_t(&b, cx_p - 0.34f, 0.0f, 3.45f, cx_p + 0.34f, 4.45f, 4.10f, 228, 206, 158, TEX_SP_BRASS, 32, 64, true);
+            mb_prism_t(&b, cx_p, 0.44f, 3.82f, 0.36f, 0.30f, 4.45f, 6, 228, 206, 158, TEX_SP_BRASS, 32, 64, true, true);
         }
-        mb_box_t(&b, -1.10f, 5.05f, 2.42f, 1.10f, 6.95f, 2.65f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        mb_box_t(&b, -1.10f, 0.0f, 3.48f, 1.10f, 2.85f, 3.66f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -1.18f, 5.10f, 3.22f, 1.18f, 7.15f, 3.48f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -1.24f, 0.44f, 3.48f, 1.24f, 3.00f, 3.68f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        /* Flanking Warm Wall Sconces & Side Gear/Pipe Reliefs! */
+        mb_box(&b, -1.78f, 2.10f, 3.52f, -1.46f, 2.58f, 3.78f, 255, 212, 92);
+        mb_box(&b,  1.46f, 2.10f, 3.52f,  1.78f, 2.58f, 3.78f, 255, 212, 92);
+        mb_box_t(&b,  5.08f, 1.15f, -1.45f, 5.20f, 3.65f, 1.45f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b, -5.20f, 1.15f, -1.45f,-5.08f, 3.65f, 1.45f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
         g_mesh.sp_guild_hall = mb_finish(&b, 20.0f);
     }
 
@@ -3282,33 +3751,48 @@ void sp_meshes_init(e3d_t *e) {
         mb_box_t(&b, -2.95f, 0.0f, -2.65f, 2.95f, 3.10f, 2.65f, 238, 224, 214, TEX_SP_BRICK, 96, 64, true);
         mb_box_t(&b, -3.12f, 3.10f, -2.78f, 3.12f, 5.75f, 2.78f, 228, 206, 158, TEX_SP_BRASS, 96, 48, true);
         mb_roof_t(&b, -3.40f, 5.70f, -3.05f, 3.40f, 7.65f, 3.05f, 216, 238, 232, TEX_SP_COPPER);
-        mb_box_t(&b, -0.78f, 0.0f, 2.62f, 0.78f, 2.15f, 2.78f, 228, 204, 154, TEX_SP_BRASS, 32, 48, true);
+        mb_box_t(&b, -0.82f, 0.0f, 2.62f, 0.82f, 2.18f, 2.80f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
         mb_box_t(&b, -2.15f, 3.85f, 2.76f, -1.15f, 4.95f, 2.88f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         mb_box_t(&b,  1.15f, 3.85f, 2.76f,  2.15f, 4.95f, 2.88f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         g_mesh.sp_townhome = mb_finish(&b, 20.0f);
     }
 
-    /* 11. Steampunk Grand Clockwork Citadel (variant==1 of PROP_CASTLE_KEEP!) */
+    /* 11. Steampunk Grand Clockwork Citadel (Riveted Straps, Exposed Gears/Pipes, Wall Sconces, Octagonal Dome!) */
     {
-        mb_t b; mb_init(&b, 320, 440);
-        mb_box_t(&b, -6.20f, -0.50f, -5.20f, 6.20f, 6.40f, 5.20f, 236, 220, 210, TEX_SP_BRICK, 128, 64, true);
-        mb_box_t(&b, -6.48f, 6.25f, -5.48f, 6.48f, 6.75f, 5.48f, 228, 206, 158, TEX_SP_BRASS, 128, 16, true);
-        mb_box_t(&b, -4.15f, 6.40f, -3.25f, 4.15f, 10.40f, 3.25f, 228, 206, 158, TEX_SP_BRASS, 96, 64, true);
-        /* Verdigris Copper Grand Dome over Citadel */
-        mb_box_t(&b, -4.45f, 10.35f, -3.55f, 4.45f, 11.55f, 3.55f, 216, 238, 232, TEX_SP_COPPER, 96, 32, true);
-        mb_box_t(&b, -3.15f, 11.55f, -2.45f, 3.15f, 12.65f, 2.45f, 216, 238, 232, TEX_SP_COPPER, 64, 32, true);
-        /* Twin Flanking Brass Steam Spires */
+        mb_t b; mb_init(&b, 460, 660);
+        mb_box_t(&b, -6.40f, -0.50f, -5.40f, 6.40f, 0.48f, 5.40f, 110, 108, 118, TEX_STONE_WALL, 128, 16, true);
+        mb_box_t(&b, -6.20f,  0.48f, -5.20f, 6.20f, 6.40f, 5.20f, 236, 220, 210, TEX_SP_BRICK, 128, 64, true);
+        /* Two Protruding Horizontal Riveted Brass Belt Straps wrapping the entire brick Citadel! */
+        mb_box_t(&b, -6.34f,  2.22f, -5.34f, 6.34f, 2.56f, 5.34f, 228, 206, 158, TEX_SP_BRASS, 128, 16, false);
+        mb_box_t(&b, -6.54f,  6.15f, -5.54f, 6.54f, 6.82f, 5.54f, 228, 206, 158, TEX_SP_BRASS, 128, 16, false);
+        /* Upper Riveted Brass Belfry Cube + Corner Pilasters */
+        mb_box_t(&b, -4.15f,  6.40f, -3.25f, 4.15f, 10.40f, 3.25f, 228, 206, 158, TEX_SP_BRASS, 96, 64, true);
+        /* True Octagonal Verdigris Copper Grand Dome + Brass Finial Spire! */
+        mb_prism_t(&b, 0.0f, 10.35f, 0.0f, 4.35f, 3.75f, 11.95f, 8, 216, 238, 232, TEX_SP_COPPER, 96, 48, true, false);
+        mb_cone_t(&b,  0.0f, 11.95f, 0.0f, 3.95f, 14.35f, 8, 216, 238, 232, TEX_SP_COPPER);
+        mb_prism_t(&b, 0.0f, 14.05f, 0.0f, 0.52f, 0.16f, 16.00f, 6, 232, 184, 72, 0, 16, 16, true, false);
+        /* Twin Flanking Cylindrical Brick & Copper Steam Spires w/ Riveted Brass Collar Rings */
         for (int s = -1; s <= 1; s += 2) {
-            float sx = (float)s * 4.65f;
-            mb_box_t(&b, sx - 1.35f, 6.40f, -1.35f, sx + 1.35f, 11.60f, 1.35f, 236, 222, 212, TEX_SP_BRICK, 48, 64, true);
-            mb_box_t(&b, sx - 1.55f, 11.60f, -1.55f, sx + 1.55f, 12.80f, 1.55f, 216, 238, 232, TEX_SP_COPPER, 48, 32, true);
-            mb_box(&b, sx - 0.42f, 12.80f, -0.42f, sx + 0.42f, 15.10f, 0.42f, 224, 174, 68);
+            float sx = (float)s * 4.85f;
+            mb_prism_t(&b, sx,  6.40f, 0.0f, 1.38f, 1.22f, 11.65f, 8, 236, 222, 212, TEX_SP_BRICK, 48, 64, true, false);
+            mb_prism_t(&b, sx, 11.35f, 0.0f, 1.48f, 1.48f, 11.78f, 8, 228, 206, 158, TEX_SP_BRASS, 48, 16, false, false);
+            mb_cone_t(&b,  sx, 11.75f, 0.0f, 1.45f, 13.85f, 8, 216, 238, 232, TEX_SP_COPPER);
+            mb_prism_t(&b, sx, 13.70f, 0.0f, 0.22f, 0.08f, 15.30f, 6, 228, 178, 68, 0, 16, 16, true, false);
         }
-        /* Giant Victorian Citadel Clockface & Grand Brass Double Doors (+Z) */
-        mb_box_t(&b, -1.65f, 7.15f, 3.22f, 1.65f, 9.95f, 3.42f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        mb_box_t(&b, -1.85f, 0.0f, 5.16f, 1.85f, 3.85f, 5.42f, 228, 206, 158, TEX_SP_BRASS, 48, 48, true);
-        mb_box_t(&b, -4.45f, 2.25f, 5.18f, -3.35f, 4.15f, 5.30f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
-        mb_box_t(&b,  3.35f, 2.25f, 5.18f,  4.45f, 4.15f, 5.30f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        /* Giant Crisp 64x64 Victorian Clockface + Double Riveted Brass Vault Doors + Amber Sconces! */
+        mb_box_t(&b, -1.72f, 7.05f, 3.22f, 1.72f, 10.05f, 3.46f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -1.92f, 0.48f, 5.16f, 1.92f,  4.05f, 5.46f, 255, 255, 255, TEX_SP_DOOR, 63, 63, true);
+        mb_box(&b, -2.55f, 2.55f, 5.20f, -2.18f, 3.12f, 5.52f, 255, 212, 88); /* Glowing wall sconce L */
+        mb_box(&b,  2.18f, 2.55f, 5.20f,  2.55f, 3.12f, 5.52f, 255, 212, 88); /* Glowing wall sconce R */
+        mb_box_t(&b, -4.65f, 2.55f, 5.18f, -3.42f, 4.45f, 5.32f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        mb_box_t(&b,  3.42f, 2.55f, 5.18f,  4.65f, 4.45f, 5.32f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
+        /* Exterior Interlocking Brass Gears + Steam Pipe + Pressure Gauge Relief Plaques (cleanly flanking outside windows!) */
+        mb_box_t(&b, -6.02f, 2.65f, 5.18f, -4.76f, 5.55f, 5.30f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b,  4.76f, 2.65f, 5.18f,  6.02f, 5.55f, 5.30f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b,  6.18f, 2.70f,-2.20f,  6.30f, 5.70f, 2.20f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b, -6.30f, 2.70f,-2.20f, -6.18f, 5.70f, 2.20f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        /* Vertical Exterior Copper Steam Pipe w/ Elbow on Front-Right Corner */
+        mb_prism_t(&b, 5.65f, 0.48f, 5.38f, 0.22f, 0.22f, 5.85f, 6, 198, 146, 62, 0, 16, 32, true, false);
         g_mesh.sp_castle_keep = mb_finish(&b, 20.0f);
     }
 
@@ -3326,21 +3810,31 @@ void sp_meshes_init(e3d_t *e) {
     /* ══════════════════════════════════════════════════════════════════════════
      * STEAMPUNK CITY DECORATIONS (Clock Tower, Cogwheel Monument, Steam Pipe Arch, Boiler Tower!)
      * ══════════════════════════════════════════════════════════════════════════ */
-    /* 13. Central Steampunk Brass & Copper Clock Tower */
+    /* 13. Central Steampunk Brass & Copper Clock Tower (Stone Base + Riveted Belt + Gear/Pipe Shaft + 4x 64x64 Dials!) */
     {
-        mb_t b; mb_init(&b, 260, 360);
-        mb_box_t(&b, -2.25f, 0.0f, -2.25f, 2.25f, 2.40f, 2.25f, 132, 128, 134, TEX_STONE_WALL, 64, 48, true);
-        mb_box_t(&b, -1.85f, 2.40f, -1.85f, 1.85f, 7.80f, 1.85f, 238, 224, 214, TEX_SP_BRICK, 64, 96, true);
-        mb_box_t(&b, -2.08f, 7.60f, -2.08f, 2.08f, 10.60f, 2.08f, 228, 206, 158, TEX_SP_BRASS, 64, 64, true);
-        /* 4-Sided Crisp Victorian Clock Faces! */
-        mb_box_t(&b, -1.25f, 8.05f,  2.06f, 1.25f, 10.15f,  2.18f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        mb_box_t(&b, -1.25f, 8.05f, -2.18f, 1.25f, 10.15f, -2.06f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        mb_box_t(&b,  2.06f, 8.05f, -1.25f, 2.18f, 10.15f,  1.25f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        mb_box_t(&b, -2.18f, 8.05f, -1.25f,-2.06f, 10.15f,  1.25f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
-        /* Verdigris Copper Spire Dome & Brass Lightning Rod */
-        mb_box_t(&b, -2.25f, 10.60f, -2.25f, 2.25f, 11.45f, 2.25f, 216, 238, 232, TEX_SP_COPPER, 64, 32, true);
-        mb_box_t(&b, -1.45f, 11.45f, -1.45f, 1.45f, 12.55f, 1.45f, 216, 238, 232, TEX_SP_COPPER, 48, 32, true);
-        mb_box(&b, -0.14f, 12.55f, -0.14f, 0.14f, 14.40f, 0.14f, 234, 186, 74);
+        mb_t b; mb_init(&b, 380, 560);
+        /* Rounded Octagonal Stone Ashlar Base topped by Protruding Riveted Brass Collar! */
+        mb_prism_t(&b, 0.0f, -0.35f, 0.0f, 2.68f, 2.42f, 2.25f, 8, 132, 130, 138, TEX_STONE_WALL, 96, 48, true, false);
+        mb_prism_t(&b, 0.0f,  2.15f, 0.0f, 2.62f, 2.62f, 2.68f, 8, 228, 206, 158, TEX_SP_BRASS, 96, 16, false, false);
+        /* Brick Shaft w/ 2 Protruding Riveted Brass Belt Straps + 4x 64x64 Interlocking Gear/Pipe/Gauge Reliefs! */
+        mb_box_t(&b, -1.85f,  2.65f, -1.85f, 1.85f, 7.65f, 1.85f, 238, 224, 214, TEX_SP_BRICK, 64, 96, true);
+        mb_box_t(&b, -2.02f,  4.45f, -2.02f, 2.02f, 4.78f, 2.02f, 228, 206, 158, TEX_SP_BRASS, 64, 16, false);
+        mb_box_t(&b, -2.02f,  6.25f, -2.02f, 2.02f, 6.58f, 2.02f, 228, 206, 158, TEX_SP_BRASS, 64, 16, false);
+        mb_box_t(&b, -1.45f,  2.85f,  1.83f, 1.45f, 6.15f, 1.95f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b, -1.45f,  2.85f, -1.95f, 1.45f, 6.15f,-1.83f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b,  1.83f,  2.85f, -1.45f, 1.95f, 6.15f, 1.45f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        mb_box_t(&b, -1.95f,  2.85f, -1.45f,-1.83f, 6.15f, 1.45f, 255, 255, 255, TEX_SP_GEARS, 63, 63, true);
+        /* Overhanging Riveted Brass Belfry Cornice + Belfry Cube + 4x Crisp Single 64x64 Victorian Clock Faces! */
+        mb_box_t(&b, -2.35f,  7.42f, -2.35f, 2.35f, 7.82f, 2.35f, 228, 206, 158, TEX_SP_BRASS, 64, 16, false);
+        mb_box_t(&b, -2.12f,  7.75f, -2.12f, 2.12f, 10.65f, 2.12f, 228, 206, 158, TEX_SP_BRASS, 64, 64, true);
+        mb_box_t(&b, -1.32f, 8.05f,  2.10f, 1.32f, 10.28f,  2.24f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -1.32f, 8.05f, -2.24f, 1.32f, 10.28f, -2.10f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b,  2.10f, 8.05f, -1.32f, 2.24f, 10.28f,  1.32f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        mb_box_t(&b, -2.24f, 8.05f, -1.32f,-2.10f, 10.28f,  1.32f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true);
+        /* Octagonal Verdigris Copper Belfry Dome w/ Riveted Ribs + Brass Finial Spire! */
+        mb_prism_t(&b, 0.0f, 10.60f, 0.0f, 2.48f, 2.22f, 11.48f, 8, 216, 238, 232, TEX_SP_COPPER, 64, 24, true, false);
+        mb_cone_t(&b,  0.0f, 11.48f, 0.0f, 2.34f, 13.75f, 8, 216, 238, 232, TEX_SP_COPPER);
+        mb_prism_t(&b, 0.0f, 13.55f, 0.0f, 0.34f, 0.08f, 15.20f, 6, 234, 186, 74, 0, 16, 16, true, false);
         g_mesh.sp_clock_tower = mb_finish(&b, 20.0f);
     }
 
@@ -3376,19 +3870,23 @@ void sp_meshes_init(e3d_t *e) {
         g_mesh.sp_steam_pipe = mb_finish(&b, 20.0f);
     }
 
-    /* 16. Pressurized Brass & Copper Street Steam Boiler / Water Tower */
+    /* 16. Pressurized Brass & Copper Street Steam Boiler / Water Tower (Flanged Collar Rings + Diagonal Braces!) */
     {
-        mb_t b; mb_init(&b, 180, 260);
-        /* 4 Iron Trestle Legs */
-        mb_box(&b, -1.25f, 0.0f, -1.25f, -0.92f, 2.25f, -0.92f, 54, 56, 64);
-        mb_box(&b,  0.92f, 0.0f, -1.25f,  1.25f, 2.25f, -0.92f, 54, 56, 64);
-        mb_box(&b, -1.25f, 0.0f,  0.92f, -0.92f, 2.25f,  1.25f, 54, 56, 64);
-        mb_box(&b,  0.92f, 0.0f,  0.92f,  1.25f, 2.25f,  1.25f, 54, 56, 64);
-        /* Riveted Cylindrical/Hex Brass Boiler Tank + Verdigris Copper Dome + Exhaust Pipe */
+        mb_t b; mb_init(&b, 240, 340);
+        /* 4 Iron Trestle Legs + Cross Braces */
+        mb_box(&b, -1.25f, -0.25f, -1.25f, -0.92f, 2.25f, -0.92f, 54, 56, 64);
+        mb_box(&b,  0.92f, -0.25f, -1.25f,  1.25f, 2.25f, -0.92f, 54, 56, 64);
+        mb_box(&b, -1.25f, -0.25f,  0.92f, -0.92f, 2.25f,  1.25f, 54, 56, 64);
+        mb_box(&b,  0.92f, -0.25f,  0.92f,  1.25f, 2.25f,  1.25f, 54, 56, 64);
+        mb_box(&b, -1.20f,  1.05f, -1.16f,  1.20f, 1.26f, -1.00f, 68, 70, 78);
+        mb_box(&b, -1.20f,  1.05f,  1.00f,  1.20f, 1.26f,  1.16f, 68, 70, 78);
+        /* Riveted Cylindrical Brass Boiler Tank + Top/Bottom Compression Collar Rings + Copper Dome */
         mb_prism_t(&b, 0.0f, 2.15f, 0.0f, 1.55f, 1.55f, 5.15f, 8, 228, 206, 158, TEX_SP_BRASS, 64, 48, false, false);
-        mb_cone_t(&b,  0.0f, 5.15f, 0.0f, 1.68f, 6.45f, 8, 216, 238, 232, TEX_SP_COPPER);
-        mb_box(&b, 1.35f, 2.40f, -0.22f, 1.75f, 6.25f, 0.22f, 186, 136, 52); /* Side steam stack */
-        mb_box_t(&b, -0.48f, 3.25f, 1.48f, 0.48f, 4.20f, 1.68f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true); /* Pressure dial */
+        mb_prism_t(&b, 0.0f, 2.15f, 0.0f, 1.72f, 1.72f, 2.46f, 8, 78, 82, 92, 0, 16, 16, false, false);
+        mb_prism_t(&b, 0.0f, 4.86f, 0.0f, 1.72f, 1.72f, 5.18f, 8, 78, 82, 92, 0, 16, 16, false, false);
+        mb_cone_t(&b,  0.0f, 5.15f, 0.0f, 1.68f, 6.55f, 8, 216, 238, 232, TEX_SP_COPPER);
+        mb_prism_t(&b, 1.58f, 2.40f, 0.0f, 0.22f, 0.18f, 6.35f, 6, 198, 148, 56, 0, 16, 32, false, false);
+        mb_box_t(&b, -0.52f, 3.22f, 1.48f, 0.52f, 4.24f, 1.70f, 255, 255, 255, TEX_CLOCK_FACE, 63, 63, true); /* Crisp 64x64 gauge */
         g_mesh.sp_boiler_tank = mb_finish(&b, 20.0f);
     }
 
@@ -3905,12 +4403,14 @@ void sp_meshes_init(e3d_t *e) {
     }
 
     /* ══════════════════════════════════════════════════════════════════════════
-     * FANTASY WOODLAND ELF & FAIRY ARCHERS (Models 18..21: Short Skirts/Shorts + Bows!)
+     * FANTASY WOODLAND ELVES (Pure-Quad Models 18..19) & FAIRY ARCHERS (Models 20..21)
      * ══════════════════════════════════════════════════════════════════════════ */
-    for (int wi = 0; wi < 4; wi++) {
-        /* 0=Elf Girl (short skirt), 1=Elf Boy (shorts), 2=Fairy Girl (wings+short skirt), 3=Fairy Boy (wings+shorts) */
-        bool is_girl  = (wi == 0 || wi == 2);
-        bool is_fairy = (wi == 2 || wi == 3);
+    g_mesh.elf_girl = sp_build_elf_f_mesh(1.0f, 0);
+    g_mesh.elf_boy  = sp_build_elf_m_mesh(1.0f, 0);
+    for (int wi = 2; wi < 4; wi++) {
+        /* 2=Fairy Girl (wings+short skirt), 3=Fairy Boy (wings+shorts) */
+        bool is_girl  = (wi == 2);
+        bool is_fairy = true;
         mb_t b; mb_init(&b, 260, 360);
         uint32_t tunic = is_fairy ? (is_girl ? 0xC868E4u : 0x44B878u) : (is_girl ? 0x2E8E52u : 0x3A7A44u);
         int tr = (tunic >> 16) & 255, tg = (tunic >> 8) & 255, tb = tunic & 255;
@@ -3955,49 +4455,15 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b,  0.17f, 1.65f, -0.11f, 0.21f, 1.71f, -0.04f,  34,  92,  54); /* Emerald eyes */
         mb_box(&b,  0.17f, 1.65f,  0.04f, 0.21f, 1.71f,  0.11f,  34,  92,  54);
         e3d_mesh *wm = mb_finish(&b, 28.0f);
-        if (wi == 0) g_mesh.elf_girl = wm;
-        else if (wi == 1) g_mesh.elf_boy = wm;
-        else if (wi == 2) g_mesh.fairy_girl = wm;
+        if (wi == 2) g_mesh.fairy_girl = wm;
         else g_mesh.fairy_boy = wm;
     }
 
     /* ══════════════════════════════════════════════════════════════════════════
-     * EGYPTIAN DESERT LAMIA WOMEN & MEN (Models 22 & 23: Coiled Serpent Tails!)
+     * EGYPTIAN DESERT LAMIA WOMEN & MEN (Models 22 & 23: Pure-Quad Coiled Serpent Tails!)
      * ══════════════════════════════════════════════════════════════════════════ */
-    for (int li = 0; li < 2; li++) {
-        bool is_woman = (li == 0);
-        mb_t b; mb_init(&b, 240, 340);
-        /* Coiled Golden-Amber Diamondback Serpent Lower Body & Sweeping Tail (TEX_LAMIA_SCALE!) */
-        mb_box_t(&b, -0.42f, 0.00f, -0.34f, 0.36f, 0.34f, 0.34f, 214, 168, 86, TEX_LAMIA_SCALE, 64, 32, false);
-        mb_box_t(&b, -0.92f, 0.00f, -0.24f, -0.34f, 0.26f, 0.24f, 206, 158, 78, TEX_LAMIA_SCALE, 64, 24, false); /* Sweeping tail! */
-        mb_box_t(&b, -0.24f, 0.32f, -0.24f, 0.26f, 0.84f, 0.24f, 218, 172, 88, TEX_LAMIA_SCALE, 48, 48, false);  /* Rising serpent waist */
-        /* Jeweled Turquoise & Gold Egyptian Waist Sash + Warm Bronze Upper Torso */
-        mb_box(&b, -0.26f, 0.78f, -0.27f, 0.28f, 0.94f, 0.27f,  42, 184, 192);
-        mb_taper_torso(&b, 0.90f, 1.48f, 0.19f, 0.24f, 0.23f, 0.28f, is_woman ? 0xD49E72u : 0xC68C5Eu);
-        /* Ornate Egyptian Gold & Turquoise Broad Collar (Usekh) */
-        mb_box(&b, -0.22f, 1.24f, -0.28f, 0.25f, 1.48f, 0.28f, 242, 198, 62);
-        mb_box(&b, -0.23f, 1.30f, -0.29f, 0.26f, 1.38f, 0.29f,  42, 184, 192);
-        /* Arms + Gold Wrist Bracelets + Ceremonial Desert Staff (Men) */
-        mb_box(&b, -0.09f, 0.94f, -0.42f, 0.14f, 1.42f, -0.25f, 212, 156, 114);
-        mb_box(&b, -0.09f, 0.94f,  0.25f, 0.14f, 1.42f,  0.42f, 212, 156, 114);
-        if (!is_woman) {
-            mb_box(&b, 0.18f, 0.04f, 0.34f, 0.26f, 2.08f, 0.42f, 232, 186, 62); /* Gilded Egyptian staff */
-            mb_box(&b, 0.14f, 1.98f, 0.28f, 0.30f, 2.22f, 0.48f,  42, 188, 198);
-        }
-        /* Reptilian-Bronze Face, Glowing Amber Cat-Slit Eyes & Egyptian Crown / Nemes Headdress! */
-        mb_box(&b, -0.18f, 1.50f, -0.19f, 0.20f, 1.90f, 0.19f, 214, 160, 116);
-        mb_box(&b,  0.18f, 1.68f, -0.12f, 0.23f, 1.75f, -0.04f, 248, 224, 62); /* Golden serpent eyes */
-        mb_box(&b,  0.18f, 1.68f,  0.04f, 0.23f, 1.75f,  0.12f, 248, 224, 62);
-        if (is_woman) {
-            mb_box(&b, -0.22f, 1.50f, -0.24f, 0.16f, 1.96f, 0.24f, 26, 22, 30); /* Dark Cleopatra braids */
-            mb_box(&b, -0.20f, 1.88f, -0.21f, 0.22f, 2.02f, 0.21f, 244, 202, 62); /* Gold asp circlet! */
-        } else {
-            mb_box(&b, -0.26f, 1.48f, -0.30f, 0.18f, 2.02f, 0.30f, 36, 78, 156); /* Royal blue nemes headdress! */
-            mb_box(&b, -0.27f, 1.78f, -0.31f, 0.20f, 1.88f, 0.31f, 244, 202, 62); /* Gold nemes stripe */
-        }
-        if (is_woman) g_mesh.lamia_woman = mb_finish(&b, 28.0f);
-        else          g_mesh.lamia_man   = mb_finish(&b, 28.0f);
-    }
+    g_mesh.lamia_woman = sp_build_lamia_f_mesh(1.0f, 0);
+    g_mesh.lamia_man   = sp_build_lamia_m_mesh(1.0f, 0);
 
     /* ══════════════════════════════════════════════════════════════════════════
      * PLUCKY GNOMISH ROCKET ENGINEER (Model 24: Short, Brass Goggles, Pointy Cap!)
@@ -4027,7 +4493,7 @@ void sp_meshes_init(e3d_t *e) {
      * (Flared Roots, 16m Carved Bark Trunk, 4 Stories of Glowing Windows, Balconies & Giant Canopy!)
      * ══════════════════════════════════════════════════════════════════════════ */
     {
-        mb_t b; mb_init(&b, 620, 920);
+        mb_t b; mb_init(&b, 1100, 1550);
         /* Sprawling Flared Tree Root Buttresses (11m footprint!) */
         mb_box_t(&b, -5.8f, -0.4f, -1.6f,  5.8f, 2.2f,  1.6f, 112, 78, 48, TEX_TREE_TRUNK, 96, 32, true);
         mb_box_t(&b, -1.6f, -0.4f, -5.8f,  1.6f, 2.2f,  5.8f, 112, 78, 48, TEX_TREE_TRUNK, 96, 32, true);
@@ -4063,10 +4529,9 @@ void sp_meshes_init(e3d_t *e) {
             mb_box_t(&b,  r_w - 0.15f, fy + 0.35f, -1.25f,  r_w + 0.25f, fy + 1.85f,  1.25f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
             mb_box_t(&b, -r_w - 0.25f, fy + 0.35f, -1.25f, -r_w + 0.15f, fy + 1.85f,  1.25f, 255, 255, 255, TEX_WINDOW_WARM, 63, 63, true);
         }
-        /* Sprawling Layered Fantasy Emerald & Sun-Dappled Woodland Canopy Crown (15m..24m!) */
-        mb_cone_t(&b,  0.0f, 14.8f,  0.0f, 10.6f, 21.5f, 8,  48, 146,  64, TEX_LEAVES);
-        mb_cone_t(&b,  0.0f, 17.8f,  0.0f,  8.2f, 24.2f, 8,  68, 174,  78, TEX_LEAVES);
-        mb_box_t(&b, -7.8f, 15.2f, -7.8f, 7.8f, 17.8f, 7.8f, 56, 158, 72, TEX_LEAVES, 96, 64, false);
+        /* Space Colonization Organic Canopy Crown (Runions, Lane & Prusinkiewicz 2007)
+         * Grows gnarled spreading limbs around balcony exclusion zone into a lush sculpted emerald crown! */
+        mb_space_colonization_crown(&b, 15.8f, 11.4f, 9.2f, 15.6f, 5.8f, 0xE1F78EE1u);
         g_mesh.tree_apt = mb_finish(&b, 22.0f);
     }
     /* Elevated Timber & Rope Suspension Bridge (1-unit X span, scaled between nearby Giant Tree Apartments!) */
@@ -4183,18 +4648,25 @@ void sp_meshes_init(e3d_t *e) {
     /* ══════════════════════════════════════════════════════════════════════════
      * GNOMISH GUNPOWDER LAUNCHPAD, SKETCHY ROCKET, AIRLOCK, DISCWORLD & MOON!
      * ══════════════════════════════════════════════════════════════════════════ */
-    /* 1. Gnomish Gunpowder Launchpad (Scorched Blast Pad, Rickety Gantry Tower & Powder Kegs!) */
+    /* 1. Gnomish Gunpowder Launchpad (Scorched Blast Pad, Open-Truss Gantry Tower & Powder Kegs!) */
     {
-        mb_t b; mb_init(&b, 260, 360);
+        mb_t b; mb_init(&b, 320, 440);
         /* Scorched Blast Apron + Yellow/Black Caution Rim */
-        mb_box_t(&b, -4.4f, 0.0f, -4.4f, 4.4f, 0.36f, 4.4f,  74,  72,  78, TEX_STONE_WALL, 96, 96, false);
+        mb_box_t(&b, -4.4f, -0.30f, -4.4f, 4.4f, 0.36f, 4.4f,  74,  72,  78, TEX_STONE_WALL, 96, 96, false);
         mb_box(&b, -4.6f, 0.04f, -4.6f, 4.6f, 0.24f, -4.1f, 236, 188,  42);
         mb_box(&b, -4.6f, 0.04f,  4.1f, 4.6f, 0.24f,  4.6f, 236, 188,  42);
         mb_box(&b, -2.1f, 0.34f, -2.1f, 2.1f, 0.44f,  2.1f,  36,  34,  38); /* Charred scorch circle! */
-        /* Rickety Riveted Brass & Iron Gantry Service Tower on West Side (-X) */
-        mb_box_t(&b, -4.2f, 0.36f, -1.2f, -2.6f, 10.2f, 1.2f, 168, 118, 68, TEX_GNOME_HULL, 48, 128, true);
-        mb_box(&b, -2.8f, 6.4f, -0.55f, -0.9f, 6.85f, 0.55f, 212, 162, 62); /* Boarding catwalk arm! */
-        mb_box(&b, -3.7f, 10.2f, -0.5f, -3.1f, 11.1f, 0.5f, 255, 88, 42);   /* Red/amber warning beacon */
+        /* Open-Truss Steampunk Iron & Brass Gantry Service Tower on West Side (-X) — true silhouette depth! */
+        mb_box(&b, -4.25f, 0.36f, -1.18f, -3.92f, 10.25f, -0.85f, 76, 74, 82);
+        mb_box(&b, -4.25f, 0.36f,  0.85f, -3.92f, 10.25f,  1.18f, 76, 74, 82);
+        mb_box(&b, -2.92f, 0.36f, -1.18f, -2.58f, 10.25f, -0.85f, 76, 74, 82);
+        mb_box(&b, -2.92f, 0.36f,  0.85f, -2.58f, 10.25f,  1.18f, 76, 74, 82);
+        for (int lv = 0; lv < 3; lv++) {
+            float ly = 3.1f + (float)lv * 3.2f;
+            mb_box_t(&b, -4.38f, ly, -1.30f, -2.45f, ly + 0.38f, 1.30f, 212, 168, 72, TEX_SP_BRASS, 32, 16, false);
+        }
+        mb_box(&b, -2.75f, 6.42f, -0.58f, -0.85f, 6.84f, 0.58f, 212, 162, 62); /* Boarding catwalk arm! */
+        mb_prism_t(&b, -3.40f, 10.25f, 0.0f, 0.42f, 0.24f, 11.25f, 6, 255, 88, 42, 0, 16, 16, false, false);
         /* Stacked Black Gunpowder Kegs beside the pad! */
         mb_prism_t(&b, 3.1f, 0.36f, 2.5f, 0.58f, 0.58f, 1.48f, 6, 48, 44, 46, 0, 16, 16, false, false);
         mb_prism_t(&b, 3.3f, 0.36f, 1.2f, 0.58f, 0.58f, 1.48f, 6, 48, 44, 46, 0, 16, 16, false, false);
@@ -4202,22 +4674,25 @@ void sp_meshes_init(e3d_t *e) {
         g_mesh.launchpad = mb_finish(&b, 20.0f);
     }
 
-    /* 2. Sketchy Patchwork Metal Gunpowder Rocket (Full Assembled & Partially Reassembling!) */
+    /* 2. Sketchy Patchwork Metal Gunpowder Rocket (Silhouette Collars, Swept Strut Fins & Recessed Viewport!) */
     {
-        mb_t b; mb_init(&b, 240, 340);
-        /* Oversized Sooty Iron Gunpowder Thruster Bell + 3 Slightly Crooked Copper Fins */
-        mb_prism_t(&b, 0.0f, 0.35f, 0.0f, 1.55f, 0.95f, 1.65f, 8, 56, 56, 64, 0, 32, 32, false, false);
-        mb_box(&b, -2.65f, 0.35f, -0.18f, -1.15f, 3.45f, 0.18f, 188, 104, 58); /* Fin L */
-        mb_box(&b,  1.15f, 0.35f, -0.18f,  2.65f, 3.25f, 0.18f, 188, 104, 58); /* Fin R (slightly shorter!) */
-        mb_box(&b, -0.18f, 0.35f, -2.65f,  0.18f, 3.35f,-1.15f,  76, 152, 138);/* Fin Back (mismatched copper!) */
-        /* Cohesive Riveted Steel & Copper Hull + Brass Band + Glowing Porthole */
-        mb_prism_t(&b, 0.0f, 1.55f, 0.0f, 1.65f, 1.45f, 7.65f, 8, 232, 236, 242, TEX_ROCKET_HULL, 96, 96, false, false);
-        mb_prism_t(&b, 0.0f, 4.10f, 0.0f, 1.72f, 1.68f, 4.85f, 8, 228, 204, 152, TEX_SP_BRASS, 64, 16, false, false); /* Duct-brass band */
-        mb_box(&b, -0.58f, 5.25f, 1.40f, 0.58f, 6.45f, 1.78f, 214, 164, 62);   /* Brass porthole frame */
-        mb_box(&b, -0.40f, 5.42f, 1.52f, 0.40f, 6.28f, 1.84f, 128, 238, 255);  /* Glowing cyan porthole! */
-        /* Pointy Red-and-Gold Sketchy Nosecone + Lightning Rod Tip */
-        mb_cone_t(&b,  0.0f, 7.60f, 0.0f, 1.55f, 10.65f, 8, 206, 52, 42, 0);
-        mb_box(&b, -0.09f, 10.55f, -0.09f, 0.09f, 12.15f, 0.09f, 236, 192, 68);
+        mb_t b; mb_init(&b, 300, 420);
+        /* Flared Iron Gunpowder Thruster Bell + Heavy Blast Collar Ring */
+        mb_prism_t(&b, 0.0f, 0.35f, 0.0f, 1.62f, 0.96f, 1.65f, 8, 56, 56, 66, 0, 32, 32, false, false);
+        mb_prism_t(&b, 0.0f, 1.48f, 0.0f, 1.78f, 1.78f, 1.85f, 8, 212, 164, 62, 0, 16, 16, false, false);
+        /* 3 Swept Angled Copper & Patina Landing Fins (angled organic struts instead of flat slabs!) */
+        mb_tube_seg(&b, -1.25f, 3.35f,  0.0f, -2.55f, 0.38f,  0.0f, 0.34f, 0.22f, 4, 188, 104, 58, 0, true);
+        mb_tube_seg(&b,  1.25f, 3.20f,  0.0f,  2.55f, 0.38f,  0.0f, 0.34f, 0.22f, 4, 188, 104, 58, 0, true);
+        mb_tube_seg(&b,  0.0f,  3.28f, -1.25f, 0.0f,  0.38f, -2.55f, 0.34f, 0.22f, 4,  76, 152, 138, 0, true);
+        /* Cohesive Riveted Steel & Copper Hull + Twin Silhouette Compression Collars + Porthole Ring */
+        mb_prism_t(&b, 0.0f, 1.75f, 0.0f, 1.66f, 1.42f, 7.65f, 8, 232, 236, 242, TEX_ROCKET_HULL, 96, 96, false, false);
+        mb_prism_t(&b, 0.0f, 4.05f, 0.0f, 1.78f, 1.74f, 4.72f, 8, 228, 204, 152, TEX_SP_BRASS, 64, 16, false, false);
+        mb_prism_t(&b, 0.0f, 7.25f, 0.0f, 1.56f, 1.52f, 7.68f, 8, 224, 174, 68, 0, 16, 16, false, false);
+        mb_prism_t(&b, 0.0f, 5.82f, 1.52f, 0.68f, 0.56f, 6.22f, 6, 214, 164, 62, 0, 16, 16, false, false);
+        mb_box(&b, -0.40f, 5.42f, 1.52f, 0.40f, 6.28f, 1.88f, 128, 238, 255);  /* Glowing cyan porthole! */
+        /* Pointy Red-and-Gold Nosecone + Brass Lightning Rod Spire */
+        mb_cone_t(&b,  0.0f, 7.65f, 0.0f, 1.55f, 10.75f, 8, 206, 52, 42, 0);
+        mb_prism_t(&b, 0.0f, 10.60f, 0.0f, 0.14f, 0.04f, 12.40f, 6, 236, 192, 68, 0, 16, 16, true, false);
         g_mesh.rocket_full = mb_finish(&b, 22.0f);
     }
     {
@@ -4286,39 +4761,50 @@ void sp_meshes_init(e3d_t *e) {
     /* 5. Glowing Cratered Orbiting Moon (Glides across the starry void past the Space Station viewport!) */
     g_mesh.space_moon = e3d_mesh_sphere(5.8f, 10, 6, 236, 232, 208);
 
-    /* 6. 6m 3D Timber & Stone River Bridge Segment (Walkable Oak Deck, Pilings into Water, Side Railings & Lanterns!)
-     *    Spans along local X (-3.0m .. +3.0m), 4.4m wide along Z (-2.2m .. +2.2m), open walkable deck! */
+    /* 6. Single Stretched Arched '^' Timber & Stone River Bridge (stretches via p->radius / 3.0m!)
+     *    Gentle parabolic '^' arch: rises +1.05m at mid-span, dips down to -0.90m at both +-X ends
+     *    so abutments tuck cleanly underground into riverbanks with ZERO gaps or floating edges! */
     {
-        mb_t b; mb_init(&b, 240, 340);
-        /* Heavy Weathered Oak Plank Deck slightly proud of terrain (+0.02..+0.12m) & Under-Beams */
-        mb_box_t(&b, -3.10f, -0.22f, -2.15f, 3.10f, 0.12f, 2.15f, 146, 102, 62, TEX_WOOD_FLOOR, 96, 64, false);
-        mb_box(&b,   -3.10f, -0.58f, -2.05f, 3.10f, -0.20f, -1.65f, 92, 60, 36); /* Longitudinal timber beam L */
-        mb_box(&b,   -3.10f, -0.58f,  1.65f, 3.10f, -0.20f,  2.05f, 92, 60, 36); /* Longitudinal timber beam R */
-        /* 4 Stone-Capped Timber Pilings plunging deep (-2.4m) into the river water underneath! */
-        for (int s = -1; s <= 1; s += 2) {
-            float sx = (float)s * 2.45f;
+        mb_t b; mb_init(&b, 320, 440);
+        const int nseg = 6;
+        for (int si = 0; si < nseg; si++) {
+            float u0 = -1.0f + 2.0f * (float)si / (float)nseg;
+            float u1 = -1.0f + 2.0f * (float)(si + 1) / (float)nseg;
+            float x0 = u0 * 3.05f, x1 = u1 * 3.05f;
+            float y0 = 1.05f - 1.95f * u0 * u0;
+            float y1 = 1.05f - 1.95f * u1 * u1;
+            /* Arched Oak Plank Deck Top + Side Fascia */
+            int t0 = mb_v(&b, x0, y0, -2.15f), t1 = mb_v(&b, x1, y1, -2.15f);
+            int t2 = mb_v(&b, x1, y1,  2.15f), t3 = mb_v(&b, x0, y0,  2.15f);
+            int b0 = mb_v(&b, x0, y0 - 0.55f, -2.15f), b1 = mb_v(&b, x1, y1 - 0.55f, -2.15f);
+            int b2 = mb_v(&b, x1, y1 - 0.55f,  2.15f), b3 = mb_v(&b, x0, y0 - 0.55f,  2.15f);
+            mb_quad_t(&b, t0, t3, t2, t1, 148, 104, 62, TEX_WOOD_FLOOR, 48, 48);
+            mb_quad_t(&b, b0, b1, t1, t0, 102,  68, 40, TEX_TIMBER_WALL, 32, 16);
+            mb_quad_t(&b, b2, b3, t3, t2, 102,  68, 40, TEX_TIMBER_WALL, 32, 16);
+            /* Arched Left & Right Oak Handrails following the exact '^' arch! */
             for (int r = -1; r <= 1; r += 2) {
-                float sz = (float)r * 2.12f;
-                /* Submerged stone pier footing + timber piling + tall railing newel post */
-                mb_box_t(&b, sx - 0.34f, -2.40f, sz - 0.34f, sx + 0.34f, -0.25f, sz + 0.34f, 118, 116, 122, TEX_STONE_WALL, 32, 64, true);
-                mb_box(&b,   sx - 0.18f, -0.25f, sz - 0.18f, sx + 0.18f,  1.32f, sz + 0.18f,  98,  66,  38);
-            }
-            /* Warm Glowing Bridge Post Lantern on the +X end posts! */
-            if (s == 1) {
-                mb_box(&b, sx - 0.18f, 1.32f, -2.30f, sx + 0.18f, 1.72f, -1.94f, 255, 214, 102);
-                mb_box(&b, sx - 0.24f, 1.70f, -2.36f, sx + 0.24f, 1.86f, -1.88f,  58,  56,  64);
-                mb_box(&b, sx - 0.18f, 1.32f,  1.94f, sx + 0.18f, 1.72f,  2.30f, 255, 214, 102);
-                mb_box(&b, sx - 0.24f, 1.70f,  1.88f, sx + 0.24f, 1.86f,  2.36f,  58,  56,  64);
+                float sz = (float)r * 2.08f;
+                int rl0 = mb_v(&b, x0, y0 + 0.85f, sz - 0.12f), rl1 = mb_v(&b, x1, y1 + 0.85f, sz - 0.12f);
+                int rl2 = mb_v(&b, x1, y1 + 1.12f, sz - 0.12f), rl3 = mb_v(&b, x0, y0 + 1.12f, sz - 0.12f);
+                int rr0 = mb_v(&b, x0, y0 + 0.85f, sz + 0.12f), rr1 = mb_v(&b, x1, y1 + 0.85f, sz + 0.12f);
+                int rr2 = mb_v(&b, x1, y1 + 1.12f, sz + 0.12f), rr3 = mb_v(&b, x0, y0 + 1.12f, sz + 0.12f);
+                mb_quad_t(&b, rl3, rr3, rr2, rl2, 134, 92, 52, 0, 0, 0);
+                mb_quad_t(&b, rl0, rl1, rl2, rl3, 118, 78, 44, 0, 0, 0);
+                mb_quad_t(&b, rr1, rr0, rr3, rr2, 118, 78, 44, 0, 0, 0);
             }
         }
-        /* Center Mid-Span Railing Posts + Upper & Lower Oak Side Handrails (Left & Right) */
-        for (int r = -1; r <= 1; r += 2) {
-            float sz = (float)r * 2.12f;
-            mb_box(&b, -0.14f, 0.08f, sz - 0.14f, 0.14f, 1.24f, sz + 0.14f,  98, 66, 38);
-            mb_box(&b, -3.05f, 1.04f, sz - 0.12f, 3.05f, 1.22f, sz + 0.12f, 128, 86, 48); /* Top handrail */
-            mb_box(&b, -3.05f, 0.54f, sz - 0.09f, 3.05f, 0.68f, sz + 0.09f, 114, 76, 44); /* Mid crossbar */
+        /* Twin Stone Bridge Piers plunging deep into river bed (-3.6m) + Railing Posts! */
+        for (int s = -1; s <= 1; s += 2) {
+            float px = (float)s * 1.45f;
+            float u = px / 3.05f;
+            float py = 1.05f - 1.95f * u * u;
+            for (int r = -1; r <= 1; r += 2) {
+                float sz = (float)r * 2.08f;
+                mb_box_t(&b, px - 0.28f, -3.60f, sz - 0.28f, px + 0.28f, py - 0.25f, sz + 0.28f, 116, 114, 122, TEX_STONE_WALL, 32, 64, true);
+                mb_box(&b,   px - 0.14f, py - 0.10f, sz - 0.14f, px + 0.14f, py + 1.24f, sz + 0.14f, 98, 66, 38);
+            }
         }
-        g_mesh.bridge = mb_finish(&b, 20.0f);
+        g_mesh.bridge = mb_finish(&b, 68.0f);
     }
 
     /* 7. Wild Birds Everywhere (0=Sky Hawk, 1=Woodland Bluejay/Songbird, 2=Desert Golden Falcon!) */
@@ -4605,45 +5091,8 @@ void sp_meshes_init(e3d_t *e) {
      * + L-SHAPED RECEPTION DESK, QUEST BOARD, WEAPON RACK & WOVEN RUGS!
      * ══════════════════════════════════════════════════════════════════════════ */
     {
-        /* Model 25: Trope Anime Bunny Girl Guild Receptionist ("Usagi")
-         * Tall white/pink bunny ears, chestnut-lavender anime bob, sparkling eyes,
-         * crisp white collar + crimson bow-tie, navy-black guild vest & pleated skirt,
-         * fluffy white cotton bunny tail, knee-high boots, and Guild Ledger! */
-        mb_t b; mb_init(&b, 280, 420);
-        /* Knee-high black guild boots + legs */
-        mb_box(&b, -0.14f, 0.00f, -0.16f, -0.02f, 0.48f, -0.04f,  28,  26,  38);
-        mb_box(&b, -0.14f, 0.00f,  0.04f, -0.02f, 0.48f,  0.16f,  28,  26,  38);
-        mb_box(&b, -0.13f, 0.48f, -0.15f, -0.03f, 0.72f, -0.05f, 246, 206, 182);
-        mb_box(&b, -0.13f, 0.48f,  0.05f, -0.03f, 0.72f,  0.15f, 246, 206, 182);
-        /* Pleated dark-navy receptionist skirt w/ gold hem trim + fluffy white bunny tail! */
-        mb_box(&b, -0.24f, 0.68f, -0.26f,  0.24f, 0.98f,  0.26f,  34,  38,  64);
-        mb_box(&b, -0.25f, 0.68f, -0.27f,  0.25f, 0.74f,  0.27f, 232, 186,  72);
-        mb_box(&b, -0.34f, 0.74f, -0.11f, -0.18f, 0.92f,  0.11f, 248, 246, 250); /* Fluffy white bunny tail! */
-        /* Crisp white collared blouse + fitted guild waistcoat + crimson bow-tie */
-        mb_box(&b, -0.19f, 0.96f, -0.22f,  0.20f, 1.44f,  0.22f,  36,  40,  68);
-        mb_box(&b,  0.14f, 1.12f, -0.12f,  0.22f, 1.44f,  0.12f, 246, 246, 250); /* White blouse front */
-        mb_box(&b,  0.18f, 1.32f, -0.11f,  0.25f, 1.42f,  0.11f, 214,  38,  56); /* Crimson bow-tie! */
-        mb_box(&b,  0.18f, 1.06f, -0.03f,  0.23f, 1.24f,  0.03f, 236, 194,  74); /* Gold vest buttons */
-        /* Arms + White Cuffs + Open Guild Ledger Clipboard in right hand */
-        mb_box(&b, -0.08f, 0.98f, -0.34f,  0.14f, 1.40f, -0.22f, 244, 244, 248);
-        mb_box(&b, -0.08f, 0.98f,  0.22f,  0.14f, 1.40f,  0.34f, 244, 244, 248);
-        mb_box(&b,  0.12f, 0.96f,  0.16f,  0.42f, 1.16f,  0.38f, 156, 102,  54); /* Wooden clipboard */
-        mb_box(&b,  0.15f, 1.12f,  0.19f,  0.40f, 1.19f,  0.35f, 248, 242, 224); /* Guild quest ledger */
-        /* Cute Anime Head, Blush, Big Violet Eyes & Chestnut-Rose Bob Hair */
-        mb_box(&b, -0.18f, 1.46f, -0.19f,  0.20f, 1.86f,  0.19f, 250, 212, 188);
-        mb_box(&b,  0.18f, 1.62f, -0.13f,  0.23f, 1.72f, -0.04f, 126,  64, 188); /* Big anime eye L */
-        mb_box(&b,  0.18f, 1.62f,  0.04f,  0.23f, 1.72f,  0.13f, 126,  64, 188); /* Big anime eye R */
-        mb_box(&b,  0.19f, 1.55f, -0.16f,  0.22f, 1.60f, -0.08f, 248, 152, 168); /* Cheek blush L */
-        mb_box(&b,  0.19f, 1.55f,  0.08f,  0.22f, 1.60f,  0.16f, 248, 152, 168); /* Cheek blush R */
-        mb_box(&b, -0.23f, 1.44f, -0.23f,  0.16f, 1.92f,  0.23f, 152,  82,  92); /* Stylish anime bob hair */
-        mb_box(&b,  0.04f, 1.78f, -0.21f,  0.23f, 1.92f,  0.21f, 164,  92, 102); /* Front hair bangs */
-        /* Hairband + Tall Perky White/Pink Anime Bunny Ears! */
-        mb_box(&b, -0.06f, 1.88f, -0.22f,  0.08f, 1.96f,  0.22f,  32,  32,  46); /* Black headband */
-        mb_box(&b, -0.06f, 1.94f, -0.18f,  0.08f, 2.52f, -0.06f, 248, 246, 250); /* Tall white Bunny Ear L */
-        mb_box(&b, -0.06f, 1.94f,  0.06f,  0.08f, 2.52f,  0.18f, 248, 246, 250); /* Tall white Bunny Ear R */
-        mb_box(&b,  0.04f, 2.00f, -0.15f,  0.10f, 2.44f, -0.09f, 252, 168, 192); /* Pink inner ear L */
-        mb_box(&b,  0.04f, 2.00f,  0.09f,  0.10f, 2.44f,  0.15f, 252, 168, 192); /* Pink inner ear R */
-        g_mesh.bunny_girl = mb_finish(&b, 28.0f);
+        /* Model 25: Pure-Quad Studio Anime Bunny Girl (Black High-Cut Leotard, Emerald Bow, Organic Tall Ears & Fluffy Tail!) */
+        g_mesh.bunny_girl = sp_build_bunny_pq_mesh(1.0f, 0);
     }
     {
         /* L-Shaped Wooden Guild Reception Desk (matches isometric reference: main front counter + left return,
@@ -4713,6 +5162,380 @@ void sp_meshes_init(e3d_t *e) {
         mb_box(&b, -0.85f, 0.03f, -0.42f,  0.85f, 0.06f,  0.42f, 186,  84,  56); /* Center motif */
         g_mesh.rug = mb_finish(&b, 32.0f);
     }
+
+    /* ══════════════════════════════════════════════════════════════════════════
+     * NEW TWIN-WORLD BESTIARY: GIANT WASP, WOOD DRYAD, HORNED BUNNY, WOLF KOBOLD
+     * + OFF-PATH EXPLORATION LANDMARK PROPS (CARROT, STANDING STONE, AMBUSH, LEAF, HACK, HIVE, LAMIA NEST)
+     * ══════════════════════════════════════════════════════════════════════════ */
+    {
+        /* Giant Wasp: Oversized hovering yellow-black striped hornet w/ translucent wings & barbed stinger! */
+        mb_t b; mb_init(&b, 220, 320);
+        mb_box(&b, -0.38f, 1.35f, -0.95f,  0.38f, 1.92f, -0.35f, 250, 210,  26); /* Yellow band 1 */
+        mb_box(&b, -0.35f, 1.38f, -1.32f,  0.35f, 1.88f, -0.95f,  28,  24,  24); /* Black band */
+        mb_box(&b, -0.28f, 1.42f, -1.65f,  0.28f, 1.82f, -1.32f, 250, 210,  26); /* Yellow band 2 */
+        mb_box(&b, -0.09f, 1.48f, -2.18f,  0.09f, 1.66f, -1.65f,  24,  20,  24); /* Barbed stinger! */
+        mb_box(&b, -0.34f, 1.42f, -0.35f,  0.34f, 1.98f,  0.36f,  36,  30,  26); /* Dark thorax */
+        mb_box(&b, -0.30f, 1.44f,  0.36f,  0.30f, 1.92f,  0.88f, 236, 190,  30); /* Wasp head */
+        mb_box(&b, -0.32f, 1.58f,  0.76f, -0.14f, 1.80f,  0.94f, 255,  66,  20); /* Amber eye L */
+        mb_box(&b,  0.14f, 1.58f,  0.76f,  0.32f, 1.80f,  0.94f, 255,  66,  20); /* Amber eye R */
+        mb_box(&b, -1.85f, 1.98f, -0.55f, -0.24f, 2.06f,  0.32f, 216, 240, 250); /* Wide wing L */
+        mb_box(&b,  0.24f, 1.98f, -0.55f,  1.85f, 2.06f,  0.32f, 216, 240, 250); /* Wide wing R */
+        g_mesh.giant_wasp = mb_finish(&b, 26.0f);
+    }
+    {
+        /* Wood Dryad: Tall bark-and-emerald forest spirit w/ glowing heartwood core, antler crown & wisps! */
+        mb_t b; mb_init(&b, 240, 340);
+        mb_box(&b, -0.58f, 0.00f, -0.58f,  0.58f, 0.88f,  0.58f,  66, 112,  56); /* Root-woven lower skirt */
+        mb_box(&b, -0.44f, 0.86f, -0.42f,  0.44f, 1.54f,  0.42f,  84, 134,  66); /* Emerald robe */
+        mb_box(&b, -0.32f, 1.52f, -0.24f,  0.32f, 2.38f,  0.24f, 108,  76,  46); /* Living-bark torso */
+        mb_box(&b, -0.16f, 1.78f,  0.20f,  0.16f, 2.14f,  0.30f,  76, 250, 158); /* Glowing heartwood core! */
+        mb_box(&b, -0.78f, 1.98f, -0.14f, -0.32f, 2.22f,  0.28f,  92, 132,  60); /* Vine arm L */
+        mb_box(&b,  0.32f, 1.98f, -0.14f,  0.78f, 2.22f,  0.28f,  92, 132,  60); /* Vine arm R */
+        mb_box(&b, -0.24f, 2.38f, -0.22f,  0.24f, 2.80f,  0.22f, 168, 220, 164); /* Nymph head */
+        mb_box(&b, -0.15f, 2.56f,  0.20f, -0.05f, 2.66f,  0.27f,  82, 255, 184); /* Glowing eye L */
+        mb_box(&b,  0.05f, 2.56f,  0.20f,  0.15f, 2.66f,  0.27f,  82, 255, 184); /* Glowing eye R */
+        mb_box(&b, -0.40f, 2.78f, -0.08f, -0.24f, 3.45f,  0.08f,  96,  62,  36); /* Antler L */
+        mb_box(&b,  0.24f, 2.78f, -0.08f,  0.40f, 3.45f,  0.08f,  96,  62,  36); /* Antler R */
+        mb_box(&b, -0.72f, 3.10f, -0.58f,  0.72f, 3.68f,  0.58f,  52, 194,  82); /* Lush leafy crown! */
+        g_mesh.wood_dryad = mb_finish(&b, 26.0f);
+    }
+    {
+        /* Horned Bunny (Isekai Almiraj): Fluffy white rabbit w/ crimson eyes, tall pink-lined ears & gleaming gold horn! */
+        mb_t b; mb_init(&b, 200, 300);
+        mb_box(&b, -0.44f, 0.00f, -0.56f,  0.44f, 0.58f,  0.52f, 246, 242, 232); /* Fluffy plump body */
+        mb_box(&b, -0.20f, 0.18f, -0.78f,  0.20f, 0.44f, -0.54f, 255, 252, 252); /* Cotton tail! */
+        mb_box(&b, -0.32f, 0.48f,  0.28f,  0.32f, 0.94f,  0.88f, 248, 244, 236); /* Cute rabbit head */
+        mb_box(&b, -0.24f, 0.68f,  0.84f, -0.10f, 0.80f,  0.92f, 244,  36,  46); /* Red eye L */
+        mb_box(&b,  0.10f, 0.68f,  0.84f,  0.24f, 0.80f,  0.92f, 244,  36,  46); /* Red eye R */
+        mb_box(&b, -0.24f, 0.92f,  0.34f, -0.08f, 1.66f,  0.50f, 246, 242, 234); /* Tall bunny ear L */
+        mb_box(&b,  0.08f, 0.92f,  0.34f,  0.24f, 1.66f,  0.50f, 246, 242, 234); /* Tall bunny ear R */
+        mb_box(&b, -0.20f, 0.98f,  0.46f, -0.12f, 1.54f,  0.54f, 248, 162, 184); /* Pink inner ear L */
+        mb_box(&b,  0.12f, 0.98f,  0.46f,  0.20f, 1.54f,  0.54f, 248, 162, 184); /* Pink inner ear R */
+        mb_box(&b, -0.10f, 0.86f,  0.74f,  0.10f, 1.28f,  0.96f, 250, 224, 108); /* Ivory-gold horn base */
+        mb_box(&b, -0.06f, 1.26f,  0.82f,  0.06f, 1.72f,  0.98f, 255, 236, 138); /* Sharp Almiraj horn tip! */
+        g_mesh.horned_bunny = mb_finish(&b, 24.0f);
+    }
+    {
+        /* Wolf Kobold: Canine wolf-headed armored dungeon/swamp raider w/ leather cuirass, buckler & polearm! */
+        mb_t b; mb_init(&b, 260, 380);
+        mb_box(&b, -0.28f, 0.00f, -0.16f, -0.08f, 0.78f,  0.16f,  92,  86,  96); /* Lupine leg L */
+        mb_box(&b,  0.08f, 0.00f, -0.16f,  0.28f, 0.78f,  0.16f,  92,  86,  96); /* Lupine leg R */
+        mb_box(&b, -0.38f, 0.74f, -0.26f,  0.38f, 1.64f,  0.26f, 114,  74,  48); /* Leather armor cuirass */
+        mb_box(&b, -0.12f, 0.62f, -0.78f,  0.12f, 0.86f, -0.24f,  80,  76,  86); /* Bushy wolf tail! */
+        mb_box(&b, -0.28f, 1.64f, -0.24f,  0.28f, 2.08f,  0.28f,  96,  90, 102); /* Wolf head */
+        mb_box(&b, -0.16f, 1.68f,  0.26f,  0.16f, 1.92f,  0.66f, 112, 106, 118); /* Snarling wolf snout! */
+        mb_box(&b, -0.24f, 2.06f, -0.06f, -0.10f, 2.40f,  0.10f,  86,  80,  92); /* Pointed wolf ear L */
+        mb_box(&b,  0.10f, 2.06f, -0.06f,  0.24f, 2.40f,  0.10f,  86,  80,  92); /* Pointed wolf ear R */
+        mb_box(&b, -0.20f, 1.88f,  0.26f, -0.08f, 1.98f,  0.34f, 255, 214,  36); /* Yellow eye L */
+        mb_box(&b,  0.08f, 1.88f,  0.26f,  0.20f, 1.98f,  0.34f, 255, 214,  36); /* Yellow eye R */
+        mb_box(&b, -0.62f, 0.92f, -0.08f, -0.44f, 1.62f,  0.54f, 148, 154, 166); /* Spiked iron buckler! */
+        mb_box(&b,  0.42f, 0.42f,  0.18f,  0.54f, 2.48f,  0.30f, 116,  78,  42); /* Polearm shaft */
+        mb_box(&b,  0.36f, 2.42f,  0.14f,  0.60f, 2.96f,  0.34f, 206, 214, 224); /* Iron spearhead! */
+        g_mesh.wolf_kobold = mb_finish(&b, 26.0f);
+    }
+    {
+        /* Colossal Volcanic-Soil Giant Carrot (Carrotvale Bunny-Girl Village!) */
+        mb_t b; mb_init(&b, 140, 220);
+        mb_box(&b, -1.25f, -0.40f, -1.25f, 1.25f, 0.45f, 1.25f,  84,  54,  34); /* Soil mound */
+        mb_box(&b, -0.82f,  0.40f, -0.82f, 0.82f, 2.15f, 0.82f, 250, 118,  20); /* Giant orange carrot! */
+        mb_box(&b, -0.96f,  2.10f, -0.96f, 0.96f, 2.65f, 0.96f, 242, 102,  16); /* Broad carrot crown */
+        mb_box(&b, -1.15f,  2.65f, -1.15f, 1.15f, 3.65f, 1.15f,  36, 174,  52); /* Lush emerald fronds! */
+        mb_box(&b, -0.72f,  3.60f, -0.72f, 0.72f, 4.45f, 0.72f,  46, 198,  64);
+        g_mesh.giant_carrot = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Skyrim-Style Carved Rune Standing Stone Monolith Circle! */
+        mb_t b; mb_init(&b, 180, 260);
+        mb_box(&b, -2.40f, -0.60f, -2.40f,  2.40f, 0.40f,  2.40f, 116, 120, 126); /* Stone dais */
+        mb_box(&b, -0.68f,  0.40f, -0.48f,  0.68f, 5.20f,  0.48f,  98, 104, 114); /* Tall rune monolith */
+        mb_box(&b, -0.22f,  1.20f,  0.46f,  0.22f, 4.40f,  0.54f,  72, 226, 255); /* Glowing cyan rune strip! */
+        mb_box(&b, -0.22f,  1.20f, -0.54f,  0.22f, 4.40f, -0.46f,  72, 226, 255);
+        mb_box(&b, -0.74f,  2.80f, -0.54f,  0.74f, 3.08f,  0.54f,  72, 226, 255); /* Rune ring */
+        mb_box(&b, -2.00f,  0.40f,  0.90f, -1.35f, 2.55f,  1.45f, 108, 112, 118); /* Perimeter stone 1 */
+        mb_box(&b,  1.35f,  0.40f,  0.90f,  2.00f, 2.25f,  1.45f, 108, 112, 118); /* Perimeter stone 2 */
+        mb_box(&b, -0.35f,  0.40f, -2.10f,  0.35f, 2.85f, -1.55f, 108, 112, 118); /* Perimeter stone 3 */
+        g_mesh.standing_stone = mb_finish(&b, 36.0f);
+    }
+    {
+        /* Baldur's Gate-Style Overturned Roadside Ambush Merchant Cart! */
+        mb_t b; mb_init(&b, 180, 260);
+        mb_box(&b, -1.90f, 0.00f, -0.95f,  1.40f, 1.15f,  0.95f, 124,  78,  42); /* Overturned cart bed */
+        mb_box(&b, -1.65f, 1.10f, -0.85f,  1.25f, 2.05f,  0.85f, 226, 214, 188); /* Tattered white canvas */
+        mb_box(&b, -2.25f, 0.00f,  1.05f, -1.15f, 0.22f,  2.15f,  92,  58,  32); /* Broken spoked wheel */
+        mb_box(&b,  1.55f, 0.00f, -0.20f,  2.45f, 0.78f,  0.70f, 174, 124,  62); /* Spilled loot crate */
+        mb_box(&b,  1.85f, 0.00f,  1.15f,  2.55f, 0.45f,  1.85f,  96,  92,  88); /* Ambush fire stones */
+        mb_box(&b,  1.95f, 0.45f,  1.25f,  2.45f, 1.35f,  1.75f, 255, 118,  26); /* Ambush flame! */
+        g_mesh.ambush_cart = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Harry Potter-Style Floating Golden-Leaf & Rune Puzzle Pedestal! */
+        mb_t b; mb_init(&b, 180, 260);
+        mb_box(&b, -2.10f, -0.40f, -2.10f,  2.10f, 0.30f,  2.10f, 118, 128, 118); /* Mossy puzzle ring */
+        mb_box(&b, -0.68f,  0.30f, -0.68f,  0.68f, 1.65f,  0.68f, 194, 198, 184); /* Central rune pedestal */
+        mb_box(&b, -0.42f,  1.95f, -0.42f,  0.42f, 2.85f,  0.42f,  58, 246, 174); /* Levitating emerald crystal! */
+        mb_box(&b, -1.80f,  0.30f,  0.80f, -1.35f, 1.95f,  1.25f, 188, 192, 178); /* Focus pillar 1 */
+        mb_box(&b,  1.35f,  0.30f,  0.80f,  1.80f, 1.95f,  1.25f, 188, 192, 178); /* Focus pillar 2 */
+        mb_box(&b, -0.24f,  0.30f, -1.95f,  0.24f, 1.95f, -1.50f, 188, 192, 178); /* Focus pillar 3 */
+        /* Floating golden-leaf glints hovering overhead! */
+        mb_box(&b, -1.65f,  2.85f, -0.25f, -1.15f, 3.25f,  0.25f, 255, 220,  56);
+        mb_box(&b,  1.15f,  3.25f, -0.25f,  1.65f, 3.65f,  0.25f, 255, 220,  56);
+        mb_box(&b, -0.25f,  3.05f,  1.15f,  0.25f, 3.45f,  1.65f,  88, 250, 112);
+        mb_box(&b, -0.25f,  3.45f, -1.65f,  0.25f, 3.85f, -1.15f,  88, 250, 112);
+        g_mesh.leaf_puzzle = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Cyberpunk-Steampunk Clockwork Hack / Data-Relay Terminal w/ Twin Tesla Spires! */
+        mb_t b; mb_init(&b, 180, 260);
+        mb_box(&b, -1.45f, -0.40f, -1.25f,  1.45f, 0.35f,  1.25f,  76,  82,  92); /* Riveted base */
+        mb_box(&b, -1.15f,  0.35f, -0.72f,  1.15f, 2.75f,  0.55f,  62,  68,  78); /* Iron relay cabinet */
+        mb_box(&b, -1.22f,  2.55f, -0.78f,  1.22f, 2.82f,  0.62f, 210, 158,  62); /* Brass crown trim */
+        mb_box(&b, -0.82f,  1.35f,  0.52f,  0.82f, 2.25f,  0.66f,  36, 246, 246); /* Glowing cyan screen! */
+        mb_box(&b, -0.88f,  0.68f,  0.55f,  0.88f, 1.15f,  1.05f, 198, 148,  56); /* Brass keyboard deck */
+        mb_box(&b, -0.85f,  2.80f, -0.22f, -0.58f, 4.95f,  0.06f, 204, 132,  56); /* Tesla spire L */
+        mb_box(&b,  0.58f,  2.80f, -0.22f,  0.85f, 4.55f,  0.06f, 204, 132,  56); /* Tesla spire R */
+        mb_box(&b, -0.92f,  4.95f, -0.28f, -0.52f, 5.45f,  0.12f,  42, 250, 255); /* Spark tip L */
+        mb_box(&b,  0.52f,  4.55f, -0.28f,  0.92f, 5.05f,  0.12f,  42, 250, 255); /* Spark tip R */
+        g_mesh.hack_node = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Papery Striped Giant Wasp Hive Mound! */
+        mb_t b; mb_init(&b, 120, 180);
+        mb_box(&b, -1.55f, -0.40f, -1.55f,  1.55f, 1.15f,  1.55f, 174, 144,  88);
+        mb_box(&b, -1.25f,  1.15f, -1.25f,  1.25f, 2.25f,  1.25f, 152, 122,  72);
+        mb_box(&b, -0.88f,  2.25f, -0.88f,  0.88f, 3.15f,  0.88f, 184, 154,  92);
+        mb_box(&b, -0.42f,  0.45f,  1.52f,  0.42f, 1.05f,  1.62f,  20,  16,  14); /* Dark hive mouth */
+        g_mesh.wasp_hive = mb_finish(&b, 32.0f);
+    }
+    {
+        /* Mossy Serpentine Underground Lamia Nest Vault Entrance! */
+        mb_t b; mb_init(&b, 180, 260);
+        mb_box(&b, -2.65f, -0.60f, -2.10f,  2.65f, 0.45f,  2.10f,  72,  92,  76); /* Mossy stone pad */
+        mb_box(&b, -2.25f,  0.45f, -0.55f, -1.20f, 3.85f,  0.75f,  62, 122,  86); /* Jade serpent pillar L */
+        mb_box(&b,  1.20f,  0.45f, -0.55f,  2.25f, 3.85f,  0.75f,  62, 122,  86); /* Jade serpent pillar R */
+        mb_box(&b, -2.45f,  3.75f, -0.65f,  2.45f, 4.75f,  0.85f,  56, 112,  82); /* Carved serpent lintel */
+        mb_box(&b, -0.68f,  4.75f, -0.45f,  0.68f, 5.75f,  0.45f,  46, 224, 118); /* Glowing emerald crest! */
+        mb_box(&b, -1.20f,  0.40f, -1.20f,  1.20f, 3.75f,  0.35f,  10,  16,  14); /* Pitch-black cavern mouth */
+        mb_box(&b, -2.15f,  0.45f,  1.45f, -1.45f, 1.95f,  2.15f,  46, 250, 112); /* Venom brazier L */
+        mb_box(&b,  1.45f,  0.45f,  1.45f,  2.15f, 1.95f,  2.15f,  46, 250, 112); /* Venom brazier R */
+        g_mesh.lamia_nest = mb_finish(&b, 36.0f);
+    }
+    /* 3 Ultra-Fast Textured Steampunk Brick & Brass Curved City Wall Arcs (replaces 48 wall props -> ~90% fewer tris!) */
+    {
+        static const float arc_spans[3] = { 38.0f, 122.0f, 160.0f };
+        static const int   arc_segs[3]  = { 4, 10, 12 };
+        const float R = 72.0f; /* Exact 36-tile radius of Round Clockwork City! */
+        for (int ai = 0; ai < 3; ai++) {
+            int ns = arc_segs[ai];
+            float span_rad = arc_spans[ai] * (3.1415926f / 180.0f);
+            float a0 = -0.5f * span_rad;
+            float da = span_rad / (float)ns;
+            mb_t b; mb_init(&b, ns * 16 + 32, ns * 14 + 32);
+            const float rin = R - 1.35f, rout = R + 1.35f;
+            const float y0 = -2.0f, y1 = 5.4f, y2 = 6.2f;
+            for (int si = 0; si < ns; si++) {
+                float t0 = a0 + da * (float)si;
+                float t1 = a0 + da * (float)(si + 1);
+                float c0 = cosf(t0), s0 = sinf(t0);
+                float c1 = cosf(t1), s1 = sinf(t1);
+                float xi0 = c0 * rin  - R, zi0 = s0 * rin;
+                float xi1 = c1 * rin  - R, zi1 = s1 * rin;
+                float xo0 = c0 * rout - R, zo0 = s0 * rout;
+                float xo1 = c1 * rout - R, zo1 = s1 * rout;
+                int bo0 = mb_v(&b, xo0, y0, zo0), bo1 = mb_v(&b, xo1, y0, zo1);
+                int mo0 = mb_v(&b, xo0, y1, zo0), mo1 = mb_v(&b, xo1, y1, zo1);
+                int to0 = mb_v(&b, xo0, y2, zo0), to1 = mb_v(&b, xo1, y2, zo1);
+                int bi0 = mb_v(&b, xi0, y0, zi0), bi1 = mb_v(&b, xi1, y0, zi1);
+                int mi0 = mb_v(&b, xi0, y1, zi0), mi1 = mb_v(&b, xi1, y1, zi1);
+                int ti0 = mb_v(&b, xi0, y2, zi0), ti1 = mb_v(&b, xi1, y2, zi1);
+                /* Outer & inner Steampunk Brick wall faces */
+                mb_quad_t(&b, bo0, bo1, mo1, mo0, 146, 134, 122, TEX_SP_BRICK, 64, 48);
+                mb_quad_t(&b, bi1, bi0, mi0, mi1, 132, 120, 110, TEX_SP_BRICK, 64, 48);
+                /* Burnished Brass Crown Trim Band + Parapet Top! */
+                mb_quad_t(&b, mo0, mo1, to1, to0, 218, 168,  66, TEX_SP_BRASS, 64, 16);
+                mb_quad_t(&b, mi1, mi0, ti0, ti1, 204, 154,  58, TEX_SP_BRASS, 64, 16);
+                mb_quad_t(&b, ti0, to0, to1, ti1, 138, 132, 122, TEX_STONE_WALL, 32, 32);
+            }
+            g_mesh.cw_wall_arc[ai] = mb_finish(&b, 156.0f);
+        }
+    }
+
+    /* Bake Krivanek et al. (2003) 4-Angle 48x48 Binary-Cutout Tree Impostors directly via offscreen e3d! */
+    if (!s_tree_imp_buf) {
+        size_t npx = (size_t)SP_TREE_IMP_SPECIES * SP_TREE_IMP_ANGLES * SP_TREE_IMP_SZ * SP_TREE_IMP_SZ;
+        s_tree_imp_buf = (uint16_t *)malloc(npx * sizeof(uint16_t));
+    }
+    if (s_tree_imp_buf) {
+        e3d_t *baker = e3d_create(SP_TREE_IMP_SZ, SP_TREE_IMP_SZ, 1);
+        if (baker) {
+            sp_meshes_bind_textures(baker);
+            e3d_params *bp = e3d_params_get(baker);
+            bp->clear_rgb565 = 0xF81Fu; /* Magenta chroma key -> replaced with binary 0x0000 cutout! */
+            bp->fog_density  = 0.0f;
+            bp->fog_keep_bg  = true;
+            bp->shadows      = false;
+            bp->dither       = false;
+            bp->dark_halo    = false;
+            bp->ambient      = 0.46f;
+            bp->diffuse      = 0.64f;
+            bp->specular     = 0.04f;
+            e3d_light *bl = e3d_light_get(baker);
+            bl->pos[0] = -14.0f; bl->pos[1] = 18.0f; bl->pos[2] = -10.0f;
+            bl->r = 255.0f; bl->g = 248.0f; bl->b = 232.0f;
+
+            const e3d_mesh *src_m[SP_TREE_IMP_SPECIES] = {
+                g_mesh.tree[0], g_mesh.pine[0], g_mesh.palm[0], g_mesh.cherry_tree[0], g_mesh.willow_tree[0]
+            };
+            const float dist = 16.0f;
+            for (int sp = 0; sp < SP_TREE_IMP_SPECIES; sp++) {
+                e3d_camera *bc = e3d_cam(baker);
+                bc->pos[0] = -dist; bc->pos[1] = g_tree_imp_cy[sp]; bc->pos[2] = 0.0f;
+                bc->heading = 0.0f; bc->pitch = 0.0f; bc->tilt = 0.0f;
+                e3d_set_focal(baker, (float)SP_TREE_IMP_SZ * (dist / g_tree_imp_wh[sp]));
+                for (int ai = 0; ai < SP_TREE_IMP_ANGLES; ai++) {
+                    uint16_t *dst = s_tree_imp_buf + ((sp * SP_TREE_IMP_ANGLES + ai) * (SP_TREE_IMP_SZ * SP_TREE_IMP_SZ));
+                    e3d_object o;
+                    e3d_object_init(&o, src_m[sp]);
+                    e3d_rotate(&o.m, 0.0f, (float)ai * 90.0f, 0.0f);
+                    o.flags = E3D_NO_SHADOW;
+                    e3d_begin(baker, dst, SP_TREE_IMP_SZ);
+                    e3d_draw(baker, &o);
+                    e3d_end(baker);
+                    for (int pi = 0; pi < SP_TREE_IMP_SZ * SP_TREE_IMP_SZ; pi++) {
+                        if (dst[pi] == 0xF81Fu) dst[pi] = 0x0000u;
+                        else if (dst[pi] == 0x0000u) dst[pi] = 0x0821u;
+                    }
+                    memset(&g_tree_imp[sp][ai], 0, sizeof(e3d_sprite));
+                    g_tree_imp[sp][ai].w = SP_TREE_IMP_SZ;
+                    g_tree_imp[sp][ai].h = SP_TREE_IMP_SZ;
+                    g_tree_imp[sp][ai].format = E3D_SPRITE_RGB565;
+                    g_tree_imp[sp][ai].flags  = E3D_SPRITE_KEY;
+                    g_tree_imp[sp][ai].key    = 0x0000u;
+                    g_tree_imp[sp][ai].pixels = dst;
+                }
+            }
+            e3d_destroy(baker);
+        }
+    }
+
+    /* Bake RiLoD / Krivanek 4-Angle 64x64 Distant Clockwork Skyline Impostors (Clock Tower, Citadel, Guild, Boiler, Rocket!) */
+    if (!s_sky_imp_buf) {
+        size_t npx = (size_t)SP_SKY_IMP_COUNT * SP_SKY_IMP_ANGLES * SP_SKY_IMP_SZ * SP_SKY_IMP_SZ;
+        s_sky_imp_buf = (uint16_t *)malloc(npx * sizeof(uint16_t));
+    }
+    if (s_sky_imp_buf) {
+        e3d_t *sbaker = e3d_create(SP_SKY_IMP_SZ, SP_SKY_IMP_SZ, 1);
+        if (sbaker) {
+            sp_meshes_bind_textures(sbaker);
+            e3d_params *bp = e3d_params_get(sbaker);
+            bp->clear_rgb565 = 0xF81Fu;
+            bp->fog_density  = 0.0f;
+            bp->fog_keep_bg  = true;
+            bp->shadows      = false;
+            bp->dither       = false;
+            bp->dark_halo    = false;
+            bp->ambient      = 0.48f;
+            bp->diffuse      = 0.62f;
+            bp->specular     = 0.06f;
+            e3d_light *bl = e3d_light_get(sbaker);
+            bl->pos[0] = -24.0f; bl->pos[1] = 32.0f; bl->pos[2] = -18.0f;
+            bl->r = 255.0f; bl->g = 248.0f; bl->b = 232.0f;
+
+            const e3d_mesh *sky_m[SP_SKY_IMP_COUNT] = {
+                g_mesh.sp_clock_tower, g_mesh.sp_castle_keep, g_mesh.sp_guild_hall,
+                g_mesh.sp_boiler_tank, g_mesh.rocket_full
+            };
+            const float dist = 34.0f;
+            for (int si = 0; si < SP_SKY_IMP_COUNT; si++) {
+                e3d_camera *bc = e3d_cam(sbaker);
+                bc->pos[0] = -dist; bc->pos[1] = g_sky_imp_cy[si]; bc->pos[2] = 0.0f;
+                bc->heading = 0.0f; bc->pitch = 0.0f; bc->tilt = 0.0f;
+                e3d_set_focal(sbaker, (float)SP_SKY_IMP_SZ * (dist / g_sky_imp_wh[si]));
+                for (int ai = 0; ai < SP_SKY_IMP_ANGLES; ai++) {
+                    uint16_t *dst = s_sky_imp_buf + ((si * SP_SKY_IMP_ANGLES + ai) * (SP_SKY_IMP_SZ * SP_SKY_IMP_SZ));
+                    e3d_object o;
+                    e3d_object_init(&o, sky_m[si]);
+                    e3d_rotate(&o.m, 0.0f, (float)ai * 90.0f, 0.0f);
+                    o.flags = E3D_NO_SHADOW;
+                    e3d_begin(sbaker, dst, SP_SKY_IMP_SZ);
+                    e3d_draw(sbaker, &o);
+                    e3d_end(sbaker);
+                    for (int pi = 0; pi < SP_SKY_IMP_SZ * SP_SKY_IMP_SZ; pi++) {
+                        if (dst[pi] == 0xF81Fu) dst[pi] = 0x0000u;
+                        else if (dst[pi] == 0x0000u) dst[pi] = 0x0821u;
+                    }
+                    memset(&g_sky_imp[si][ai], 0, sizeof(e3d_sprite));
+                    g_sky_imp[si][ai].w = SP_SKY_IMP_SZ;
+                    g_sky_imp[si][ai].h = SP_SKY_IMP_SZ;
+                    g_sky_imp[si][ai].format = E3D_SPRITE_RGB565;
+                    g_sky_imp[si][ai].flags  = E3D_SPRITE_KEY;
+                    g_sky_imp[si][ai].key    = 0x0000u;
+                    g_sky_imp[si][ai].pixels = dst;
+                }
+            }
+            e3d_destroy(sbaker);
+        }
+    }
+
+    /* Bake Mid-Distance 4-Angle 56x56 Town-House Impostors (Clockwork City & Town residential/shop rings >46m!) */
+    if (!s_house_imp_buf) {
+        size_t npx = (size_t)SP_HOUSE_IMP_COUNT * SP_HOUSE_IMP_ANGLES * SP_HOUSE_IMP_SZ * SP_HOUSE_IMP_SZ;
+        s_house_imp_buf = (uint16_t *)malloc(npx * sizeof(uint16_t));
+    }
+    if (s_house_imp_buf) {
+        e3d_t *hbaker = e3d_create(SP_HOUSE_IMP_SZ, SP_HOUSE_IMP_SZ, 1);
+        if (hbaker) {
+            sp_meshes_bind_textures(hbaker);
+            e3d_params *bp = e3d_params_get(hbaker);
+            bp->clear_rgb565 = 0xF81Fu;
+            bp->fog_density  = 0.0f;
+            bp->fog_keep_bg  = true;
+            bp->shadows      = false;
+            bp->dither       = false;
+            bp->dark_halo    = false;
+            bp->ambient      = 0.48f;
+            bp->diffuse      = 0.62f;
+            bp->specular     = 0.05f;
+            e3d_light *bl = e3d_light_get(hbaker);
+            bl->pos[0] = -20.0f; bl->pos[1] = 26.0f; bl->pos[2] = -14.0f;
+            bl->r = 255.0f; bl->g = 248.0f; bl->b = 232.0f;
+
+            const e3d_mesh *house_m[SP_HOUSE_IMP_COUNT] = {
+                g_mesh.sp_cottage, g_mesh.sp_townhome, g_mesh.sp_house_coastal, g_mesh.sp_house_chalet,
+                g_mesh.sp_inn_ext, g_mesh.sp_gen_shop, g_mesh.sp_coffee_shop,   g_mesh.sp_forge,
+                g_mesh.cottage,    g_mesh.med_cottage, g_mesh.med_inn_ext,      g_mesh.med_townhome
+            };
+            const float dist = 24.0f;
+            for (int hi = 0; hi < SP_HOUSE_IMP_COUNT; hi++) {
+                if (!house_m[hi]) continue;
+                e3d_camera *bc = e3d_cam(hbaker);
+                bc->pos[0] = -dist; bc->pos[1] = g_house_imp_cy[hi]; bc->pos[2] = 0.0f;
+                bc->heading = 0.0f; bc->pitch = 0.0f; bc->tilt = 0.0f;
+                e3d_set_focal(hbaker, (float)SP_HOUSE_IMP_SZ * (dist / g_house_imp_wh[hi]));
+                for (int ai = 0; ai < SP_HOUSE_IMP_ANGLES; ai++) {
+                    uint16_t *dst = s_house_imp_buf + ((hi * SP_HOUSE_IMP_ANGLES + ai) * (SP_HOUSE_IMP_SZ * SP_HOUSE_IMP_SZ));
+                    e3d_object o;
+                    e3d_object_init(&o, house_m[hi]);
+                    e3d_rotate(&o.m, 0.0f, (float)ai * 90.0f, 0.0f);
+                    o.flags = E3D_NO_SHADOW;
+                    e3d_begin(hbaker, dst, SP_HOUSE_IMP_SZ);
+                    e3d_draw(hbaker, &o);
+                    e3d_end(hbaker);
+                    for (int pi = 0; pi < SP_HOUSE_IMP_SZ * SP_HOUSE_IMP_SZ; pi++) {
+                        if (dst[pi] == 0xF81Fu) dst[pi] = 0x0000u;
+                        else if (dst[pi] == 0x0000u) dst[pi] = 0x0821u;
+                    }
+                    memset(&g_house_imp[hi][ai], 0, sizeof(e3d_sprite));
+                    g_house_imp[hi][ai].w = SP_HOUSE_IMP_SZ;
+                    g_house_imp[hi][ai].h = SP_HOUSE_IMP_SZ;
+                    g_house_imp[hi][ai].format = E3D_SPRITE_RGB565;
+                    g_house_imp[hi][ai].flags  = E3D_SPRITE_KEY;
+                    g_house_imp[hi][ai].key    = 0x0000u;
+                    g_house_imp[hi][ai].pixels = dst;
+                }
+            }
+            e3d_destroy(hbaker);
+        }
+    }
 }
 
 void sp_meshes_free(void) {
@@ -4721,4 +5544,7 @@ void sp_meshes_free(void) {
     for (int i = 0; i < n; i++) {
         if (ptrs[i]) { e3d_mesh_free(ptrs[i]); ptrs[i] = NULL; }
     }
+    if (s_tree_imp_buf)  { free(s_tree_imp_buf);  s_tree_imp_buf  = NULL; }
+    if (s_sky_imp_buf)   { free(s_sky_imp_buf);   s_sky_imp_buf   = NULL; }
+    if (s_house_imp_buf) { free(s_house_imp_buf); s_house_imp_buf = NULL; }
 }

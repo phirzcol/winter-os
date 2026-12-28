@@ -27,9 +27,9 @@ static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_dsi_bus_handle_t s_bus;
 static esp_ldo_channel_handle_t s_ldo;
 static uint16_t *s_fbs[NUM_FBS];
-static SemaphoreHandle_t s_vsync;
-static portMUX_TYPE s_flip_lock = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t s_refresh;
+static SemaphoreHandle_t DRAM_ATTR s_vsync;
+static portMUX_TYPE DRAM_ATTR s_flip_lock = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t DRAM_ATTR s_refresh;
 static uint32_t s_flip_after;
 static int s_visible;
 static int s_brightness = 100;
@@ -188,7 +188,10 @@ esp_err_t bsp_display_show(int index)
                                               BOARD_LCD_H_RES, BOARD_LCD_V_RES, s_fbs[index]);
     if (err != ESP_OK) { ESP_LOGE(TAG, "panel flip: %s", esp_err_to_name(err)); return err; }
     portENTER_CRITICAL(&s_flip_lock);
-    /* Two refresh completions conservatively retire the previous scan-out. */
+    /* esp_lcd_panel_draw_bitmap() already latched dpi_panel->cur_fb_index = index before
+     * returning, and portENTER_CRITICAL provides a full memory fence. The very next
+     * on_frame_buf_complete ISR (mipi_dsi_dma_trans_done_cb) is therefore guaranteed to
+     * have switched DW-GDMA onto s_fbs[index], completely retiring the previous buffer. */
     s_flip_after = s_refresh;
     s_pending = true;
     s_visible = index;
@@ -202,7 +205,7 @@ bool bsp_display_wait_flip(uint32_t timeout_ms)
     int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     for (;;) {
         portENTER_CRITICAL(&s_flip_lock);
-        bool done = !s_pending || (uint32_t)(s_refresh - s_flip_after) >= 2;
+        bool done = !s_pending || (uint32_t)(s_refresh - s_flip_after) >= 1;
         if (done) s_pending = false;
         portEXIT_CRITICAL(&s_flip_lock);
         if (done) return true;

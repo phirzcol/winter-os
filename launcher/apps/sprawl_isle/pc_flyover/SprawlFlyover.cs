@@ -41,6 +41,35 @@ namespace SprawlFlyover
         Buildings,
         NpcPlacer,
         ItemsSpawns,
+        TownFlattener,
+        KeepOpen,
+        Barrier,
+        Underground,
+    }
+
+    internal struct LayerVis
+    {
+        public bool WaterFlowStand;
+        public bool Roads;
+        public bool Settlements;
+        public bool Underground;
+        public bool KeepOpen;
+        public bool Barriers;
+        public bool Sc2000Grid;
+
+        public static LayerVis Default()
+        {
+            return new LayerVis
+            {
+                WaterFlowStand = true,
+                Roads = true,
+                Settlements = true,
+                Underground = true,
+                KeepOpen = true,
+                Barriers = true,
+                Sc2000Grid = false,
+            };
+        }
     }
 
     // ── Converts any SpMapData (Small/Med/Large) into 100% Unculled 3D Triangles ──
@@ -126,10 +155,11 @@ namespace SprawlFlyover
             if (chimney) AddBox(wx, y, wz, yaw, hw - 1.3f, h + 0.4f, -hd + 0.5f, hw - 0.5f, h + 2.6f, -hd + 1.3f, 112, 86, 78);
         }
 
-        public void Rebuild(SpMapData m, int flagTx, int flagTz, bool hasFlag, int hoverTx, int hoverTz, bool showRectPreview, PropRec selProp, NpcRec selNpc, bool isNight)
+        public void Rebuild(SpMapData m, int flagTx, int flagTz, bool hasFlag, int hoverTx, int hoverTz, bool showRectPreview, PropRec selProp, NpcRec selNpc, bool isNight, LayerVis layers)
         {
             Tris.Clear();
             Landmarks.Clear();
+            m.EnsureLayerFlags();
             int W = m.MapW, H = m.MapH;
             float T = SpMapData.TILE_SIZE;
 
@@ -165,16 +195,38 @@ namespace SprawlFlyover
             int[,] tPath   = { {176,162,136}, {204,196,174}, {112,114,124}, {146,152,116}, {142,152,168}, {208,176,126} };
 
             bool isGrotto = (m.ThemeId == 1);
-            for (int z = 0; z < H; z++)
+            float maxMapH = 0f;
+            for (int hi = 0; hi < W * H; hi++) if (m.Heights[hi] > maxMapH) maxMapH = m.Heights[hi];
+            bool hiRel = (maxMapH > 30f);
+            float rockW = hiRel ? 23.0f : 7.5f;
+            float rockG = hiRel ? 24.5f : 9.0f;
+            float snowW = hiRel ? 39.5f : 12.5f;
+            float snowG = hiRel ? 41.0f : 14.0f;
+            int step = (W > 320 || H > 320) ? 2 : 1; // 4x fewer tris on 864x672 while preserving every 2-tile road & pier!
+            for (int z = 0; z < H; z += step)
             {
-                for (int x = 0; x < W; x++)
+                for (int x = 0; x < W; x += step)
                 {
                     byte t = m.Tiles[z * W + x];
+                    if (step == 2)
+                    {
+                        for (int dz = 0; dz < 2 && z + dz < H; dz++)
+                            for (int dx = 0; dx < 2 && x + dx < W; dx++)
+                            {
+                                byte st = m.Tiles[(z + dz) * W + (x + dx)];
+                                if (st == SpTile.PATH || st == SpTile.SPARSE_PATH || st == SpTile.WOOD_FLOOR) { t = st; break; }
+                                if (t == SpTile.OCEAN && st != SpTile.OCEAN) t = st;
+                            }
+                    }
                     bool locked = m.IsTileLocked(x, z);
                     bool inRect = hasFlag && showRectPreview && x >= rx0 && x <= rx1 && z >= rz0 && z <= rz1;
-                    if (t == SpTile.OCEAN && !locked && !inRect) continue;
+                    byte lf = m.GetLayerFlags(x, z);
+                    bool isFlowingWater = (lf & SpLayerFlag.FLOWING_WATER) != 0;
+                    bool isStandingWater = (lf & SpLayerFlag.STANDING_WATER) != 0;
+                    bool hasWaterOverlay = layers.WaterFlowStand && (isFlowingWater || isStandingWater);
+                    if (t == SpTile.OCEAN && !locked && !inRect && !hasWaterOverlay) continue;
 
-                    float x0 = x * T, x1 = (x + 1) * T, z0 = z * T, z1 = (z + 1) * T;
+                    float x0 = x * T, x1 = Math.Min(W, x + step) * T, z0 = z * T, z1 = Math.Min(H, z + step) * T;
                     float h00 = m.Heights[z * W + x];
                     int shade = (int)(Math.Sin(x * 0.45) * Math.Cos(z * 0.45) * 9.0);
 
@@ -207,12 +259,33 @@ namespace SprawlFlyover
                         continue;
                     }
 
-                    float h10 = (x + 1 < W && !SpTile.IsWall(m.Tiles[z * W + (x + 1)])) ? m.Heights[z * W + (x + 1)] : h00;
-                    float h01 = (z + 1 < H && !SpTile.IsWall(m.Tiles[(z + 1) * W + x])) ? m.Heights[(z + 1) * W + x] : h00;
-                    float h11 = (x + 1 < W && z + 1 < H && !SpTile.IsWall(m.Tiles[(z + 1) * W + (x + 1)])) ? m.Heights[(z + 1) * W + (x + 1)] : h00;
+                    int nx = Math.Min(W - 1, x + step), nz = Math.Min(H - 1, z + step);
+                    float h10 = (!SpTile.IsWall(m.Tiles[z * W + nx])) ? m.Heights[z * W + nx] : h00;
+                    float h01 = (!SpTile.IsWall(m.Tiles[nz * W + x])) ? m.Heights[nz * W + x] : h00;
+                    float h11 = (!SpTile.IsWall(m.Tiles[nz * W + nx])) ? m.Heights[nz * W + nx] : h00;
 
                     int r, g, bl;
-                    if (t == SpTile.OCEAN) { r = 24; g = 104; bl = 182; h00 = h10 = h01 = h11 = -0.25f; }
+                    if (t == SpTile.OCEAN)
+                    {
+                        if (layers.WaterFlowStand && isFlowingWater)
+                        {
+                            // Bright shimmering glacial-cyan flowing streams & rivers!
+                            int rip = ((x + z) & 1) == 0 ? 12 : -6;
+                            r = 58 + rip; g = 192 + rip; bl = 248;
+                            h00 = h10 = h01 = h11 = -0.18f;
+                        }
+                        else if (layers.WaterFlowStand && isStandingWater)
+                        {
+                            // Calm deep emerald-teal standing lakes & ponds!
+                            r = 24; g = 136; bl = 154;
+                            h00 = h10 = h01 = h11 = -0.22f;
+                        }
+                        else
+                        {
+                            r = 24; g = 104; bl = 182;
+                            h00 = h10 = h01 = h11 = -0.25f;
+                        }
+                    }
                     else if (t == SpTile.SAND) { r = 216 + shade; g = 196 + shade; bl = 148; }
                     else if (t == SpTile.WOOD_FLOOR) { r = 148 + shade / 2; g = 102 + shade / 2; bl = 60; }
                     else if (t == SpTile.CAVE_FLOOR)
@@ -223,25 +296,54 @@ namespace SprawlFlyover
                     else if (t == SpTile.CASTLE_FLOOR) { r = 118 + shade / 2; g = 118 + shade / 2; bl = 128 + shade / 2; }
                     else if (t == SpTile.WILD_GRASS)
                     {
-                        if (h00 > 12.5f) { r = 74 + shade / 2; g = 70 + shade / 2; bl = 78; }
-                        else if (h00 > 7.5f) { r = 98 + shade; g = 96 + shade; bl = 102; }
+                        if (h00 > snowW) { r = 216 + shade / 2; g = 224 + shade / 2; bl = 236; }
+                        else if (h00 > rockW) { r = 104 + shade; g = 102 + shade; bl = 108; }
                         else { r = 56 + shade; g = 114 + shade; bl = 64; }
+                    }
+                    else if ((t == SpTile.PATH || t == SpTile.SPARSE_PATH) && !layers.Roads)
+                    {
+                        r = tGrass[th, 0] + shade; g = tGrass[th, 1] + shade; bl = tGrass[th, 2] + shade;
                     }
                     else if (t == SpTile.PATH) { r = tPath[th, 0] + shade / 2; g = tPath[th, 1] + shade / 2; bl = tPath[th, 2] + shade / 2; }
                     else if (t == SpTile.SPARSE_PATH) { r = 132 + shade / 2; g = 114 + shade / 2; bl = 86 + shade / 2; }
                     else if (t == SpTile.FARM) { r = 108 + shade / 2; g = 76 + shade / 2; bl = 48; }
                     else
                     {
-                        // 2x Build Height biome tinting: theme grass -> alpine rock (>9m) -> snow peaks (>14m)!
-                        if (h00 > 14.0f) { r = 228 + shade / 2; g = 234 + shade / 2; bl = 244; }
-                        else if (h00 > 9.0f) { r = 136 + shade; g = 134 + shade; bl = 142; }
+                        // Auto-scaled relief biome tinting: lush green hills -> alpine rock -> snow peaks!
+                        if (h00 > snowG) { r = 228 + shade / 2; g = 234 + shade / 2; bl = 244; }
+                        else if (h00 > rockG) { r = 136 + shade; g = 134 + shade; bl = 142; }
                         else
                         {
-                            int hBoost = (int)Math.Max(0, Math.Min(35, (h00 - 1.5f) * 6f));
+                            int hBoost = (int)Math.Max(0, Math.Min(35, (h00 - 1.5f) * (hiRel ? 1.4f : 6f)));
                             r = Math.Min(250, tGrass[th, 0] + shade + hBoost);
                             g = Math.Min(250, tGrass[th, 1] + shade + hBoost / 2);
                             bl = Math.Min(250, tGrass[th, 2] + hBoost);
                         }
+                    }
+
+                    // PC Map Layer Overlays (Settlements, Keep-Open Clear Zones, Barriers, Underground, SC2000 Tile Grid)
+                    if (layers.Settlements && (lf & SpLayerFlag.SETTLEMENT) != 0)
+                    {
+                        r = (r * 3 + 245) / 4; g = (g * 3 + 206) / 4; bl = (bl * 3 + 78) / 4;
+                    }
+                    if (layers.KeepOpen && (lf & SpLayerFlag.KEEP_OPEN) != 0 && ((x + z) & 1) == 0)
+                    {
+                        r = (r * 2 + 84) / 3; g = (g * 2 + 246) / 3; bl = (bl * 2 + 168) / 3;
+                    }
+                    if (layers.Underground && (lf & SpLayerFlag.UNDERGROUND) != 0)
+                    {
+                        r = (r * 2 + 196) / 3; g = (g * 2 + 92) / 3; bl = (bl * 2 + 248) / 3;
+                    }
+                    if (layers.Barriers && (lf & SpLayerFlag.BARRIER) != 0 && (((x + z) & 1) == 0))
+                    {
+                        r = (r + 236) / 2; g = (g + 56) / 2; bl = (bl + 68) / 2;
+                    }
+                    if (layers.Sc2000Grid && t != SpTile.OCEAN)
+                    {
+                        int gMod = ((x & 3) == 0 || (z & 3) == 0) ? 18 : (((x + z) & 1) == 0 ? 9 : -7);
+                        r = Math.Max(0, Math.Min(255, r + gMod));
+                        g = Math.Max(0, Math.Min(255, g + gMod));
+                        bl = Math.Max(0, Math.Min(255, bl + gMod));
                     }
 
                     if (locked && ((x + z) & 1) == 0) { r = (r + 80) / 2; g = (g + 210) / 2; bl = (bl + 255) / 2; }
@@ -365,9 +467,12 @@ namespace SprawlFlyover
                         AddBox(wx, y, wz, yaw, -3.0f, 0.16f,  0.76f, 3.0f, 0.28f,  0.92f, 174, 180, 192);
                         break;
                     case SpProp.CASTLE_WALL:
-                        AddBox(wx, y, wz, yaw, -3.1f, 0, -0.92f, 3.1f, 4.75f, 0.92f, 112, 112, 124);
-                        AddBox(wx, y, wz, yaw, -3.1f, 4.75f, -1.05f, 3.1f, 5.45f, 1.05f, 94, 96, 108);
+                    {
+                        float hwW = (p.Variant >= 2) ? (3.1f * p.Variant * 0.5f) : 3.1f;
+                        AddBox(wx, y, wz, yaw, -hwW, -1.5f, -0.92f, hwW, 4.75f, 0.92f, 112, 112, 124);
+                        AddBox(wx, y, wz, yaw, -hwW, 4.75f, -1.05f, hwW, 5.45f, 1.05f, 94, 96, 108);
                         break;
+                    }
                     case SpProp.CASTLE_TOWER:
                         AddBox(wx, y, wz, yaw, -2.85f, 0, -2.85f, 2.85f, 7.2f, 2.85f, 112, 112, 124);
                         AddBox(wx, y, wz, yaw, -3.05f, 7.2f, -3.05f, 3.05f, 8.0f, 3.05f, 92, 94, 106);
@@ -382,6 +487,30 @@ namespace SprawlFlyover
                         AddBox(wx, y, wz, yaw,  2.2f, 0, -1.45f,  4.6f, 6.2f, 1.45f, 108, 108, 122);
                         AddBox(wx, y, wz, yaw, -2.2f, 3.9f, -1.25f, 2.2f, 6.0f, 1.25f, 102, 102, 116);
                         break;
+                    case 105: // PROP_CW_WALL_ARC (3 Curved Steampunk Brass-Trimmed City Wall Arcs!)
+                    {
+                        float[] spans = { 38f, 122f, 160f };
+                        int[] segs = { 4, 10, 12 };
+                        int ai = (p.Variant < 3) ? p.Variant : 0;
+                        float spanRad = spans[ai] * (float)(Math.PI / 180.0);
+                        int ns = segs[ai];
+                        float R = 72.0f, da = spanRad / ns, a0 = -0.5f * spanRad;
+                        float yr2 = yaw * (float)(Math.PI / 180.0);
+                        float cy2 = (float)Math.Cos(yr2), sy2 = (float)Math.Sin(yr2);
+                        for (int si = 0; si < ns; si++)
+                        {
+                            float t0 = a0 + da * si, t1 = a0 + da * (si + 1);
+                            float lx0 = (float)Math.Cos(t0) * R - R, lz0 = (float)Math.Sin(t0) * R;
+                            float lx1 = (float)Math.Cos(t1) * R - R, lz1 = (float)Math.Sin(t1) * R;
+                            float x0a = wx + lx0 * cy2 - lz0 * sy2, z0a = wz + lx0 * sy2 + lz0 * cy2;
+                            float x1a = wx + lx1 * cy2 - lz1 * sy2, z1a = wz + lx1 * sy2 + lz1 * cy2;
+                            AddQuad(new Vec3(x0a, y - 1f, z0a), new Vec3(x1a, y - 1f, z1a), new Vec3(x1a, y + 5.4f, z1a), new Vec3(x0a, y + 5.4f, z0a), 124, 116, 108);
+                            AddQuad(new Vec3(x1a, y - 1f, z1a), new Vec3(x0a, y - 1f, z0a), new Vec3(x0a, y + 5.4f, z0a), new Vec3(x1a, y + 5.4f, z1a), 112, 104, 98);
+                            AddQuad(new Vec3(x0a, y + 5.4f, z0a), new Vec3(x1a, y + 5.4f, z1a), new Vec3(x1a, y + 6.3f, z1a), new Vec3(x0a, y + 6.3f, z0a), 218, 168, 66);
+                            AddQuad(new Vec3(x1a, y + 5.4f, z1a), new Vec3(x0a, y + 5.4f, z0a), new Vec3(x0a, y + 6.3f, z0a), new Vec3(x1a, y + 6.3f, z1a), 204, 154, 58);
+                        }
+                        break;
+                    }
                     case SpProp.TENT:
                         AddRoof(wx, y, wz, yaw, -1.35f, 0.0f, -1.65f, 1.35f, 2.05f, 1.65f, 214, 198, 162);
                         break;
@@ -462,10 +591,28 @@ namespace SprawlFlyover
                         AddBox(wx, y, wz, yaw, -1.8f, 0, -0.7f, 1.8f, 3.4f, 0.7f, 134, 142, 156);
                         break;
                     case SpProp.BRIDGE:
-                        AddBox(wx, y, wz, yaw, -3.05f, -0.2f, -2.1f, 3.05f, 0.14f, 2.1f, 146, 102, 62);
-                        AddBox(wx, y, wz, yaw, -3.05f, 0.95f, -2.18f, 3.05f, 1.2f, -1.96f, 114, 76, 44);
-                        AddBox(wx, y, wz, yaw, -3.05f, 0.95f,  1.96f, 3.05f, 1.2f,  2.18f, 114, 76, 44);
+                    {
+                        float halfL = (p.Radius > 3.5f) ? p.Radius : 3.05f;
+                        float archH = (p.Radius > 3.5f) ? (1.05f + Math.Min(1.2f, p.Radius * 0.045f)) : 0.35f;
+                        int nseg = 6;
+                        float yrB = yaw * (float)(Math.PI / 180.0);
+                        float csB = (float)Math.Cos(yrB), snB = (float)Math.Sin(yrB);
+                        Func<float, float, float, Vec3> xb = (lx, ly, lz) =>
+                            new Vec3(wx + lx * csB - lz * snB, y + ly, wz + lx * snB + lz * csB);
+                        for (int si = 0; si < nseg; si++)
+                        {
+                            float u0 = -1f + 2f * si / nseg, u1 = -1f + 2f * (si + 1) / nseg;
+                            float x0b = u0 * halfL, x1b = u1 * halfL;
+                            float y0b = archH - (archH + 0.90f) * u0 * u0;
+                            float y1b = archH - (archH + 0.90f) * u1 * u1;
+                            AddQuad(xb(x0b, y0b, -2.2f), xb(x0b, y0b, 2.2f), xb(x1b, y1b, 2.2f), xb(x1b, y1b, -2.2f), 148, 104, 62);
+                            AddQuad(xb(x0b, y0b - 0.55f, -2.2f), xb(x1b, y1b - 0.55f, -2.2f), xb(x1b, y1b, -2.2f), xb(x0b, y0b, -2.2f), 102, 68, 40);
+                            AddQuad(xb(x1b, y1b - 0.55f,  2.2f), xb(x0b, y0b - 0.55f,  2.2f), xb(x0b, y0b,  2.2f), xb(x1b, y1b,  2.2f), 102, 68, 40);
+                            AddQuad(xb(x0b, y0b + 0.85f, -2.1f), xb(x1b, y1b + 0.85f, -2.1f), xb(x1b, y1b + 1.15f, -2.1f), xb(x0b, y0b + 1.15f, -2.1f), 124, 84, 48);
+                            AddQuad(xb(x1b, y1b + 0.85f,  2.1f), xb(x0b, y0b + 0.85f,  2.1f), xb(x0b, y0b + 1.15f,  2.1f), xb(x1b, y1b + 1.15f,  2.1f), 124, 84, 48);
+                        }
                         break;
+                    }
                     case SpProp.COFFEE_TABLE:
                         AddBox(wx, y, wz, 0, -0.85f, 0.72f, -0.85f, 0.85f, 0.86f, 0.85f, 152, 104, 62);
                         AddBox(wx, y, wz, 0, -0.35f, 0.86f, -0.25f, -0.15f, 1.06f, -0.05f, 248, 244, 236);
@@ -852,6 +999,22 @@ namespace SprawlFlyover
         // Builder Tool State
         private EditorMode _edMode = EditorMode.Outdoor;
         private BuilderTool _tool = BuilderTool.FlySelect;
+        private LayerVis _layers = LayerVis.Default();
+        private int _waterSubMode = 0;       // 0=Flowing River D8, 1=Standing Lake, 2=Drain Puddles, 3=Classic Carve
+        private bool _townFlattenMode = true;// true=Flatten Plateau, false=Smooth Only
+        private bool _townClearClutter = true;
+        private int _townRadius = 5;
+        private bool _keepOpenErase = false;
+        private bool _barrierErase = false;
+        private int _ugSubMode = 0;          // 0=Place Cave Entrance, 1=Place Ruins, 2=Paint Underground Zone, 3=Erase Zone
+        private CheckBox _chkLayWater, _chkLayRoads, _chkLaySettle, _chkLayUg, _chkLayOpen, _chkLayBarrier, _chkLayGrid;
+
+        // Suite Hub Integration Callbacks
+        public Action OnOpenPaintBooth, OnOpenLightTable, OnOpenHub;
+        private LightTableForm _lightTableForm;
+        private PaintBoothForm _paintBoothForm;
+        private SuiteHubForm _hubForm;
+
         private byte _sgTile = SpTile.GRASS;
         private float _elevTarget = 2.0f;
         private int _brushRad = 2;
@@ -951,7 +1114,7 @@ namespace SprawlFlyover
                     RunDemoWorldExport(_demoWorldDir);
                     if (_exitAfterShot) { Close(); return; }
                 }
-                if (_initTool >= 0 && _initTool <= 8) SelectTool((BuilderTool)_initTool);
+                if (_initTool >= 0 && _initTool <= 12) SelectTool((BuilderTool)_initTool);
                 if (_showElevPopup)
                 {
                     _elevTarget = 4.5f;
@@ -1021,20 +1184,30 @@ namespace SprawlFlyover
 
         private void BuildUi()
         {
-            // ── Clean Top Bar (Ditched Village/Wild/Sunrise/Night to make room for World Builder!) ──
+            // ── Clean Top Bar (Unified Suite + World Generator + Builder!) ──
             var top = new FlowLayoutPanel
             {
-                Dock = DockStyle.Top, Height = 42, BackColor = Color.FromArgb(20, 28, 44),
-                Padding = new Padding(6, 2, 6, 2), WrapContents = false,
+                Dock = DockStyle.Top, Height = 40, BackColor = Color.FromArgb(20, 28, 44),
+                Padding = new Padding(4, 2, 4, 2), WrapContents = false,
             };
-            top.Controls.Add(MakeBtn("New Map...", 84, Color.FromArgb(40, 108, 72), ShowNewMapDialog));
-            top.Controls.Add(MakeBtn("Open...", 60, Color.FromArgb(42, 68, 106), OpenMapDialog));
-            top.Controls.Add(MakeBtn("Save Copy...", 90, Color.FromArgb(46, 112, 182), () => { SaveCopyAsDialog(); }));
-            _btnUndo = MakeBtn("Undo (0)", 72, Color.FromArgb(72, 82, 108), DoUndo);
+            top.Controls.Add(MakeBtn("Hub", 44, Color.FromArgb(52, 62, 86), () =>
+            {
+                if (OnOpenHub != null) OnOpenHub();
+                else
+                {
+                    if (_hubForm == null || _hubForm.IsDisposed) { _hubForm = new SuiteHubForm(); _hubForm.Show(); }
+                    else _hubForm.BringToFront();
+                }
+            }));
+            top.Controls.Add(MakeBtn("Generate...", 84, Color.FromArgb(36, 134, 96), ShowWorldGeneratorDialog));
+            top.Controls.Add(MakeBtn("New...", 56, Color.FromArgb(40, 108, 72), ShowNewMapDialog));
+            top.Controls.Add(MakeBtn("Open...", 58, Color.FromArgb(42, 68, 106), OpenMapDialog));
+            top.Controls.Add(MakeBtn("Save...", 58, Color.FromArgb(46, 112, 182), () => { SaveCopyAsDialog(); }));
+            _btnUndo = MakeBtn("Undo(0)", 64, Color.FromArgb(72, 82, 108), DoUndo);
             _btnUndo.Enabled = false;
             top.Controls.Add(_btnUndo);
-            top.Controls.Add(MakeBtn("Expand...", 76, Color.FromArgb(136, 76, 42), ShowExpandRegionDialog));
-            top.Controls.Add(MakeBtn("Auto-NPCs", 80, Color.FromArgb(92, 62, 134), () =>
+            top.Controls.Add(MakeBtn("Expand", 60, Color.FromArgb(136, 76, 42), ShowExpandRegionDialog));
+            top.Controls.Add(MakeBtn("Auto-NPC", 72, Color.FromArgb(92, 62, 134), () =>
             {
                 if (!EnsureEditableWarning()) return;
                 PushUndo();
@@ -1042,21 +1215,21 @@ namespace SprawlFlyover
                 _dirtyMesh = true;
                 MessageBox.Show(this, string.Format("Auto-populated {0} community NPC(s) with role dialogue next to your buildings!", added), "Auto-Populate", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }));
-            top.Controls.Add(MakeBtn("Full View", 70, Color.FromArgb(36, 52, 82), () => ApplyPreset("overview")));
-            top.Controls.Add(MakeBtn("Top-Down", 78, Color.FromArgb(36, 52, 82), () => ApplyPreset("topdown")));
+            top.Controls.Add(MakeBtn("Full", 42, Color.FromArgb(36, 52, 82), () => ApplyPreset("overview")));
+            top.Controls.Add(MakeBtn("Top", 42, Color.FromArgb(36, 52, 82), () => ApplyPreset("topdown")));
 
-            _chkOrbit = new CheckBox { Text = "Flyover", Checked = _autoOrbit, AutoSize = true, ForeColor = Color.Gold, Margin = new Padding(6, 10, 4, 0) };
+            _chkOrbit = new CheckBox { Text = "Fly", Checked = _autoOrbit, AutoSize = true, ForeColor = Color.Gold, Margin = new Padding(4, 10, 2, 0) };
             _chkOrbit.CheckedChanged += (s, e) => _autoOrbit = _chkOrbit.Checked;
             top.Controls.Add(_chkOrbit);
 
-            _chkLabels = new CheckBox { Text = "Labels", Checked = _showLabels, AutoSize = true, ForeColor = Color.LightSkyBlue, Margin = new Padding(4, 10, 4, 0) };
+            _chkLabels = new CheckBox { Text = "Lbl", Checked = _showLabels, AutoSize = true, ForeColor = Color.LightSkyBlue, Margin = new Padding(2, 10, 2, 0) };
             _chkLabels.CheckedChanged += (s, e) => _showLabels = _chkLabels.Checked;
             top.Controls.Add(_chkLabels);
 
-            _timeLbl = new Label { Text = "10:30", AutoSize = true, ForeColor = Color.White, Margin = new Padding(4, 11, 2, 0), Font = new Font("Consolas", 9f, FontStyle.Bold) };
+            _timeLbl = new Label { Text = "10:30", AutoSize = true, ForeColor = Color.White, Margin = new Padding(2, 11, 2, 0), Font = new Font("Consolas", 8.5f, FontStyle.Bold) };
             top.Controls.Add(_timeLbl);
 
-            _timeSlider = new TrackBar { Minimum = 0, Maximum = 240, Value = (int)(_timeOfDay * 10), Width = 88, TickStyle = TickStyle.None, Margin = new Padding(0, 6, 4, 0) };
+            _timeSlider = new TrackBar { Minimum = 0, Maximum = 240, Value = (int)(_timeOfDay * 10), Width = 68, Height = 26, AutoSize = false, TickStyle = TickStyle.None, Margin = new Padding(0, 6, 2, 0) };
             _timeSlider.Scroll += (s, e) =>
             {
                 _timeOfDay = _timeSlider.Value / 10f;
@@ -1066,7 +1239,53 @@ namespace SprawlFlyover
             };
             top.Controls.Add(_timeSlider);
 
-            top.Controls.Add(MakeBtn("PNG", 48, Color.FromArgb(52, 74, 108), SaveShotDialog));
+            top.Controls.Add(MakeBtn("PNG", 42, Color.FromArgb(52, 74, 108), SaveShotDialog));
+            top.Controls.Add(MakeBtn("Sync", 46, Color.FromArgb(42, 118, 86), SyncCurrentMapToGame));
+            top.Controls.Add(MakeBtn("LightTbl", 68, Color.FromArgb(124, 62, 178), OpenLightTableDirect));
+            top.Controls.Add(MakeBtn("3D Studio", 74, Color.FromArgb(148, 82, 42), OpenMeshStudio));
+            top.Controls.Add(MakeBtn("Paint Booth", 84, Color.FromArgb(196, 62, 104), OpenPaintBoothDirect));
+            Button btnP4 = null;
+            btnP4 = MakeBtn("P4", 34, Color.FromArgb(32, 128, 134), () =>
+            {
+                if (P4StreamServer.Shared.IsRunning && P4StreamServer.Shared.SourceLabel == "Map Flyover")
+                {
+                    P4StreamServer.Shared.Stop();
+                    btnP4.BackColor = Color.FromArgb(32, 128, 134);
+                }
+                else
+                {
+                    P4StreamServer.Shared.SetViewportSource(this, "Map Flyover", () => (Bitmap)_bmp.Clone(), (dx, dy, b, w) =>
+                    {
+                        _yawDeg += dx * 0.35f;
+                        _pitchDeg = Math.Max(-86f, Math.Min(65f, _pitchDeg - dy * 0.30f));
+                    });
+                    btnP4.BackColor = Color.FromArgb(196, 54, 72);
+                    _statusLbl.Text = string.Format("Streaming Map Flyover to ESP32-P4 on {0}:5910!", P4StreamServer.Shared.LocalIp);
+                }
+            });
+            top.Controls.Add(btnP4);
+
+            // ── PC Map Layers Bar (Land, Standing/Flowing Water, Roads, Settlements, Underground, Keep-Open, Barriers, SC2000 Grid) ──
+            var layerBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, Height = 26, BackColor = Color.FromArgb(14, 20, 32),
+                Padding = new Padding(8, 2, 8, 0), WrapContents = false
+            };
+            layerBar.Controls.Add(new Label { Text = "LAYERS:", AutoSize = true, ForeColor = Color.Gold, Font = new Font("Consolas", 8.2f, FontStyle.Bold), Margin = new Padding(0, 4, 6, 0) });
+            Func<string, Color, bool, Action<bool>, CheckBox> addLay = (txt, col, init, setter) =>
+            {
+                var cb = new CheckBox { Text = txt, Checked = init, AutoSize = true, ForeColor = col, Font = new Font("Segoe UI", 8f, FontStyle.Bold), Margin = new Padding(4, 2, 6, 0) };
+                cb.CheckedChanged += (s, e) => { setter(cb.Checked); _dirtyMesh = true; };
+                layerBar.Controls.Add(cb);
+                return cb;
+            };
+            _chkLayWater   = addLay("Water (Flow/Stand)", Color.FromArgb(92, 224, 255), _layers.WaterFlowStand, v => _layers.WaterFlowStand = v);
+            _chkLayRoads   = addLay("Roads", Color.FromArgb(224, 208, 172), _layers.Roads, v => _layers.Roads = v);
+            _chkLaySettle  = addLay("Settlements", Color.FromArgb(255, 214, 96), _layers.Settlements, v => _layers.Settlements = v);
+            _chkLayUg      = addLay("Underground", Color.FromArgb(216, 134, 255), _layers.Underground, v => _layers.Underground = v);
+            _chkLayOpen    = addLay("Keep-Open", Color.FromArgb(118, 248, 182), _layers.KeepOpen, v => _layers.KeepOpen = v);
+            _chkLayBarrier = addLay("Barriers", Color.FromArgb(255, 118, 126), _layers.Barriers, v => _layers.Barriers = v);
+            _chkLayGrid    = addLay("SC2000 Grid", Color.FromArgb(180, 204, 232), _layers.Sc2000Grid, v => _layers.Sc2000Grid = v);
 
             // ── Left Compact World Builder Tool Dock ─────────────────────────
             var dock = new Panel
@@ -1118,22 +1337,26 @@ namespace SprawlFlyover
             _btnJumpW = MakeBtn("W", 44, Color.FromArgb(30, 74, 96), () => JumpNeighbor('W'));
             navP.Controls.AddRange(new Control[] { _btnJumpN, _btnJumpS, _btnJumpE, _btnJumpW });
 
-            // Tool Buttons Grid
-            var toolGrid = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 258, Padding = new Padding(0, 4, 0, 4) };
+            // Tool Buttons Grid (Compact 2-Column Layout for all 13 World Builder + PC Layer Tools!)
+            var toolGrid = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 196, Padding = new Padding(0, 2, 0, 2) };
             string[] toolNames = {
-                "1. Fly / Select / Rotate", "2. Shrink / Grow", "3. Elevate (+30m)",
-                "4. Water Tool", "5. Floors, Walls && Paths", "6. Props, Lamps, Pets",
-                "7. Buildings && Rooms", "8. NPC + Dialog", "9. Items && Spawns"
+                "1. Fly / Sel", "2. Shrink/Gr",
+                "3. Elevate",   "4. Water/Fix",
+                "5. Roads/Wll", "6. Nature/Pt",
+                "7. Buildings", "8. NPC+Dlg",
+                "9. Spawns",    "10. TownFlat",
+                "11. KeepOpen", "12. Barrier",
+                "13. Caves/UG"
             };
             for (int i = 0; i < toolNames.Length; i++)
             {
                 int idx = i;
                 var tb = new Button
                 {
-                    Text = toolNames[i], Width = 202, Height = 26, FlatStyle = FlatStyle.Flat,
-                    TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6, 0, 0, 0),
+                    Text = toolNames[i], Width = 99, Height = 24, FlatStyle = FlatStyle.Flat,
+                    TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0),
                     BackColor = Color.FromArgb(30, 40, 62), ForeColor = Color.White,
-                    Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), Margin = new Padding(2, 1, 2, 1),
+                    Font = new Font("Segoe UI", 8.0f, FontStyle.Bold), Margin = new Padding(1, 1, 1, 1),
                     TabStop = false, Cursor = Cursors.Hand,
                 };
                 tb.FlatAppearance.BorderColor = Color.FromArgb(72, 102, 148);
@@ -1173,6 +1396,7 @@ namespace SprawlFlyover
 
             Controls.Add(_view);
             Controls.Add(dock);
+            Controls.Add(layerBar);
             Controls.Add(top);
             Controls.Add(_statusLbl);
 
@@ -1411,8 +1635,32 @@ namespace SprawlFlyover
             }
             else if (_tool == BuilderTool.Water)
             {
-                addHdr("Water & River Tool");
-                addHint("Left-click/drag to carve\nlakes, coves & rivers with\nnatural sandy banks.");
+                addHdr("Water & Troubleshooter");
+                var cbW = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbW.Items.AddRange(new object[] {
+                    "Carve Flowing River -> Sea/Lake",
+                    "Fill Standing Lake / Pond",
+                    "Drain / Fix Troublesome Puddle",
+                    "Classic Water Carve"
+                });
+                cbW.SelectedIndex = _waterSubMode;
+                cbW.SelectedIndexChanged += (s, e) => _waterSubMode = cbW.SelectedIndex;
+                _subOptsPanel.Controls.Add(cbW); y += 28;
+                var cbR = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbR.Items.AddRange(new object[] { "Brush: Small (2)", "Brush: Medium (4)", "Brush: Large (7)" });
+                cbR.SelectedIndex = (_brushRad <= 2) ? 0 : (_brushRad <= 4 ? 1 : 2);
+                cbR.SelectedIndexChanged += (s, e) => _brushRad = (cbR.SelectedIndex == 0) ? 2 : (cbR.SelectedIndex == 1 ? 4 : 7);
+                _subOptsPanel.Controls.Add(cbR); y += 30;
+                var bFix = MakeBtn("Auto-Fix Stray Puddles", 192, Color.FromArgb(46, 126, 142), () =>
+                {
+                    if (!EnsureEditableWarning()) return;
+                    PushUndo();
+                    int n = WorldGenEngine.AutoFixStrayWater(_map);
+                    _dirtyMesh = true;
+                    _statusLbl.Text = string.Format("Water Troubleshooter: Drained {0} stray isolated puddle tile(s)!", n);
+                });
+                bFix.Left = 6; bFix.Top = y; _subOptsPanel.Controls.Add(bFix); y += 34;
+                addHint("Flowing River uses D8 hydrology\nto reach a lake/river/sea with\nZERO abandoned dead-ends!");
             }
             else if (_tool == BuilderTool.PathsFarms)
             {
@@ -1584,6 +1832,76 @@ namespace SprawlFlyover
                 cb.SelectedIndexChanged += (s, e) => _spawnKind = sks[cb.SelectedIndex];
                 _subOptsPanel.Controls.Add(cb);
             }
+            else if (_tool == BuilderTool.TownFlattener)
+            {
+                addHdr("Freeform Town Flattener");
+                var bFlat = MakeBtn("Flatten Town", 94, _townFlattenMode ? Color.FromArgb(46, 132, 86) : Color.FromArgb(42, 54, 78), () => { _townFlattenMode = true; RebuildSubOptions(); });
+                bFlat.Left = 6; bFlat.Top = y;
+                var bSm = MakeBtn("Smooth Area", 94, !_townFlattenMode ? Color.FromArgb(46, 132, 86) : Color.FromArgb(42, 54, 78), () => { _townFlattenMode = false; RebuildSubOptions(); });
+                bSm.Left = 104; bSm.Top = y;
+                _subOptsPanel.Controls.AddRange(new Control[] { bFlat, bSm }); y += 34;
+                var cbR = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbR.Items.AddRange(new object[] { "Town Size: Cottage (3)", "Town Size: Hamlet (5)", "Town Size: Village (8)", "Town Size: City (12)" });
+                int[] rads = { 3, 5, 8, 12 };
+                cbR.SelectedIndex = Math.Max(0, Array.IndexOf(rads, _townRadius));
+                cbR.SelectedIndexChanged += (s, e) => _townRadius = rads[cbR.SelectedIndex];
+                _subOptsPanel.Controls.Add(cbR); y += 28;
+                var chkClr = new CheckBox { Text = "Auto-Clear Trees & Rocks", Left = 6, Top = y, Width = 192, Checked = _townClearClutter, ForeColor = Color.White };
+                chkClr.CheckedChanged += (s, e) => _townClearClutter = chkClr.Checked;
+                _subOptsPanel.Controls.Add(chkClr); y += 26;
+                addHint("Click/drag any area to flatten\nfor settlement placement with\nfeathered ramps, or smooth!");
+            }
+            else if (_tool == BuilderTool.KeepOpen)
+            {
+                addHdr("Keep-Open / Clear Zone");
+                var bP = MakeBtn("Paint Open", 94, !_keepOpenErase ? Color.FromArgb(42, 148, 98) : Color.FromArgb(42, 54, 78), () => { _keepOpenErase = false; RebuildSubOptions(); });
+                bP.Left = 6; bP.Top = y;
+                var bE = MakeBtn("Erase Mark", 94, _keepOpenErase ? Color.FromArgb(148, 56, 62) : Color.FromArgb(42, 54, 78), () => { _keepOpenErase = true; RebuildSubOptions(); });
+                bE.Left = 104; bE.Top = y;
+                _subOptsPanel.Controls.AddRange(new Control[] { bP, bE }); y += 34;
+                var cbR = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbR.Items.AddRange(new object[] { "Brush: Narrow (1)", "Brush: Walkway (2)", "Brush: Clearing (4)", "Brush: Meadow (6)" });
+                int[] rads = { 1, 2, 4, 6 };
+                int ri = Array.IndexOf(rads, _brushRad); if (ri < 0) ri = 1;
+                cbR.SelectedIndex = ri;
+                cbR.SelectedIndexChanged += (s, e) => _brushRad = rads[cbR.SelectedIndex];
+                _subOptsPanel.Controls.Add(cbR); y += 28;
+                addHint("NOT a road! Marks open grass\nwalkways & clearings where\ntrees/rocks must not obstruct.");
+            }
+            else if (_tool == BuilderTool.Barrier)
+            {
+                addHdr("Barrier / Impassable");
+                var bP = MakeBtn("Paint Block", 94, !_barrierErase ? Color.FromArgb(168, 48, 58) : Color.FromArgb(42, 54, 78), () => { _barrierErase = false; RebuildSubOptions(); });
+                bP.Left = 6; bP.Top = y;
+                var bE = MakeBtn("Erase Block", 94, _barrierErase ? Color.FromArgb(46, 126, 86) : Color.FromArgb(42, 54, 78), () => { _barrierErase = true; RebuildSubOptions(); });
+                bE.Left = 104; bE.Top = y;
+                _subOptsPanel.Controls.AddRange(new Control[] { bP, bE }); y += 34;
+                var cbR = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbR.Items.AddRange(new object[] { "Brush: Thin (1)", "Brush: Medium (2)", "Brush: Wide (4)", "Brush: Wall (6)" });
+                int[] rads = { 1, 2, 4, 6 };
+                int ri = Array.IndexOf(rads, _brushRad); if (ri < 0) ri = 1;
+                cbR.SelectedIndex = ri;
+                cbR.SelectedIndexChanged += (s, e) => _brushRad = rads[cbR.SelectedIndex];
+                _subOptsPanel.Controls.Add(cbR); y += 28;
+                addHint("Marks cliffs, borders & regions\nas inaccessible to players &\nAI pathfinding.");
+            }
+            else if (_tool == BuilderTool.Underground)
+            {
+                addHdr("Underground / Caves");
+                var cbU = new ComboBox { Left = 6, Top = y, Width = 192, DropDownStyle = ComboBoxStyle.DropDownList };
+                cbU.Items.AddRange(new object[] {
+                    "Place Cave Entrance + Zone",
+                    "Place Ancient Ruin Cluster",
+                    "Paint Underground Zone",
+                    "Erase Underground Zone"
+                });
+                cbU.SelectedIndex = _ugSubMode;
+                cbU.SelectedIndexChanged += (s, e) => _ugSubMode = cbU.SelectedIndex;
+                _subOptsPanel.Controls.Add(cbU); y += 30;
+                var bRot = MakeBtn(string.Format("Facing Yaw: {0:0}° (+45° [R])", _placeYaw), 192, Color.FromArgb(46, 92, 152), () => { _placeYaw = (_placeYaw + 45f) % 360f; RebuildSubOptions(); });
+                bRot.Left = 6; bRot.Top = y; _subOptsPanel.Controls.Add(bRot); y += 34;
+                addHint("Stamp cave entrances, ruins &\nsubterranean layer markers.");
+            }
         }
 
         private void OpenNpcDialog(NpcRec npc)
@@ -1664,6 +1982,92 @@ namespace SprawlFlyover
                 RebuildSubOptions();
                 _dirtyMesh = true;
             }
+        }
+
+        public void ShowWorldGeneratorDialog()
+        {
+            using (var dlg = new WorldGenForm())
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                WorldGenStats st;
+                _map = WorldGenEngine.Generate(dlg.Config, out st);
+                _selectedNpc = null; _selectedProp = null; _selectedPortal = null;
+                ClearUndo();
+                if (dlg.Config.Style == WorldGenStyle.DiySimCity2000)
+                {
+                    _layers.Sc2000Grid = true;
+                    if (_chkLayGrid != null) _chkLayGrid.Checked = true;
+                }
+                ApplyPreset("overview");
+                RefreshMapBanner();
+                RebuildSubOptions();
+                _dirtyMesh = true;
+                _statusLbl.Text = string.Format("Generated '{0}' ({1}) — Rivers:{2} (Abandoned:{3}) | Flowing:{4}t | Lakes:{5}t | Caves:{6} | Ruins:{7} | Trees:{8}",
+                    _map.MapName, dlg.Config.Style, st.RiversRouted, st.AbandonedRivers, st.FlowingTiles, st.StandingLakeTiles, st.CavesPlaced, st.RuinsPlaced, st.TreesPlaced);
+            }
+        }
+
+        private void OpenLightTableDirect()
+        {
+            if (OnOpenLightTable != null) { OnOpenLightTable(); return; }
+            if (_lightTableForm == null || _lightTableForm.IsDisposed)
+            {
+                _lightTableForm = new LightTableForm((m, dots, lbl) => { OpenMeshStudio(); _studioForm.ReceiveMeshFromLightTable(m, dots, lbl); });
+                _lightTableForm.Show(this);
+            }
+            else _lightTableForm.BringToFront();
+        }
+
+        private void OpenPaintBoothDirect()
+        {
+            if (OnOpenPaintBooth != null) { OnOpenPaintBooth(); return; }
+            if (_paintBoothForm == null || _paintBoothForm.IsDisposed)
+            {
+                _paintBoothForm = new PaintBoothForm();
+                _paintBoothForm.Show(this);
+            }
+            else _paintBoothForm.BringToFront();
+        }
+
+        private MeshStudioForm _studioForm;
+
+        private void OpenMeshStudio()
+        {
+            if (_studioForm == null || _studioForm.IsDisposed)
+            {
+                _studioForm = new MeshStudioForm();
+                _studioForm.OnSendToPaintBooth = (mesh, pal, lbl) =>
+                {
+                    OpenPaintBoothDirect();
+                    if (_paintBoothForm != null && !_paintBoothForm.IsDisposed && mesh != null)
+                        _paintBoothForm.LoadMeshDirect(mesh, lbl);
+                };
+                _studioForm.Show(this);
+            }
+            else
+            {
+                _studioForm.BringToFront();
+                _studioForm.Focus();
+            }
+        }
+
+        private void SyncCurrentMapToGame()
+        {
+            if (_map == null) return;
+            if (string.IsNullOrEmpty(_map.FilePath) || !File.Exists(_map.FilePath))
+            {
+                if (!SaveCopyAsDialog()) return;
+            }
+            else if (!_map.IsReadOnly)
+            {
+                _map.SaveToFile(_map.FilePath);
+            }
+            string sdMaps = @"E:\papp_work\winter_os\Perspone-SMO\sd\maps";
+            Directory.CreateDirectory(sdMaps);
+            string dst = Path.Combine(sdMaps, Path.GetFileName(_map.FilePath));
+            File.Copy(_map.FilePath, dst, true);
+            _statusLbl.Text = "Synced map -> " + dst + " (ready in Perspone-SMO!)";
+            MessageBox.Show(this, "Synced '" + Path.GetFileName(_map.FilePath) + "' to:\n" + dst + "\n\nReady to load in Sprawl Isle (PC & P4)!", "Map Synced", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private bool SaveCopyAsDialog()
@@ -1897,7 +2301,15 @@ namespace SprawlFlyover
             else if (_tool == BuilderTool.Water)
             {
                 PushUndo();
-                _map.ApplyElevateSmear(tx, tz, 2, -0.55f);
+                if (_waterSubMode == 0)
+                {
+                    int carved = WorldGenEngine.CarveFlowingRiverFrom(_map, tx, tz);
+                    _statusLbl.Text = string.Format("Carved D8 Hydrological River ({0} tiles) downhill to Lake/River/Sea!", carved);
+                    _leftDown = false;
+                }
+                else if (_waterSubMode == 1) WorldGenEngine.PaintStandingLake(_map, tx, tz, _brushRad);
+                else if (_waterSubMode == 2) WorldGenEngine.DrainWaterBrush(_map, tx, tz, _brushRad);
+                else _map.ApplyElevateSmear(tx, tz, _brushRad, -0.55f);
                 _dirtyMesh = true;
             }
             else if (_tool == BuilderTool.PathsFarms)
@@ -1983,6 +2395,59 @@ namespace SprawlFlyover
                 _map.Spawns.Add(new SpawnRec { Kind = _spawnKind, Flags = sflags, Value = 50, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw });
                 RefreshMapBanner(); _dirtyMesh = true;
             }
+            else if (_tool == BuilderTool.TownFlattener)
+            {
+                PushUndo();
+                WorldGenEngine.ApplyTownFlattener(_map, tx, tz, _townRadius, _townFlattenMode, _townClearClutter);
+                RefreshMapBanner(); _dirtyMesh = true;
+            }
+            else if (_tool == BuilderTool.KeepOpen)
+            {
+                PushUndo();
+                PaintLayerFlagBrush(tx, tz, _brushRad, SpLayerFlag.KEEP_OPEN, !_keepOpenErase, !_keepOpenErase);
+                RefreshMapBanner(); _dirtyMesh = true;
+            }
+            else if (_tool == BuilderTool.Barrier)
+            {
+                PushUndo();
+                PaintLayerFlagBrush(tx, tz, _brushRad, SpLayerFlag.BARRIER, !_barrierErase, false);
+                _dirtyMesh = true;
+            }
+            else if (_tool == BuilderTool.Underground)
+            {
+                PushUndo();
+                if (_ugSubMode == 0)
+                {
+                    _map.Props.Add(new PropRec { Kind = SpProp.CAVE_ENTRANCE, X = wx, Y = _map.HeightAt(wx, wz), Z = wz, Yaw = _placeYaw, Radius = 2.4f, Solid = true });
+                    PaintLayerFlagBrush(tx, tz, 2, SpLayerFlag.UNDERGROUND, true, true);
+                    _leftDown = false;
+                }
+                else if (_ugSubMode == 1)
+                {
+                    float hy = _map.HeightAt(wx, wz);
+                    _map.Props.Add(new PropRec { Kind = SpProp.ARCH, X = wx, Y = hy, Z = wz, Yaw = _placeYaw, Radius = 0f, Solid = false });
+                    _map.Props.Add(new PropRec { Kind = SpProp.PILLAR, X = wx - 3.2f, Y = _map.HeightAt(wx - 3.2f, wz + 2.4f), Z = wz + 2.4f, Radius = 0.6f, Solid = true });
+                    _map.Props.Add(new PropRec { Kind = SpProp.PILLAR, X = wx + 3.2f, Y = _map.HeightAt(wx + 3.2f, wz + 2.4f), Z = wz + 2.4f, Radius = 0.6f, Solid = true });
+                    _leftDown = false;
+                }
+                else PaintLayerFlagBrush(tx, tz, _brushRad, SpLayerFlag.UNDERGROUND, _ugSubMode == 2, false);
+                RefreshMapBanner(); _dirtyMesh = true;
+            }
+        }
+
+        private void PaintLayerFlagBrush(int cx, int cz, int rad, byte flag, bool enable, bool clearClutter)
+        {
+            _map.EnsureLayerFlags();
+            for (int dz = -rad; dz <= rad; dz++)
+                for (int dx = -rad; dx <= rad; dx++)
+                {
+                    if (dx * dx + dz * dz > rad * rad) continue;
+                    int x = cx + dx, z = cz + dz;
+                    if (x < 1 || z < 1 || x >= _map.MapW - 1 || z >= _map.MapH - 1 || _map.IsTileLocked(x, z)) continue;
+                    _map.SetLayerFlag(x, z, flag, enable);
+                }
+            if (clearClutter)
+                _map.ClearPropsInArea((cx + 0.5f) * SpMapData.TILE_SIZE, (cz + 0.5f) * SpMapData.TILE_SIZE, (rad + 0.6f) * SpMapData.TILE_SIZE, true);
         }
 
         private void PaintPathLine(int x0, int z0, int x1, int z1)
@@ -2055,12 +2520,34 @@ namespace SprawlFlyover
             }
             else if (_tool == BuilderTool.Water)
             {
-                _map.ApplyElevateSmear(tx, tz, 2, -0.55f);
+                if (_waterSubMode == 1) WorldGenEngine.PaintStandingLake(_map, tx, tz, _brushRad);
+                else if (_waterSubMode == 2) WorldGenEngine.DrainWaterBrush(_map, tx, tz, _brushRad);
+                else if (_waterSubMode == 3) _map.ApplyElevateSmear(tx, tz, _brushRad, -0.55f);
                 _dirtyMesh = true;
             }
             else if (_tool == BuilderTool.PathsFarms && !_pathLineMode)
             {
                 PaintPathOrFarm(tx, tz);
+            }
+            else if (_tool == BuilderTool.TownFlattener)
+            {
+                WorldGenEngine.ApplyTownFlattener(_map, tx, tz, _townRadius, _townFlattenMode, _townClearClutter);
+                _dirtyMesh = true;
+            }
+            else if (_tool == BuilderTool.KeepOpen)
+            {
+                PaintLayerFlagBrush(tx, tz, _brushRad, SpLayerFlag.KEEP_OPEN, !_keepOpenErase, !_keepOpenErase);
+                _dirtyMesh = true;
+            }
+            else if (_tool == BuilderTool.Barrier)
+            {
+                PaintLayerFlagBrush(tx, tz, _brushRad, SpLayerFlag.BARRIER, !_barrierErase, false);
+                _dirtyMesh = true;
+            }
+            else if (_tool == BuilderTool.Underground && _ugSubMode >= 2)
+            {
+                PaintLayerFlagBrush(tx, tz, _brushRad, SpLayerFlag.UNDERGROUND, _ugSubMode == 2, false);
+                _dirtyMesh = true;
             }
         }
 
@@ -2241,7 +2728,7 @@ namespace SprawlFlyover
             if (_dirtyMesh || isNight != _lastNightBaked)
             {
                 _lastNightBaked = isNight;
-                _baker.Rebuild(_map, _flagTx, _flagTz, _hasFlag, _hoverTx, _hoverTz, _tool == BuilderTool.ShrinkGrow, _selectedProp, _selectedNpc, isNight);
+                _baker.Rebuild(_map, _flagTx, _flagTz, _hasFlag, _hoverTx, _hoverTz, _tool == BuilderTool.ShrinkGrow, _selectedProp, _selectedNpc, isNight, _layers);
                 _dirtyMesh = false;
             }
             RenderFrame();
@@ -2379,6 +2866,7 @@ namespace SprawlFlyover
 
             _view.Image = _bmp;
             _view.Invalidate();
+            P4StreamServer.Shared.SubmitFrameIfActive(this, () => (Bitmap)_bmp.Clone());
         }
 
         private void GetPropFootprint(byte kind, out float hw, out float hd, out float hh)
@@ -2529,17 +3017,23 @@ namespace SprawlFlyover
                         tag = _pathLineMode ? "LINE ROAD: Click Start Point" : string.Format("Road Brush ({0},{1})", _hoverTx, _hoverTz);
                     }
                 }
-                else if (_tool == BuilderTool.Elevate || _tool == BuilderTool.Water)
+                else if (_tool == BuilderTool.Elevate || _tool == BuilderTool.Water || _tool == BuilderTool.TownFlattener || _tool == BuilderTool.KeepOpen || _tool == BuilderTool.Barrier || _tool == BuilderTool.Underground)
                 {
-                    float rM = ((_tool == BuilderTool.Water) ? 2 : _brushRad) * SpMapData.TILE_SIZE;
+                    int radT = (_tool == BuilderTool.TownFlattener) ? _townRadius : ((_tool == BuilderTool.Underground && _ugSubMode < 2) ? 2 : _brushRad);
+                    float rM = radT * SpMapData.TILE_SIZE;
                     for (int k = 0; k < 16; k++)
                     {
                         double a0 = k * Math.PI * 2.0 / 16.0, a1 = (k + 1) * Math.PI * 2.0 / 16.0;
                         float x0 = _hoverWx + (float)Math.Cos(a0) * rM, z0 = _hoverWz + (float)Math.Sin(a0) * rM;
                         float x1 = _hoverWx + (float)Math.Cos(a1) * rM, z1 = _hoverWz + (float)Math.Sin(a1) * rM;
-                        drawSeg(x0, _map.HeightAt(x0, z0) + 0.25f, z0, x1, _map.HeightAt(x1, z1) + 0.25f, z1, _tool == BuilderTool.Water ? penCyan : penMain);
+                        drawSeg(x0, _map.HeightAt(x0, z0) + 0.25f, z0, x1, _map.HeightAt(x1, z1) + 0.25f, z1, (_tool == BuilderTool.Water || _tool == BuilderTool.KeepOpen) ? penCyan : penMain);
                     }
-                    tag = (_tool == BuilderTool.Water) ? "Carve Water" : string.Format("Elevate -> {0:+0.0;-0.0;0.0}m (Cur {1:0.0}m)", _elevTarget, hyC);
+                    if (_tool == BuilderTool.Water) tag = (_waterSubMode == 0) ? "Carve Flowing River (D8)" : (_waterSubMode == 1 ? "Standing Lake Brush" : (_waterSubMode == 2 ? "Drain Puddle Brush" : "Carve Water"));
+                    else if (_tool == BuilderTool.TownFlattener) tag = _townFlattenMode ? "Flatten Town Plateau" : "Smooth Terrain Area";
+                    else if (_tool == BuilderTool.KeepOpen) tag = _keepOpenErase ? "Erase Keep-Open" : "Keep-Open Clear Zone";
+                    else if (_tool == BuilderTool.Barrier) tag = _barrierErase ? "Erase Barrier" : "Impassable Barrier";
+                    else if (_tool == BuilderTool.Underground) tag = (_ugSubMode == 0) ? "Place Cave Entrance" : (_ugSubMode == 1 ? "Place Ruins" : "Underground Zone");
+                    else tag = string.Format("Elevate -> {0:+0.0;-0.0;0.0}m (Cur {1:0.0}m)", _elevTarget, hyC);
                 }
                 else if (_tool == BuilderTool.ShrinkGrow)
                 {
@@ -2576,6 +3070,30 @@ namespace SprawlFlyover
                 }
             }
         }
+        public void LoadMapForShot(SpMapData map, string shotPath)
+        {
+            _map = map;
+            ApplyPreset("overview");
+            RefreshMapBanner();
+            RebuildSubOptions();
+            _dirtyMesh = true;
+            RebuildAndRender();
+            if (!string.IsNullOrEmpty(shotPath)) SavePng(shotPath);
+        }
+
+        public void LoadGeneratedDemoForShot(WorldGenConfig cfg, string shotPath)
+        {
+            WorldGenStats st;
+            _map = WorldGenEngine.Generate(cfg, out st);
+            ApplyPreset("overview");
+            RefreshMapBanner();
+            RebuildSubOptions();
+            _dirtyMesh = true;
+            _statusLbl.Text = string.Format("Continent: {0} | Rivers:{1} (Abandoned:{2}) | Flowing:{3}t | Lakes:{4}t | Caves:{5} | Ruins:{6} | Trees:{7}",
+                _map.MapName, st.RiversRouted, st.AbandonedRivers, st.FlowingTiles, st.StandingLakeTiles, st.CavesPlaced, st.RuinsPlaced, st.TreesPlaced);
+            RebuildAndRender();
+            if (!string.IsNullOrEmpty(shotPath)) SavePng(shotPath);
+        }
     }
 
     internal static class Program
@@ -2583,27 +3101,157 @@ namespace SprawlFlyover
         [STAThread]
         private static void Main(string[] args)
         {
-            string openFile = null, preset = "overview", shotPath = null, demoDir = null, dialogShot = null;
-            bool exitAfterShot = false, showElev = false;
-            int initTool = -1;
+            string openFile = null, preset = "overview", shotPath = null, demoDir = null, dialogShot = null, studioShot = null, lightTableShot = null, exportSpeciesDir = null;
+            string hubShot = null, paintShot = null, genShot = null;
+            string aiInspect = null, aiOut = null, aiPaintJob = null, aiMapJob = null;
+            bool exitAfterShot = false, showElev = false, launchStudio = false, launchLightTable = false, openBoth = false, launchMap = false, launchPaint = false, launchHub = false;
+            int initTool = -1, speciesIdx = -1;
             float? timeOvr = null;
+
+            if (args.Length == 0) launchHub = true;
 
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--open" && i + 1 < args.Length) openFile = args[++i];
+                if (args[i] == "--open" && i + 1 < args.Length) { openFile = args[++i]; launchMap = true; }
+                else if (args[i] == "--map") launchMap = true;
+                else if (args[i] == "--hub") launchHub = true;
+                else if (args[i] == "--paint") launchPaint = true;
+                else if (args[i] == "--shot-hub" && i + 1 < args.Length) { launchHub = true; hubShot = args[++i]; }
+                else if (args[i] == "--shot-paint" && i + 1 < args.Length) { launchPaint = true; paintShot = args[++i]; }
+                else if (args[i] == "--ai-inspect" && i + 1 < args.Length) aiInspect = args[++i];
+                else if (args[i] == "--out" && i + 1 < args.Length) aiOut = args[++i];
+                else if (args[i] == "--ai-paint" && i + 1 < args.Length) aiPaintJob = args[++i];
+                else if (args[i] == "--ai-map" && i + 1 < args.Length) aiMapJob = args[++i];
+                else if (args[i] == "--test-elv1" && i + 2 < args.Length)
+                {
+                    string elvOut = args[++i], y4mOut = args[++i];
+                    string rep = Elv1LiveEncoder.RunSelfTestToElv3(elvOut, y4mOut, 800, 448, 10, 28);
+                    File.WriteAllText(elvOut + ".txt", rep);
+                    return;
+                }
+                else if (args[i] == "--probe-audio" && i + 1 < args.Length)
+                {
+                    string outPath = args[++i];
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine(WasapiMonoStreamer.ProbeLoopbackDevice());
+                    var sc = Screen.AllScreens;
+                    sb.AppendFormat("Monitors detected: {0}\r\n", sc.Length);
+                    for (int m = 0; m < sc.Length; m++)
+                        sb.AppendFormat("  Mon {0}: {1}x{2} @ ({3},{4}) {5}\r\n",
+                            m + 1, sc[m].Bounds.Width, sc[m].Bounds.Height, sc[m].Bounds.Left, sc[m].Bounds.Top,
+                            sc[m].Primary ? "[PRIMARY]" : "");
+                    File.WriteAllText(outPath, sb.ToString());
+                    return;
+                }
+                else if (args[i] == "--gen-shot" && i + 1 < args.Length) { launchMap = true; genShot = args[++i]; exitAfterShot = true; }
                 else if (args[i] == "--preset" && i + 1 < args.Length) preset = args[++i];
-                else if (args[i] == "--shot" && i + 1 < args.Length) shotPath = args[++i];
-                else if (args[i] == "--dialog-shot" && i + 1 < args.Length) dialogShot = args[++i];
-                else if (args[i] == "--demo-world" && i + 1 < args.Length) demoDir = args[++i];
+                else if (args[i] == "--shot" && i + 1 < args.Length) { shotPath = args[++i]; launchMap = true; }
+                else if (args[i] == "--dialog-shot" && i + 1 < args.Length) { dialogShot = args[++i]; launchMap = true; }
+                else if (args[i] == "--studio") launchStudio = true;
+                else if (args[i] == "--lighttable") launchLightTable = true;
+                else if (args[i] == "--both") { launchStudio = true; openBoth = true; }
+                else if (args[i] == "--shot-lighttable" && i + 1 < args.Length) { launchLightTable = true; lightTableShot = args[++i]; }
+                else if (args[i] == "--species" && i + 1 < args.Length) { launchStudio = true; int.TryParse(args[++i], out speciesIdx); }
+                else if (args[i] == "--shot-studio" && i + 1 < args.Length) { launchStudio = true; studioShot = args[++i]; }
+                else if (args[i] == "--export-all-species" && i + 1 < args.Length) exportSpeciesDir = args[++i];
+                else if (args[i] == "--export-game-header" && i + 1 < args.Length) { SpeciesStudioLib.ExportGameSpeciesHeader(args[++i]); return; }
+                else if (args[i] == "--demo-world" && i + 1 < args.Length) { demoDir = args[++i]; launchMap = true; }
                 else if (args[i] == "--tool" && i + 1 < args.Length) { int tv; if (int.TryParse(args[++i], out tv)) initTool = tv; }
                 else if (args[i] == "--show-elev") showElev = true;
                 else if (args[i] == "--time" && i + 1 < args.Length) { float t; if (float.TryParse(args[++i], out t)) timeOvr = t; }
                 else if (args[i] == "--exit-after-shot") exitAfterShot = true;
             }
 
+            if (!string.IsNullOrEmpty(aiInspect))
+            {
+                AiToolBridge.RunAiInspectCli(aiInspect, aiOut);
+                return;
+            }
+            if (!string.IsNullOrEmpty(aiPaintJob))
+            {
+                string aiRenderShot;
+                var proj = AiToolBridge.RunAiPaintCli(aiPaintJob, out aiRenderShot);
+                if (!string.IsNullOrEmpty(aiRenderShot))
+                {
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    Application.Run(new PaintBoothForm(aiRenderShot, proj));
+                }
+                return;
+            }
+            if (!string.IsNullOrEmpty(aiMapJob))
+            {
+                string aiMapShot;
+                var map = AiToolBridge.RunAiMapCli(aiMapJob, out aiMapShot);
+                if (!string.IsNullOrEmpty(aiMapShot))
+                {
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    var mfAi = new FlyoverForm(null, "overview", null, null, true, null, -1, false, null);
+                    mfAi.Shown += (s, e) => { mfAi.LoadMapForShot(map, aiMapShot); mfAi.Close(); };
+                    Application.Run(mfAi);
+                }
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(exportSpeciesDir))
+            {
+                Directory.CreateDirectory(exportSpeciesDir);
+                SpeciesKind[] all = { SpeciesKind.ElfFemale, SpeciesKind.ElfMale, SpeciesKind.LamiaFemale, SpeciesKind.LamiaMale, SpeciesKind.MerfolkFemale, SpeciesKind.MerfolkMale };
+                foreach (var sk in all)
+                {
+                    StudioMesh pc, p4, b;
+                    SpeciesStudioLib.BuildSpecies(sk, out pc, out p4, out b);
+                    string stem = sk.ToString().ToLowerInvariant();
+                    pc.SaveObj(Path.Combine(exportSpeciesDir, stem + "_pc.obj"), stem + "_pc");
+                    p4.SaveObj(Path.Combine(exportSpeciesDir, stem + "_p4.obj"), stem + "_p4");
+                    MeshStudioEngine.ExportE3dHeader(Path.Combine(exportSpeciesDir, stem + "_3d.h"), stem, p4, SpeciesStudioLib.GetSpeciesPalette(sk), SpeciesStudioLib.IsMale(sk) ? 1.98f : 1.90f, 58f);
+                }
+                return;
+            }
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new FlyoverForm(openFile, preset, timeOvr, shotPath, exitAfterShot, demoDir, initTool, showElev, dialogShot));
+            if (launchHub && !launchMap && !launchStudio && !launchLightTable && !launchPaint)
+                Application.Run(new SuiteHubForm(hubShot));
+            else if (launchPaint)
+                Application.Run(new PaintBoothForm(paintShot));
+            else if (launchLightTable)
+                Application.Run(new LightTableForm(null, lightTableShot));
+            else if (launchStudio)
+            {
+                var studio = new MeshStudioForm(studioShot, speciesIdx >= 0 ? (SpeciesKind?)speciesIdx : null);
+                if (openBoth) studio.Shown += (s, e) => studio.OpenLightTable();
+                Application.Run(studio);
+            }
+            else
+            {
+                var mf = new FlyoverForm(openFile, preset, timeOvr, string.IsNullOrEmpty(genShot) ? shotPath : null, exitAfterShot, demoDir, initTool, showElev, dialogShot);
+                if (!string.IsNullOrEmpty(genShot))
+                {
+                    mf.Shown += (s, e) =>
+                    {
+                        var cfg = new WorldGenConfig
+                        {
+                            MapName = "Skydivide Continent",
+                            SizePreset = MapSizePreset.Large,
+                            Style = WorldGenStyle.Continent,
+                            MountainPlainsRatio = 0.52f,
+                            ScenicDivideDrama = 0.80f,
+                            StreamRiverCount = 8,
+                            LakePondPct = 0.30f,
+                            AutoCavesAndRuins = true,
+                            AutoForests = true,
+                            MarkMountainBarriers = true,
+                            CarveStarterClearing = true,
+                            Seed = 2026
+                        };
+                        mf.LoadGeneratedDemoForShot(cfg, genShot);
+                        mf.Close();
+                    };
+                }
+                Application.Run(mf);
+            }
         }
     }
 }

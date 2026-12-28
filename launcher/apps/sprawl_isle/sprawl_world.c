@@ -412,15 +412,19 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
                 int v2 = vi++; m->pos[v2][0] = x1; m->pos[v2][1] = h11; m->pos[v2][2] = z1; vsh[v2] = (uint8_t)s11;
                 int v3 = vi++; m->pos[v3][0] = x0; m->pos[v3][1] = h01; m->pos[v3][2] = z1; vsh[v3] = (uint8_t)s01;
 
-                /* Steep cliff rock-cut texture + Alpine snow/rock tinting for tall peaks! */
+                /* Steep cliff rock-cut texture + Alpine snow/rock tinting for tall peaks!
+                 * Full-relief 1:1 Continent maps (map_w > 320, non-sea) scale rock/snow bands to 29m/48m! */
+                bool hi_rel = (g->map_w > 320 && g->is_custom_map && strstr(g->custom_map_file, "sea") == NULL);
+                float rock_y = hi_rel ? 24.5f : 9.0f;
+                float snow_y = hi_rel ? 41.0f : 13.5f;
                 uint8_t cr = 255, cg = 255, cb = 255;
                 uint8_t use_tex = tex;
                 if (is_cliff) {
                     use_tex = (g->map_theme == 5) ? TEX_STONE_WALL : TEX_CAVE_WALL;
                     cr = 172; cg = 166; cb = 176;
-                } else if (h00 > 13.5f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
+                } else if (h00 > snow_y && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
                     use_tex = 0; cr = 236; cg = 240; cb = 248;
-                } else if (h00 > 9.0f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
+                } else if (h00 > rock_y && (t == TILE_GRASS || t == TILE_WILD_GRASS)) {
                     use_tex = TEX_STONE_WALL; cr = 186; cg = 186; cb = 196;
                 }
                 uint8_t umax = (uint8_t)(rw * 64);
@@ -557,9 +561,11 @@ static e3d_mesh *build_terrain_chunk(sp_game_t *g, int x_start, int z_start, int
 
 /* Preloaded 4x4 Skyrim-style Far-LOD chunk (at most 16 untextured quads = 32 tris!)
  * Pre-averages biome/height colors at map load so distant tiles softly bleed into far fog! */
-static void tile_macro_rgb(uint8_t t, float h, uint8_t theme, int *r, int *g, int *b) {
-    if (h > 13.5f && (t == TILE_GRASS || t == TILE_WILD_GRASS)) { *r = 228; *g = 234; *b = 244; return; }
-    if (h > 9.0f  && (t == TILE_GRASS || t == TILE_WILD_GRASS)) { *r = 144; *g = 144; *b = 152; return; }
+static void tile_macro_rgb(uint8_t t, float h, uint8_t theme, bool hi_rel, int *r, int *g, int *b) {
+    float rock_y = hi_rel ? 24.5f : 9.0f;
+    float snow_y = hi_rel ? 41.0f : 13.5f;
+    if (h > snow_y && (t == TILE_GRASS || t == TILE_WILD_GRASS)) { *r = 228; *g = 234; *b = 244; return; }
+    if (h > rock_y && (t == TILE_GRASS || t == TILE_WILD_GRASS)) { *r = 144; *g = 144; *b = 152; return; }
     switch (t) {
         case TILE_SAND:
             if (theme == 6) { *r = 92; *g = 94; *b = 64; } else { *r = 212; *g = 192; *b = 144; }
@@ -628,7 +634,7 @@ static e3d_mesh *build_lod_chunk(const sp_game_t *g, int x_start, int z_start, i
             int sx = (tx < W) ? tx : (W - 1);
             int vi = gz * (nx + 1) + gx;
             m->pos[vi][0] = tx * SP_TILE_SIZE;
-            m->pos[vi][1] = g->heights[sz * W + sx] - 0.14f;
+            m->pos[vi][1] = g->heights[sz * W + sx] - 0.02f;
             m->pos[vi][2] = tz * SP_TILE_SIZE;
         }
     }
@@ -646,7 +652,9 @@ static e3d_mesh *build_lod_chunk(const sp_game_t *g, int x_start, int z_start, i
                     uint8_t t = g->tiles[z * W + x];
                     if (g->zone == ZONE_ISLAND && t == TILE_OCEAN) continue;
                     int tr, tg, tb;
-                    tile_macro_rgb(t, g->heights[z * W + x], g->map_theme, &tr, &tg, &tb);
+                    tile_macro_rgb(t, g->heights[z * W + x], g->map_theme,
+                                   g->map_w > 320 && g->is_custom_map && strstr(g->custom_map_file, "sea") == NULL,
+                                   &tr, &tg, &tb);
                     sr += tr; sg += tg; sb += tb; cnt++;
                 }
             }
@@ -700,7 +708,7 @@ static e3d_mesh *build_mid_chunk(const sp_game_t *g, int x_start, int z_start, i
             int sx = (tx < W) ? tx : (W - 1);
             int vi = gz * (nx + 1) + gx;
             m->pos[vi][0] = tx * SP_TILE_SIZE;
-            m->pos[vi][1] = g->heights[sz * W + sx] - 0.05f;
+            m->pos[vi][1] = g->heights[sz * W + sx] - 0.01f;
             m->pos[vi][2] = tz * SP_TILE_SIZE;
         }
     }
@@ -721,10 +729,13 @@ static e3d_mesh *build_mid_chunk(const sp_game_t *g, int x_start, int z_start, i
                 }
             }
             if (g->zone == ZONE_ISLAND && best_t == TILE_OCEAN) continue;
+            bool hi_rel = (g->map_w > 320 && g->is_custom_map && strstr(g->custom_map_file, "sea") == NULL);
+            float rock_y = hi_rel ? 24.5f : 9.0f;
+            float snow_y = hi_rel ? 41.0f : 13.5f;
             uint8_t tex = tile_to_tex(g, best_t);
             uint8_t cr = 255, cg = 255, cb = 255;
-            if (h_max > 13.5f && (best_t == TILE_GRASS || best_t == TILE_WILD_GRASS)) { tex = 0; cr = 236; cg = 240; cb = 248; }
-            else if (h_max > 9.0f && (best_t == TILE_GRASS || best_t == TILE_WILD_GRASS)) { tex = TEX_STONE_WALL; }
+            if (h_max > snow_y && (best_t == TILE_GRASS || best_t == TILE_WILD_GRASS)) { tex = 0; cr = 236; cg = 240; cb = 248; }
+            else if (h_max > rock_y && (best_t == TILE_GRASS || best_t == TILE_WILD_GRASS)) { tex = TEX_STONE_WALL; }
 
             int v0 = gz * (nx + 1) + gx, v1 = v0 + 1, v2 = v0 + (nx + 1) + 1, v3 = v0 + (nx + 1);
             e3d_tri *t0 = &m->tris[ti];
@@ -743,40 +754,110 @@ static e3d_mesh *build_mid_chunk(const sp_game_t *g, int x_start, int z_start, i
     return m;
 }
 
-/* Zero-allocation in-place Far-LOD recolor when cycling Area Skin (prevents SRAM fragmentation!) */
+/* Zero-allocation in-place Far-LOD recolor when cycling Area Skin (works for both preloaded & streamed chunks!) */
 void sp_world_recolor_lod(sp_game_t *g) {
     int W = g->map_w, H = g->map_h;
     int cw = (W > 24) ? 16 : W, ch = (H > 24) ? 16 : H;
-    int ci = 0;
-    for (int zs = 0; zs < H; zs += ch) {
+    for (int ci = 0; ci < g->nchunks; ci++) {
+        e3d_mesh *lm = g->lod_chunks[ci];
+        if (!lm) continue;
+        int xs = (int)g->chunk_gx[ci] * cw;
+        int zs = (int)g->chunk_gz[ci] * ch;
+        int xe = (xs + cw < W) ? (xs + cw) : W;
         int ze = (zs + ch < H) ? (zs + ch) : H;
-        for (int xs = 0; xs < W; xs += cw) {
-            int xe = (xs + cw < W) ? (xs + cw) : W;
-            if (ci >= g->nchunks) return;
-            e3d_mesh *lm = g->lod_chunks[ci++];
-            if (!lm) continue;
-            const int step = 4;
-            int nx = (xe - xs + step - 1) / step, nz = (ze - zs + step - 1) / step;
-            int ti = 0;
-            for (int gz = 0; gz < nz; gz++) {
-                int z0 = zs + gz * step, z1 = (z0 + step < ze) ? (z0 + step) : ze;
-                for (int gx = 0; gx < nx; gx++) {
-                    int x0 = xs + gx * step, x1 = (x0 + step < xe) ? (x0 + step) : xe;
-                    int sr = 0, sg = 0, sb = 0, cnt = 0;
-                    for (int z = z0; z < z1; z++) {
-                        for (int x = x0; x < x1; x++) {
-                            uint8_t t = g->tiles[z * W + x];
-                            if (g->zone == ZONE_ISLAND && t == TILE_OCEAN) continue;
-                            int tr, tg, tb;
-                            tile_macro_rgb(t, g->heights[z * W + x], g->map_theme, &tr, &tg, &tb);
-                            sr += tr; sg += tg; sb += tb; cnt++;
-                        }
+        const int step = 4;
+        int nx = (xe - xs + step - 1) / step, nz = (ze - zs + step - 1) / step;
+        int ti = 0;
+        for (int gz = 0; gz < nz; gz++) {
+            int z0 = zs + gz * step, z1 = (z0 + step < ze) ? (z0 + step) : ze;
+            for (int gx = 0; gx < nx; gx++) {
+                int x0 = xs + gx * step, x1 = (x0 + step < xe) ? (x0 + step) : xe;
+                int sr = 0, sg = 0, sb = 0, cnt = 0;
+                for (int z = z0; z < z1; z++) {
+                    for (int x = x0; x < x1; x++) {
+                        uint8_t t = g->tiles[z * W + x];
+                        if (g->zone == ZONE_ISLAND && t == TILE_OCEAN) continue;
+                        int tr, tg, tb;
+                        tile_macro_rgb(t, g->heights[z * W + x], g->map_theme,
+                                       g->map_w > 320 && g->is_custom_map && strstr(g->custom_map_file, "sea") == NULL,
+                                       &tr, &tg, &tb);
+                        sr += tr; sg += tg; sb += tb; cnt++;
                     }
-                    if (cnt == 0 || ti + 1 >= lm->ntris) continue;
-                    uint8_t r = (uint8_t)(sr / cnt), gr = (uint8_t)(sg / cnt), b = (uint8_t)(sb / cnt);
-                    lm->tris[ti].r = r; lm->tris[ti].g = gr; lm->tris[ti].b = b; ti++;
-                    lm->tris[ti].r = r; lm->tris[ti].g = gr; lm->tris[ti].b = b; ti++;
                 }
+                if (cnt == 0 || ti + 1 >= lm->ntris) continue;
+                uint8_t r = (uint8_t)(sr / cnt), gr = (uint8_t)(sg / cnt), b = (uint8_t)(sb / cnt);
+                lm->tris[ti].r = r; lm->tris[ti].g = gr; lm->tris[ti].b = b; ti++;
+                lm->tris[ti].r = r; lm->tris[ti].g = gr; lm->tris[ti].b = b; ti++;
+            }
+        }
+    }
+}
+
+/* Sliding-window 9x9 chunk streamer (288m x 288m active ring) for full 1:1 864x672 Twin Worlds! */
+void sp_world_stream_chunks(sp_game_t *g) {
+    if (!g->stream_terrain || g->zone != ZONE_ISLAND) return;
+    int W = g->map_w, H = g->map_h;
+    const int cw = 16, ch = 16;
+    const int R = 4; /* 9x9 = max 81 chunks (288m x 288m > 135m far LOD draw distance!) */
+    int pcx = (int)floorf(g->px / (cw * SP_TILE_SIZE));
+    int pcz = (int)floorf(g->pz / (ch * SP_TILE_SIZE));
+    int max_gx = (W + cw - 1) / cw;
+    int max_gz = (H + ch - 1) / ch;
+    if (pcx < 0) pcx = 0; else if (pcx >= max_gx) pcx = max_gx - 1;
+    if (pcz < 0) pcz = 0; else if (pcz >= max_gz) pcz = max_gz - 1;
+    if (pcx == g->stream_pcx && pcz == g->stream_pcz) return;
+    g->stream_pcx = pcx;
+    g->stream_pcz = pcz;
+
+    /* 1. Evict chunks outside the active (2R+1)x(2R+1) ring and compact slots */
+    int out = 0;
+    for (int i = 0; i < g->nchunks; i++) {
+        int dx = (int)g->chunk_gx[i] - pcx; if (dx < 0) dx = -dx;
+        int dz = (int)g->chunk_gz[i] - pcz; if (dz < 0) dz = -dz;
+        if (dx > R || dz > R) {
+            if (g->terrain_chunks[i]) { e3d_mesh_free(g->terrain_chunks[i]); g->terrain_chunks[i] = NULL; }
+            if (g->mid_chunks[i])     { e3d_mesh_free(g->mid_chunks[i]);     g->mid_chunks[i] = NULL; }
+            if (g->lod_chunks[i])     { e3d_mesh_free(g->lod_chunks[i]);     g->lod_chunks[i] = NULL; }
+        } else {
+            if (out != i) {
+                g->terrain_chunks[out] = g->terrain_chunks[i];
+                g->mid_chunks[out]     = g->mid_chunks[i];
+                g->lod_chunks[out]     = g->lod_chunks[i];
+                g->chunk_cx[out]       = g->chunk_cx[i];
+                g->chunk_cz[out]       = g->chunk_cz[i];
+                g->chunk_gx[out]       = g->chunk_gx[i];
+                g->chunk_gz[out]       = g->chunk_gz[i];
+                g->terrain_chunks[i] = g->mid_chunks[i] = g->lod_chunks[i] = NULL;
+            }
+            out++;
+        }
+    }
+    g->nchunks = out;
+
+    /* 2. Build any missing chunks inside [pcx-R..pcx+R] x [pcz-R..pcz+R] */
+    for (int gz = pcz - R; gz <= pcz + R; gz++) {
+        if (gz < 0 || gz >= max_gz) continue;
+        int zs = gz * ch;
+        int ze = (zs + ch < H) ? (zs + ch) : H;
+        for (int gx = pcx - R; gx <= pcx + R; gx++) {
+            if (gx < 0 || gx >= max_gx) continue;
+            bool exists = false;
+            for (int i = 0; i < g->nchunks; i++) {
+                if (g->chunk_gx[i] == gx && g->chunk_gz[i] == gz) { exists = true; break; }
+            }
+            if (exists || g->nchunks >= SP_MAX_CHUNKS) continue;
+            int xs = gx * cw;
+            int xe = (xs + cw < W) ? (xs + cw) : W;
+            e3d_mesh *cm = build_terrain_chunk(g, xs, zs, xe, ze);
+            if (cm) {
+                int idx = g->nchunks++;
+                g->terrain_chunks[idx] = cm;
+                g->mid_chunks[idx]     = g->is_underground ? NULL : build_mid_chunk(g, xs, zs, xe, ze);
+                g->lod_chunks[idx]     = g->is_underground ? NULL : build_lod_chunk(g, xs, zs, xe, ze);
+                g->chunk_cx[idx] = (xs + xe) * 0.5f * SP_TILE_SIZE;
+                g->chunk_cz[idx] = (zs + ze) * 0.5f * SP_TILE_SIZE;
+                g->chunk_gx[idx] = (int16_t)gx;
+                g->chunk_gz[idx] = (int16_t)gz;
             }
         }
     }
@@ -788,20 +869,33 @@ static void build_terrain_mesh(sp_game_t *g) {
     int W = g->map_w, H = g->map_h;
     int cw = (W > 24) ? 16 : W;
     int ch = (H > 24) ? 16 : H;
+    int total_ch = ((W + cw - 1) / cw) * ((H + ch - 1) / ch);
 
-    for (int zs = 0; zs < H; zs += ch) {
-        int ze = (zs + ch < H) ? (zs + ch) : H;
-        for (int xs = 0; xs < W; xs += cw) {
-            int xe = (xs + cw < W) ? (xs + cw) : W;
-            if (g->nchunks >= SP_MAX_CHUNKS) break;
-            e3d_mesh *cm = build_terrain_chunk(g, xs, zs, xe, ze);
-            if (cm) {
-                g->terrain_chunks[g->nchunks] = cm;
-                g->mid_chunks[g->nchunks]     = g->is_underground ? NULL : build_mid_chunk(g, xs, zs, xe, ze);
-                g->lod_chunks[g->nchunks]     = g->is_underground ? NULL : build_lod_chunk(g, xs, zs, xe, ze);
-                g->chunk_cx[g->nchunks] = (xs + xe) * 0.5f * SP_TILE_SIZE;
-                g->chunk_cz[g->nchunks] = (zs + ze) * 0.5f * SP_TILE_SIZE;
-                g->nchunks++;
+    if (total_ch > SP_MAX_CHUNKS && g->zone == ZONE_ISLAND) {
+        g->stream_terrain = true;
+        g->stream_pcx = -9999;
+        g->stream_pcz = -9999;
+        sp_world_stream_chunks(g);
+    } else {
+        g->stream_terrain = false;
+        int gz_i = 0;
+        for (int zs = 0; zs < H; zs += ch, gz_i++) {
+            int ze = (zs + ch < H) ? (zs + ch) : H;
+            int gx_i = 0;
+            for (int xs = 0; xs < W; xs += cw, gx_i++) {
+                int xe = (xs + cw < W) ? (xs + cw) : W;
+                if (g->nchunks >= SP_MAX_CHUNKS) break;
+                e3d_mesh *cm = build_terrain_chunk(g, xs, zs, xe, ze);
+                if (cm) {
+                    int idx = g->nchunks++;
+                    g->terrain_chunks[idx] = cm;
+                    g->mid_chunks[idx]     = g->is_underground ? NULL : build_mid_chunk(g, xs, zs, xe, ze);
+                    g->lod_chunks[idx]     = g->is_underground ? NULL : build_lod_chunk(g, xs, zs, xe, ze);
+                    g->chunk_cx[idx] = (xs + xe) * 0.5f * SP_TILE_SIZE;
+                    g->chunk_cz[idx] = (zs + ze) * 0.5f * SP_TILE_SIZE;
+                    g->chunk_gx[idx] = (int16_t)gx_i;
+                    g->chunk_gz[idx] = (int16_t)gz_i;
+                }
             }
         }
     }
@@ -938,6 +1032,11 @@ static void spawn_enemy(sp_game_t *g, sp_enemy_kind_t k, float wx, float wz, boo
                 case EN_GOBLIN:       e->max_hp = 46;  e->atk = 9;  e->speed = 3.7f; break;
                 case EN_FERAL_ZOMBIE: e->max_hp = 62;  e->atk = 11; e->speed = 2.7f; break;
                 case EN_BIG_BAD:      e->max_hp = 520; e->atk = 28; e->speed = 4.1f; e->is_boss = true; break;
+                case EN_GIANT_WASP:   e->max_hp = 42;  e->atk = 11; e->speed = 4.5f; break;
+                case EN_WOOD_DRYAD:   e->max_hp = 78;  e->atk = 13; e->speed = 3.0f; break;
+                case EN_HORNED_BUNNY: e->max_hp = 36;  e->atk = 8;  e->speed = 4.2f; break;
+                case EN_WOLF_KOBOLD:  e->max_hp = 68;  e->atk = 13; e->speed = 3.9f; break;
+                case EN_LAMIA_WILD:   e->max_hp = 86;  e->atk = 15; e->speed = 3.5f; break;
             }
             /* Giant Forest Map Boss boost for any non-intrinsic boss creature spawned with is_boss=true! */
             if (is_boss && k != EN_DREAD_LANCER && k != EN_SPIDER_BOSS && k != EN_MERFOLK_BOSS && k != EN_VAMPIRE && k != EN_BIG_BAD) {
@@ -1681,6 +1780,131 @@ float sp_world_slope_at(const sp_game_t *g, float wx, float wz) {
     return dh;
 }
 
+/* ── Shared Adaptive Spatial Prop Grid (16x16 small maps, 32x32 giant 1:1 continents!) ── */
+#define SP_PGRID_MAX_N 32
+#define SP_PGRID_MAX_BIG 384
+static int      s_pgrid_n = 16;
+static int16_t  s_pgrid_head[SP_PGRID_MAX_N * SP_PGRID_MAX_N];
+static int16_t  s_pgrid_next[SP_MAX_PROPS];
+static uint8_t  s_pgrid_is_big[SP_MAX_PROPS];
+static int16_t  s_pgrid_big[SP_PGRID_MAX_BIG];
+static int      s_pgrid_nbig = 0;
+static int16_t  s_tree_apts[24];
+static int      s_ntree_apts = 0;
+static float    s_pgrid_minx = 0.0f, s_pgrid_minz = 0.0f;
+static float    s_pgrid_invx = 1.0f, s_pgrid_invz = 1.0f;
+static uint32_t s_pgrid_sig  = 0xFFFFFFFFu;
+
+static inline bool prop_is_big_landmark(const sp_prop_t *p) {
+    sp_prop_kind_t k = p->kind;
+    return (k >= PROP_CASTLE_WALL && k <= PROP_CASTLE_GATE) ||
+           k == PROP_SP_CLOCK_TOWER || k == PROP_SP_BOILER_TANK ||
+           (k == PROP_GUILD_HALL && p->variant == 1) ||
+           k == PROP_CW_WALL_ARC ||
+           k == PROP_LAUNCHPAD || k == PROP_ROCKET ||
+           (k == PROP_BRIDGE && p->radius > 3.5f);
+}
+
+void sp_pgrid_ensure(const sp_game_t *g) {
+    uint32_t sig = ((uint32_t)g->nprops << 8) ^ ((uint32_t)g->zone << 24) ^
+                   ((uint32_t)g->map_w << 16) ^ (uint32_t)g->map_h;
+    if (g->nprops > 0) {
+        sig ^= (uint32_t)(int)(g->props[0].x * 16.0f) * 2654435761u;
+        sig ^= (uint32_t)(int)(g->props[g->nprops - 1].z * 16.0f) * 2246822519u;
+        sig ^= (uint32_t)g->props[g->nprops - 1].kind * 3266489917u;
+    }
+    if (sig == s_pgrid_sig) return;
+    s_pgrid_sig = sig;
+    s_pgrid_nbig = 0;
+    s_ntree_apts = 0;
+    if (g->nprops <= 0) {
+        s_pgrid_n = 16;
+        memset(s_pgrid_head, -1, sizeof(int16_t) * 16 * 16);
+        return;
+    }
+
+    float minx = g->props[0].x, maxx = minx;
+    float minz = g->props[0].z, maxz = minz;
+    for (int i = 1; i < g->nprops; i++) {
+        float x = g->props[i].x, z = g->props[i].z;
+        if (x < minx) minx = x; if (x > maxx) maxx = x;
+        if (z < minz) minz = z; if (z > maxz) maxz = z;
+    }
+    float spanx = maxx - minx; if (spanx < 16.0f) spanx = 16.0f;
+    float spanz = maxz - minz; if (spanz < 16.0f) spanz = 16.0f;
+    s_pgrid_n = (spanx > 420.0f || spanz > 420.0f) ? 32 : 16;
+    memset(s_pgrid_head, -1, sizeof(int16_t) * (size_t)(s_pgrid_n * s_pgrid_n));
+    s_pgrid_minx = minx - 1.0f;
+    s_pgrid_minz = minz - 1.0f;
+    s_pgrid_invx = (float)s_pgrid_n / (spanx + 2.0f);
+    s_pgrid_invz = (float)s_pgrid_n / (spanz + 2.0f);
+
+    for (int i = 0; i < g->nprops; i++) {
+        s_pgrid_is_big[i] = 0;
+        if (g->props[i].kind == PROP_TREE_APT && s_ntree_apts < 24) {
+            s_tree_apts[s_ntree_apts++] = (int16_t)i;
+        }
+        if (prop_is_big_landmark(&g->props[i]) && s_pgrid_nbig < SP_PGRID_MAX_BIG) {
+            s_pgrid_big[s_pgrid_nbig++] = (int16_t)i;
+            s_pgrid_is_big[i] = 1;
+        }
+        int cx = (int)((g->props[i].x - s_pgrid_minx) * s_pgrid_invx);
+        int cz = (int)((g->props[i].z - s_pgrid_minz) * s_pgrid_invz);
+        if (cx < 0) cx = 0; else if (cx >= s_pgrid_n) cx = s_pgrid_n - 1;
+        if (cz < 0) cz = 0; else if (cz >= s_pgrid_n) cz = s_pgrid_n - 1;
+        int cell = cz * s_pgrid_n + cx;
+        s_pgrid_next[i] = s_pgrid_head[cell];
+        s_pgrid_head[cell] = (int16_t)i;
+    }
+}
+
+void sp_pgrid_begin(const sp_game_t *g, float wx, float wz, float rad, sp_pgrid_it_t *it) {
+    sp_pgrid_ensure(g);
+    if (g->nprops <= 0) {
+        it->cx0 = 1; it->cx1 = 0; it->cz0 = 1; it->cz1 = 0;
+        it->cx = 1; it->cz = 1; it->cur = -1;
+        return;
+    }
+    int cx0 = (int)((wx - rad - s_pgrid_minx) * s_pgrid_invx);
+    int cx1 = (int)((wx + rad - s_pgrid_minx) * s_pgrid_invx);
+    int cz0 = (int)((wz - rad - s_pgrid_minz) * s_pgrid_invz);
+    int cz1 = (int)((wz + rad - s_pgrid_minz) * s_pgrid_invz);
+    if (cx0 < 0) cx0 = 0; if (cx1 >= s_pgrid_n) cx1 = s_pgrid_n - 1;
+    if (cz0 < 0) cz0 = 0; if (cz1 >= s_pgrid_n) cz1 = s_pgrid_n - 1;
+    it->cx0 = cx0; it->cx1 = cx1; it->cz0 = cz0; it->cz1 = cz1;
+    it->cx = cx0; it->cz = cz0;
+    it->cur = (cx0 <= cx1 && cz0 <= cz1) ? s_pgrid_head[cz0 * s_pgrid_n + cx0] : -1;
+}
+
+int sp_pgrid_next(sp_pgrid_it_t *it) {
+    while (it->cur < 0) {
+        it->cx++;
+        if (it->cx > it->cx1) {
+            it->cx = it->cx0;
+            it->cz++;
+            if (it->cz > it->cz1) return -1;
+        }
+        it->cur = s_pgrid_head[it->cz * s_pgrid_n + it->cx];
+    }
+    int idx = it->cur;
+    it->cur = s_pgrid_next[idx];
+    return idx;
+}
+
+bool sp_pgrid_is_big_idx(int idx) {
+    return (idx >= 0 && idx < SP_MAX_PROPS) ? (s_pgrid_is_big[idx] != 0) : false;
+}
+
+int sp_pgrid_big_list(const int16_t **out_ptr) {
+    if (out_ptr) *out_ptr = s_pgrid_big;
+    return s_pgrid_nbig;
+}
+
+int sp_pgrid_tree_apts(const int16_t **out_ptr) {
+    if (out_ptr) *out_ptr = s_tree_apts;
+    return s_ntree_apts;
+}
+
 bool sp_world_is_walkable(const sp_game_t *g, float wx, float wz, float radius) {
     float pts[5][2] = {
         { wx, wz }, { wx - radius, wz }, { wx + radius, wz },
@@ -1698,12 +1922,75 @@ bool sp_world_is_walkable(const sp_game_t *g, float wx, float wz, float radius) 
             if (sh < SP_WATER_WADE_MIN_Y) return false;
         }
     }
-    for (int i = 0; i < g->nprops; i++) {
+    /* O(1) spatial grid query (replaces linear O(5000) PSRAM scan that burned ~90ms/frame!) */
+    sp_pgrid_it_t it;
+    sp_pgrid_begin(g, wx, wz, radius + 7.5f, &it);
+    int i;
+    while ((i = sp_pgrid_next(&it)) >= 0) {
         const sp_prop_t *p = &g->props[i];
         if (!p->solid || p->radius <= 0.0f) continue;
+        if (p->kind == PROP_CASTLE_WALL && p->variant >= 2) continue; /* Handled by oriented box below */
+        if (p->kind == PROP_CASTLE_GATE) {
+            /* Open central gatehouse archway: only the two side turrets at local x = +/-3.1m are solid! */
+            float yr = p->yaw * (3.1415926f / 180.0f);
+            float cs = cosf(yr), sn = sinf(yr);
+            float dx = wx - p->x, dz = wz - p->z;
+            float lx = dx * cs + dz * sn;
+            float lz = -dx * sn + dz * cs;
+            float pr = radius + 1.05f;
+            float d1 = (lx - 3.1f) * (lx - 3.1f) + lz * lz;
+            float d2 = (lx + 3.1f) * (lx + 3.1f) + lz * lz;
+            if (d1 < pr * pr || d2 < pr * pr) return false;
+            continue;
+        }
+        /* True Oriented Box Collision for rectangular buildings so the camera NEVER clips inside a wall! */
+        float bhx = 0.0f, bhz = 0.0f;
+        switch (p->kind) {
+            case PROP_CASTLE_KEEP:   bhx = 6.25f; bhz = 5.25f; break;
+            case PROP_GUILD_HALL:    bhx = 4.25f; bhz = 3.55f; break;
+            case PROP_INN_EXT:       bhx = 4.05f; bhz = 3.20f; break;
+            case PROP_FORGE:         bhx = 3.60f; bhz = 2.95f; break;
+            case PROP_COFFEE_SHOP:   bhx = 3.30f; bhz = 2.75f; break;
+            case PROP_GEN_SHOP:      bhx = 3.30f; bhz = 2.75f; break;
+            case PROP_BARN:          bhx = 3.40f; bhz = 2.85f; break;
+            case PROP_HOUSE_COASTAL: bhx = 3.00f; bhz = 2.60f; break;
+            case PROP_HOUSE_CHALET:  bhx = 2.95f; bhz = 2.65f; break;
+            case PROP_TOWNHOME:      bhx = 2.95f; bhz = 2.60f; break;
+            case PROP_COTTAGE:       bhx = 2.75f; bhz = 2.45f; break;
+            case PROP_SHED:          bhx = 2.00f; bhz = 1.80f; break;
+            case PROP_SP_CLOCK_TOWER:bhx = 2.35f; bhz = 2.35f; break;
+            default: break;
+        }
+        if (bhx > 0.0f) {
+            float dx = wx - p->x, dz = wz - p->z;
+            float maxr = bhx + radius + 1.0f;
+            if (dx * dx + dz * dz < maxr * maxr) {
+                float yr = p->yaw * (3.1415926f / 180.0f);
+                float cs = cosf(yr), sn = sinf(yr);
+                float lx =  dx * cs + dz * sn;
+                float lz = -dx * sn + dz * cs;
+                /* Extra 0.12m buffer keeps the 1st-person NEAR plane cleanly outside every building facade! */
+                if (fabsf(lx) < bhx + radius + 0.12f && fabsf(lz) < bhz + radius + 0.12f) return false;
+            }
+            continue;
+        }
         float dx = wx - p->x, dz = wz - p->z;
         float rr = radius + p->radius;
         if (dx * dx + dz * dz < rr * rr) return false;
+    }
+    /* Oriented bounding-box collision for stretched continuous Curtain Walls (variant >= 2) */
+    for (int bi = 0; bi < s_pgrid_nbig; bi++) {
+        const sp_prop_t *p = &g->props[s_pgrid_big[bi]];
+        if (!p->solid || p->kind != PROP_CASTLE_WALL || p->variant < 2) continue;
+        float hl = 3.1f * (float)p->variant * 0.5f;
+        float dx = wx - p->x, dz = wz - p->z;
+        if (dx * dx + dz * dz > (hl + radius + 1.5f) * (hl + radius + 1.5f)) continue;
+        float yr = p->yaw * (3.1415926f / 180.0f);
+        float cs = cosf(yr), sn = sinf(yr);
+        /* Inverse of e3d_rotate(0, yaw, 0): lx = dx*cs + dz*sn, lz = -dx*sn + dz*cs */
+        float lx = dx * cs + dz * sn;
+        float lz = -dx * sn + dz * cs;
+        if (fabsf(lx) < hl + radius && fabsf(lz) < 1.05f + radius) return false;
     }
     return true;
 }
@@ -1731,28 +2018,42 @@ bool sp_world_can_step(const sp_game_t *g, float from_x, float from_z, float to_
 }
 
 /* Exact front doorway world coordinates for every enterable building (front door faces local +Z!) */
-bool sp_world_building_door_pos(const sp_prop_t *p, float *out_x, float *out_z) {
-    if (!p) return false;
-    float hd = 0.0f;
+static float building_door_hd(const sp_prop_t *p) {
+    if (!p) return 0.0f;
     switch (p->kind) {
-        case PROP_COFFEE_SHOP: hd = 2.6f; break;
-        case PROP_GEN_SHOP:    hd = 2.6f; break;
-        case PROP_INN_EXT:     hd = 3.1f; break;
-        case PROP_BARN:        hd = 2.7f; break;
-        case PROP_SHED:        hd = 1.7f; break;
-        case PROP_COTTAGE:       hd = 2.3f; break;
-        case PROP_HOUSE_COASTAL: hd = 3.0f; break;
-        case PROP_HOUSE_CHALET:  hd = 2.6f; break;
-        case PROP_TOWNHOME:      hd = 2.5f; break;
-        case PROP_GUILD_HALL:  hd = 3.4f; break;
-        case PROP_FORGE:       hd = 2.8f; break;
-        case PROP_TREE_APT:    hd = 4.6f; break;
-        default: return false;
+        case PROP_COFFEE_SHOP:   return 2.65f;
+        case PROP_GEN_SHOP:      return 2.65f;
+        case PROP_INN_EXT:       return 3.15f;
+        case PROP_BARN:          return 2.80f;
+        case PROP_SHED:          return 1.75f;
+        case PROP_COTTAGE:       return 2.40f;
+        case PROP_HOUSE_COASTAL: return 2.95f;
+        case PROP_HOUSE_CHALET:  return 2.65f;
+        case PROP_TOWNHOME:      return 2.55f;
+        case PROP_GUILD_HALL:    return 3.50f;
+        case PROP_FORGE:         return 2.90f;
+        case PROP_TREE_APT:      return 4.60f;
+        case PROP_CASTLE_KEEP:   return 5.20f;
+        default: return 0.0f;
     }
-    float dist = hd + 1.05f; /* Doorstep spot right outside the wooden front door */
+}
+
+bool sp_world_building_door_pos(const sp_prop_t *p, float *out_x, float *out_z) {
+    float hd = building_door_hd(p);
+    if (hd <= 0.0f) return false;
+    float dist = hd + 1.15f; /* Doorstep spot right outside the wooden/brass front door */
     float rad = p->yaw * (3.1415926f / 180.0f);
     if (out_x) *out_x = p->x - sinf(rad) * dist;
     if (out_z) *out_z = p->z + cosf(rad) * dist;
+    return true;
+}
+
+bool sp_world_building_door_wall_pos(const sp_prop_t *p, float *out_x, float *out_z) {
+    float hd = building_door_hd(p);
+    if (hd <= 0.0f) return false;
+    float rad = p->yaw * (3.1415926f / 180.0f);
+    if (out_x) *out_x = p->x - sinf(rad) * hd;
+    if (out_z) *out_z = p->z + cosf(rad) * hd;
     return true;
 }
 
@@ -1763,7 +2064,10 @@ bool sp_world_is_door_or_sign_poi(const sp_game_t *g, float wx, float wz, float 
         float dx = wx - 16.0f, dz = wz - 20.6f;
         if (dx * dx + dz * dz < c2) return true;
     }
-    for (int i = 0; i < g->nprops; i++) {
+    sp_pgrid_it_t it;
+    sp_pgrid_begin(g, wx, wz, clearance + 6.0f, &it);
+    int i;
+    while ((i = sp_pgrid_next(&it)) >= 0) {
         const sp_prop_t *p = &g->props[i];
         float px, pz;
         if (sp_world_building_door_pos(p, &px, &pz)) {
@@ -1917,7 +2221,15 @@ void sp_world_sky_row(uint16_t *row, int y, int w, void *ctx) {
     int bg = (int)(s_sky_top[1] + (s_sky_bot[1] - s_sky_top[1]) * t);
     int bb = (int)(s_sky_top[2] + (s_sky_bot[2] - s_sky_top[2]) * t);
     uint16_t c = sp_rgb565(br, bg, bb);
-    for (int x = 0; x < w; x++) row[x] = c;
+    int fx = 0;
+    if (!((uintptr_t)row & 3)) {
+        uint32_t c32 = (uint32_t)c | ((uint32_t)c << 16);
+        uint32_t *r32 = (uint32_t *)row;
+        int w2 = w >> 1;
+        for (int i = 0; i < w2; i++) r32[i] = c32;
+        fx = w2 << 1;
+    }
+    for (; fx < w; fx++) row[fx] = c;
 
     /* Outdoor Sky Dome: Twinkling Stars, Drifting Clouds, Moving Golden Sun & Crescent Silver Moon! */
     if (g->zone != ZONE_ISLAND || g->is_underground) return;
@@ -1992,26 +2304,37 @@ void sp_world_sky_row(uint16_t *row, int y, int w, void *ctx) {
             int cr = tr + (((ur - tr) * shade_t) >> 8);
             int cg = tg + (((ug - tg) * shade_t) >> 8);
             int cb = tb + (((ub - tb) * shade_t) >> 8);
-            for (int x = 0; x < w; x += 2) {
+            /* Cell-cached 2-octave bilinear cumulus clouds: ~25x fewer sky_hash calls per row! */
+            int prev_ix1 = 0x7fffffff, prev_ix2 = 0x7fffffff;
+            int l1 = 0, r1 = 0, l2 = 0, r2 = 0;
+            uint32_t y1_a = (uint32_t)(iy1 * 31 + 7), y1_b = (uint32_t)((iy1 + 1) * 31 + 7);
+            uint32_t y2_a = (uint32_t)(iy2 * 19 + 13), y2_b = (uint32_t)((iy2 + 1) * 19 + 13);
+            for (int x = 0; x < w; x += 4) {
                 int x1 = x + drift1;
                 int ix1 = x1 >> 6, fx1 = (x1 & 63) << 2;
-                int a00 = (int)(sky_hash((uint32_t)(ix1 + 1024), (uint32_t)(iy1 * 31 + 7)) & 255u);
-                int a10 = (int)(sky_hash((uint32_t)(ix1 + 1025), (uint32_t)(iy1 * 31 + 7)) & 255u);
-                int a01 = (int)(sky_hash((uint32_t)(ix1 + 1024), (uint32_t)((iy1 + 1) * 31 + 7)) & 255u);
-                int a11 = (int)(sky_hash((uint32_t)(ix1 + 1025), (uint32_t)((iy1 + 1) * 31 + 7)) & 255u);
-                int top1 = a00 + (((a10 - a00) * fx1) >> 8);
-                int bot1 = a01 + (((a11 - a01) * fx1) >> 8);
-                int n1_c = top1 + (((bot1 - top1) * fy1) >> 8);
+                if (ix1 != prev_ix1) {
+                    prev_ix1 = ix1;
+                    int a00 = (int)(sky_hash((uint32_t)(ix1 + 1024), y1_a) & 255u);
+                    int a10 = (int)(sky_hash((uint32_t)(ix1 + 1025), y1_a) & 255u);
+                    int a01 = (int)(sky_hash((uint32_t)(ix1 + 1024), y1_b) & 255u);
+                    int a11 = (int)(sky_hash((uint32_t)(ix1 + 1025), y1_b) & 255u);
+                    l1 = a00 + (((a01 - a00) * fy1) >> 8);
+                    r1 = a10 + (((a11 - a10) * fy1) >> 8);
+                }
+                int n1_c = l1 + (((r1 - l1) * fx1) >> 8);
 
                 int x2 = x + drift2;
                 int ix2 = x2 >> 5, fx2 = (x2 & 31) << 3;
-                int b00 = (int)(sky_hash((uint32_t)(ix2 + 4096), (uint32_t)(iy2 * 19 + 13)) & 255u);
-                int b10 = (int)(sky_hash((uint32_t)(ix2 + 4097), (uint32_t)(iy2 * 19 + 13)) & 255u);
-                int b01 = (int)(sky_hash((uint32_t)(ix2 + 4096), (uint32_t)((iy2 + 1) * 19 + 13)) & 255u);
-                int b11 = (int)(sky_hash((uint32_t)(ix2 + 4097), (uint32_t)((iy2 + 1) * 19 + 13)) & 255u);
-                int top2 = b00 + (((b10 - b00) * fx2) >> 8);
-                int bot2 = b01 + (((b11 - b01) * fx2) >> 8);
-                int n2_c = top2 + (((bot2 - top2) * fy2) >> 8);
+                if (ix2 != prev_ix2) {
+                    prev_ix2 = ix2;
+                    int b00 = (int)(sky_hash((uint32_t)(ix2 + 4096), y2_a) & 255u);
+                    int b10 = (int)(sky_hash((uint32_t)(ix2 + 4097), y2_a) & 255u);
+                    int b01 = (int)(sky_hash((uint32_t)(ix2 + 4096), y2_b) & 255u);
+                    int b11 = (int)(sky_hash((uint32_t)(ix2 + 4097), y2_b) & 255u);
+                    l2 = b00 + (((b01 - b00) * fy2) >> 8);
+                    r2 = b10 + (((b11 - b10) * fy2) >> 8);
+                }
+                int n2_c = l2 + (((r2 - l2) * fx2) >> 8);
 
                 int v = (n1_c * 3 + n2_c) >> 2;
                 int d = ((v - cov) * env_i) >> 8;
@@ -2023,6 +2346,8 @@ void sp_world_sky_row(uint16_t *row, int y, int w, void *ctx) {
                     uint16_t cc = sp_rgb565(nr, ng, nb_c);
                     row[x] = cc;
                     if (x + 1 < w) row[x + 1] = cc;
+                    if (x + 2 < w) row[x + 2] = cc;
+                    if (x + 3 < w) row[x + 3] = cc;
                 }
             }
         }
@@ -2327,7 +2652,7 @@ void sp_world_update_env(sp_game_t *g, float dt) {
 
 void sp_world_weapon_label(const sp_game_t *g, char *out, size_t sz) {
     static const char *const cls_w[CLASS_COUNT] = {
-        "Blade", "Staff", "Mace", "Broadsword", "Blaster", "Bow", "Wraps"
+        "Blade", "Staff", "Mace", "Broadsword", "Blaster", "Bow", "Wraps", "Wand"
     };
     static const char *const tier_p[4] = { "Starter", "Iron", "Steel", "Lancer" };
     int c = ((int)g->hero_class >= 0 && (int)g->hero_class < CLASS_COUNT) ? (int)g->hero_class : 0;
@@ -2478,7 +2803,7 @@ bool sp_world_save_game(const sp_game_t *g) {
     d.day_count = g->day_count;
     d.render_scale = g->render_scale;
     d.aa_mode = g->aa_mode;
-    d.show_fps = g->show_fps ? 1 : 0;
+    d.show_fps = (uint8_t)((g->show_fps ? 1 : 0) | (g->show_party_hud ? 2 : 0) | (g->show_touch_hud ? 4 : 0));
     d.first_person = g->first_person ? 1 : 0;
     d.target_fps = g->target_fps;
     d.dyn_scale_saved = g->dyn_scale ? 2 : 1;
@@ -2603,7 +2928,9 @@ bool sp_world_load_save(sp_game_t *g) {
     g->day_count = d.day_count >= 1 ? d.day_count : 1;
     if (d.render_scale >= 50 && d.render_scale <= 100) g->render_scale = d.render_scale;
     g->aa_mode = d.aa_mode ? 1 : 0;
-    g->show_fps = (d.show_fps != 0);
+    g->show_fps       = (d.show_fps & 1) != 0;
+    g->show_party_hud = (d.show_fps & 2) != 0;
+    g->show_touch_hud = (d.show_fps & 4) != 0;
     g->first_person = (d.version >= 6) ? (d.first_person != 0) : true; /* First-Person default! */
     g->target_fps = (d.target_fps == 20 || d.target_fps == 30 || d.target_fps == 60) ? d.target_fps : 0;
     if (d.dyn_scale_saved == 1) g->dyn_scale = false;
@@ -2614,12 +2941,12 @@ bool sp_world_load_save(sp_game_t *g) {
     g->monsters_slain = (d.version >= 3 && d.monsters_slain >= 0) ? d.monsters_slain : 0;
 
     if (d.zone == ZONE_INN) {
-        FILE *probe = fopen("/sd/maps/western_archipelago.spmap", "rb");
+        FILE *probe = fopen("/sd/maps/0_archipelago_land.spmap", "rb");
         if (probe) {
             fclose(probe);
             g->is_custom_map = true;
-            snprintf(g->custom_map_file, sizeof(g->custom_map_file), "western_archipelago.spmap");
-            g->return_x = 84.0f; g->return_z = 69.5f;
+            snprintf(g->custom_map_file, sizeof(g->custom_map_file), "0_archipelago_land.spmap");
+            g->return_x = 724.0f; g->return_z = 1228.0f;
         }
         sp_world_load_inn(g);
         g->px = d.px; g->pz = d.pz; g->py = 0.0f;

@@ -12,7 +12,8 @@ A clean, modular snapshot of the **Winter Cluster** ecosystem: unified handheld/
 | [`p4_cluster_ai/`](p4_cluster_ai/) | RISC-V PIE SIMD Needle-2 on-device tool-calling firmware + 2/3-Pico GPIO/SPI split-inference orchestrator | Waveshare ESP32-P4-Pico (1–3 boards) |
 | [`p4_linux/`](p4_linux/) | ESP32-P4 no-MMU Linux SD kit scripts (`TCC`, `binutils`, `Python`, serial bridge, SD formatting) | Waveshare ESP32-P4-Pico / Headless 5" |
 | [`linux_nodes/`](linux_nodes/) | Raspberry Pi 3B Brain (`cluster_brain.py`, `chatroom_server.py`, `pi3b_turbo_display.c`, VNC + audio), AI personas, Anbernic RG556 Termux LLM setup, generic Linux/Orange Pi worker script | Raspberry Pi 3B, Anbernic RG556, Orange Pi / Linux |
-| [`pc_tools/`](pc_tools/) | **PC Launcher** (`pc_tools/pc_launcher/`, Windows `.papp` desktop emulator for Gil P4 & Winter/S31 apps), desktop worker (`pcompute_host.py`), YouTube relay (`yt_relay/`), and Experimental Store catalog builder (`build_experimental_catalog.py`) | Windows / Linux PC |
+| [`pc_tools/`](pc_tools/) | **PC Launcher** (`pc_tools/pc_launcher/`), **Winter VNC + ELV1-Live Server** (`pc_tools/winter_vnc_server/`), **Winter Device Manager** (`pc_tools/winter_device_manager/`), **Linux / Anbernic ELV1 Clients** (`pc_tools/elv_clients/`), desktop worker (`pcompute_host.py`), and Experimental Store catalog builder (`build_experimental_catalog.py`) | Windows / Linux / Anbernic |
+| [`docs/`](docs/) | Standalone GitHub Pages documentation &amp; SVG workflow diagrams (`docs/index.html`) | GitHub Pages |
 | [`experimental/`](experimental/) | Store-compatible **`Experimental`** `.papp` release channel (`app.json`, icons, built `.papp`s, and SHA-256 `apps.json`) | Any Winter P4 / S31 Launcher board |
 
 ---

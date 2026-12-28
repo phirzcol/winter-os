@@ -58,9 +58,12 @@ vnc_state_t vnc_state(void);
 uint16_t    vnc_server_w(void);
 uint16_t    vnc_server_h(void);
 uint32_t    vnc_frames(void);
+uint64_t    vnc_rx_bytes(void);
+uint64_t    vnc_rx_wait_us(void);
 bool        vnc_supports_resize(void);
 
 void        vnc_send_pointer(uint16_t x, uint16_t y, uint8_t buttons);
 void        vnc_send_key(uint32_t keysym, bool down);
 void        vnc_send_desktop_size(uint16_t w, uint16_t h);
+void        vnc_set_roi(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
 void        vnc_request_full_refresh(void);

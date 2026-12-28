@@ -63,23 +63,25 @@ enum {
     TEX_ROCKET_HULL,    /* Clean riveted iron & brushed copper rocket plating */
     TEX_OBELISK_GLYPH,  /* Carved Egyptian sandstone w/ horizontal hieroglyph bands */
     TEX_NOTICE_BOARD,   /* Framed timber notice board w/ pinned parchment quest flyers */
-    TEX_SLOT_LAST = TEX_NOTICE_BOARD,
+    TEX_SP_DOOR,        /* 64x64 Steampunk Double Riveted Brass Vault Door w/ iron frame & handles */
+    TEX_SP_GEARS,       /* 64x64 Brick-Backed Interlocking Brass Gears, Steam Pipe & Pressure Gauge Relief */
+    TEX_SLOT_LAST = TEX_SP_GEARS,
 };
 
 typedef struct {
-    /* Playable Fantasy Hero Classes (Fighter, Archmage, Priestess, Paladin, Gadgeteer, Ranger, Boxer)
+    /* Playable Fantasy Hero Classes (Fighter, Archmage, Priestess, Paladin, Gadgeteer, Ranger, Boxer, Witch)
      * Armed (weapon out in front), Unarmed (arms relaxed down, no weapon), Walk Stride & 2-Stage Attacks! */
-    e3d_mesh *hero_cls[7];
-    e3d_mesh *hero_walk_l[7];
-    e3d_mesh *hero_walk_r[7];
-    e3d_mesh *hero_unarmed[7];
-    e3d_mesh *hero_unarmed_wl[7];
-    e3d_mesh *hero_unarmed_wr[7];
-    e3d_mesh *hero_swing[7];
-    e3d_mesh *hero_swing2[7];
-    /* First-Person Foreground Angled Weapon / Bow / Staff / Dual-Fist Viewmodels (Idle & Active!) */
-    e3d_mesh *fp_weapon[7];
-    e3d_mesh *fp_weapon_act[7];
+    e3d_mesh *hero_cls[8];
+    e3d_mesh *hero_walk_l[8];
+    e3d_mesh *hero_walk_r[8];
+    e3d_mesh *hero_unarmed[8];
+    e3d_mesh *hero_unarmed_wl[8];
+    e3d_mesh *hero_unarmed_wr[8];
+    e3d_mesh *hero_swing[8];
+    e3d_mesh *hero_swing2[8];
+    /* First-Person Foreground Angled Weapon / Bow / Staff / Dual-Fist / Witch Wand Viewmodels (Idle & Active!) */
+    e3d_mesh *fp_weapon[8];
+    e3d_mesh *fp_weapon_act[8];
     e3d_mesh *fp_katana;    /* Curved steel Katana first-person foreground blade! */
     e3d_mesh *katana_3p;    /* Curved steel Katana held in hero's hand in third-person! */
     /* 6 Distinct Named Island Community NPC Models */
@@ -237,14 +239,21 @@ typedef struct {
     e3d_mesh *msg_post;     /* Crossroads Daily Fact / Wisdom Message Post */
     e3d_mesh *cave_entrance;/* Integrated rocky cave arch with timber frame, closed back & torch */
 
-    /* Nature, Trees & Dungeon Props */
-    e3d_mesh *tree;
-    e3d_mesh *pine;
-    e3d_mesh *palm;
-    e3d_mesh *cherry_tree;
-    e3d_mesh *willow_tree;
-    e3d_mesh *bush;
-    e3d_mesh *bush_berries;
+    /* Nature, Procedural Parametric Trees (Weber-Penn / L-Systems / Space Colonization) & Dungeon Props */
+#define SP_TREE_VARIANTS 4
+    e3d_mesh *tree[SP_TREE_VARIANTS];
+    e3d_mesh *tree_lod;
+    e3d_mesh *pine[SP_TREE_VARIANTS];
+    e3d_mesh *pine_lod;
+    e3d_mesh *palm[SP_TREE_VARIANTS];
+    e3d_mesh *palm_lod;
+    e3d_mesh *cherry_tree[SP_TREE_VARIANTS];
+    e3d_mesh *cherry_tree_lod;
+    e3d_mesh *willow_tree[SP_TREE_VARIANTS];
+    e3d_mesh *willow_tree_lod;
+    e3d_mesh *bush[SP_TREE_VARIANTS];
+    e3d_mesh *bush_berries[SP_TREE_VARIANTS];
+    e3d_mesh *bush_lod;
     e3d_mesh *herb_plant;   /* Ripe Seafoa Antidote Herb with bright cyan star blossom */
     e3d_mesh *herb_picked;  /* Harvested green shoots while regrowing */
     e3d_mesh *rock;
@@ -305,6 +314,19 @@ typedef struct {
     e3d_mesh *goblin;       /* Hunched Mossy-Green Swamp Goblin Raider w/ pointed ears & dagger */
     e3d_mesh *feral_zombie; /* Rotting Bog Feral Zombie (distinct hunched exposed-rib shroud look!) */
     e3d_mesh *big_bad;      /* Malakor, The Hollow Sovereign — Towering Pitch-Black Void Boss w/ Violet Eyes! */
+    e3d_mesh *giant_wasp;   /* Oversized Yellow-Black Banded Hovering Giant Wasp w/ Translucent Wings & Stinger! */
+    e3d_mesh *wood_dryad;   /* Ethereal Bark-and-Emerald Wood Dryad Spirit w/ Glowing Heartwood & Antler Crown! */
+    e3d_mesh *horned_bunny; /* Fluffy White Isekai Almiraj Horned Bunny w/ Crimson Eyes & Sharp Gold Horn! */
+    e3d_mesh *wolf_kobold;  /* Snarling Wolf-Headed Armored Kobold Raider w/ Spiked Iron Buckler & Polearm! */
+    /* Off-Path Exploration & Bestiary Landmark Props */
+    e3d_mesh *giant_carrot; /* Colossal Volcanic-Soil Giant Carrot w/ Lush Fronds (Carrotvale!) */
+    e3d_mesh *standing_stone;/* Carved Rune Standing Stone Monolith w/ Glowing Arcane Sigil Band! */
+    e3d_mesh *ambush_cart;  /* Overturned Roadside Merchant Wagon, Broken Wheels & Spilled Crates! */
+    e3d_mesh *leaf_puzzle;  /* Mossy Rune Pedestal w/ Swirling Floating Golden-Leaf Puzzle Ring! */
+    e3d_mesh *hack_node;    /* Steampunk Clockwork Brass Data-Relay Terminal w/ Twin Tesla Spires! */
+    e3d_mesh *wasp_hive;    /* Papery Striped Giant Wasp Hive Mound! */
+    e3d_mesh *lamia_nest;   /* Mossy Serpentine Stone Underground Lamia Nest Archway! */
+    e3d_mesh *cw_wall_arc[3]; /* 3 Curved Steampunk City Wall Arcs (var=0 SW 38d, var=1 NW 122d, var=2 E/S 160d!) */
     e3d_mesh *arrow_3d;
     e3d_mesh *magic_bolt;
     e3d_mesh *venom_spit;   /* Glowing green-cyan spider venom glob */
@@ -312,8 +334,31 @@ typedef struct {
 } sp_meshes_t;
 
 extern sp_meshes_t g_mesh;
-extern e3d_sprite  g_smoke_spr[3];    /* 3 Bayer-dithered camera-facing rising smoke puff stages */
-extern e3d_sprite  g_magic_spr[7][2]; /* 7 Class-Unique 24x24 Full-Color RGB565 Animated Magic/Slash Sprites! */
+extern e3d_sprite  g_smoke_spr[3];       /* 3 Bayer-dithered camera-facing rising smoke puff stages */
+extern e3d_sprite  g_magic_spr[8][2];    /* 8 Class-Unique 24x24 Full-Color RGB565 Animated Magic/Slash Sprites! */
+/* Krivanek et al. (2003) 4-Angle Pre-Baked Tree Impostors (0=Oak, 1=Pine, 2=Palm, 3=Cherry, 4=Willow) */
+#define SP_TREE_IMP_SPECIES 5
+#define SP_TREE_IMP_ANGLES  4
+#define SP_TREE_IMP_SZ      48
+extern e3d_sprite  g_tree_imp[SP_TREE_IMP_SPECIES][SP_TREE_IMP_ANGLES];
+extern const float g_tree_imp_cy[SP_TREE_IMP_SPECIES];
+extern const float g_tree_imp_wh[SP_TREE_IMP_SPECIES];
+
+/* RiLoD / Krivanek 4-Angle Distant Clockwork Skyline Impostors (0=ClockTower, 1=Citadel, 2=GuildHall, 3=Boiler, 4=Rocket) */
+#define SP_SKY_IMP_COUNT    5
+#define SP_SKY_IMP_ANGLES   4
+#define SP_SKY_IMP_SZ       64
+extern e3d_sprite  g_sky_imp[SP_SKY_IMP_COUNT][SP_SKY_IMP_ANGLES];
+extern const float g_sky_imp_cy[SP_SKY_IMP_COUNT];
+extern const float g_sky_imp_wh[SP_SKY_IMP_COUNT];
+
+/* Mid-Distance 4-Angle Baked Town-House Impostors (56x56, 12 species -> cuts Clockwork/Town draw cost >46m!) */
+#define SP_HOUSE_IMP_COUNT  12
+#define SP_HOUSE_IMP_ANGLES 4
+#define SP_HOUSE_IMP_SZ     56
+extern e3d_sprite  g_house_imp[SP_HOUSE_IMP_COUNT][SP_HOUSE_IMP_ANGLES];
+extern const float g_house_imp_cy[SP_HOUSE_IMP_COUNT];
+extern const float g_house_imp_wh[SP_HOUSE_IMP_COUNT];
 
 void sp_meshes_init(e3d_t *e);
 void sp_meshes_bind_textures(e3d_t *e);

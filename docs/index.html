@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Winter OS &amp; ESP32-P4 Ecosystem — Documentation &amp; Workflow Diagrams</title>
+<style>
+  :root{--bg:#0d1320;--card:#151e31;--border:#2b4166;--cyan:#6ce2ff;--green:#68e5a4;--amber:#f7c068;--pink:#f27ca4;--text:#e6effc;--muted:#9fb4d4;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;line-height:1.6}
+  header{background:linear-gradient(135deg,#121d33,#192b4a);border-bottom:1px solid var(--border);padding:32px 24px}
+  .wrap{max-width:1120px;margin:0 auto}
+  h1{margin:0;color:var(--cyan);font-size:2rem}
+  h2{color:var(--cyan);border-bottom:1px solid var(--border);padding-bottom:6px;margin-top:36px}
+  h3{color:var(--green);margin-top:18px}
+  .sub{color:var(--muted);margin-top:6px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:16px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px}
+  .tag{display:inline-block;font-size:.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:#1f3454;color:var(--cyan);margin-bottom:6px}
+  code{background:#0b101b;border:1px solid #223250;border-radius:4px;padding:1px 6px;font-family:Consolas,monospace;color:#bfe6ff}
+  .diagram{background:#0b101b;border:1px solid var(--border);border-radius:10px;padding:16px;overflow-x:auto;margin:14px 0}
+  svg text{font-family:'Segoe UI',sans-serif;fill:#eef5ff;font-size:13px}
+  .pill{display:inline-block;padding:4px 10px;border-radius:6px;margin-right:8px;font-size:.85rem;background:#1b2c47;color:var(--green);border:1px solid var(--border)}
+  table{width:100%;border-collapse:collapse;margin-top:10px}
+  th,td{border:1px solid var(--border);padding:8px 10px;text-align:left}
+  th{background:#192741;color:var(--cyan)}
+  footer{margin-top:48px;padding:24px;border-top:1px solid var(--border);color:var(--muted);text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Winter OS &amp; ESP32-P4 Turnkey Ecosystem</h1>
+    <div class="sub">Complete Documentation, Architecture &amp; Workflow Diagrams — Device Manager, ELV1-Live Streaming, VNC &amp; Sprawl Game Dev Suite</div>
+    <div style="margin-top:14px">
+      <span class="pill">Winter Device Manager</span>
+      <span class="pill">ELV1-Live Video + Mono Audio</span>
+      <span class="pill">Single-Monitor VNC</span>
+      <span class="pill">Sprawl 3D &amp; World Suite</span>
+      <span class="pill">Anbernic Termux Client</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <h2>1. Turnkey New-Device Setup Workflow (Buy Board &rarr; Ready to Play)</h2>
+  <p>The <strong>Winter Device Manager</strong> (<code>WinterDeviceManager.exe</code>) pulls firmware and store apps <em>once</em> into a local PC cache, flashes over USB, provisions Wi-Fi &amp; SD cards over USB or Wi-Fi DevLink, and keeps all Store/OS sources editable in <code>sources.json</code> (zero hardcoded dead links).</p>
+  <div class="diagram">
+    <svg width="1040" height="150" viewBox="0 0 1040 150">
+      <defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#6ce2ff"/></marker></defs>
+      <rect x="10" y="34" width="150" height="72" rx="8" fill="#1b2d4a" stroke="#6ce2ff" stroke-width="1.5"/>
+      <text x="85" y="64" text-anchor="middle" font-weight="bold">1. Pick Board</text>
+      <text x="85" y="84" text-anchor="middle" fill="#9fb4d4">P4 7" / 5" / S31 / Tab5</text>
+      <line x1="160" y1="70" x2="195" y2="70" stroke="#6ce2ff" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="200" y="34" width="185" height="72" rx="8" fill="#1b2d4a" stroke="#68e5a4" stroke-width="1.5"/>
+      <text x="292" y="64" text-anchor="middle" font-weight="bold">2. Dynamic Sources</text>
+      <text x="292" y="84" text-anchor="middle" fill="#9fb4d4">Ours + Gil's + Custom JSON</text>
+      <line x1="385" y1="70" x2="420" y2="70" stroke="#6ce2ff" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="425" y="34" width="175" height="72" rx="8" fill="#1b2d4a" stroke="#f7c068" stroke-width="1.5"/>
+      <text x="512" y="64" text-anchor="middle" font-weight="bold">3. Cache Once on PC</text>
+      <text x="512" y="84" text-anchor="middle" fill="#9fb4d4">Pull full .bin &amp; .papp</text>
+      <line x1="600" y1="70" x2="635" y2="70" stroke="#6ce2ff" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="640" y="34" width="175" height="72" rx="8" fill="#1b2d4a" stroke="#f27ca4" stroke-width="1.5"/>
+      <text x="727" y="64" text-anchor="middle" font-weight="bold">4. Flash @ 0x0 (USB)</text>
+      <text x="727" y="84" text-anchor="middle" fill="#9fb4d4">esptool + CH343 / JTAG</text>
+      <line x1="815" y1="70" x2="850" y2="70" stroke="#6ce2ff" stroke-width="2" marker-end="url(#arr)"/>
+
+      <rect x="855" y="34" width="175" height="72" rx="8" fill="#18382c" stroke="#68e5a4" stroke-width="2"/>
+      <text x="942" y="64" text-anchor="middle" font-weight="bold">5. Provision &amp; Boot</text>
+      <text x="942" y="84" text-anchor="middle" fill="#9fb4d4">Wi-Fi, SD, Apps, Reboot!</text>
+    </svg>
+  </div>
+
+  <h2>2. Dynamic Sources Architecture (Zero Hardcoding)</h2>
+  <p>All firmware &amp; store endpoints are saved in <code>%APPDATA%\WinterDeviceManager\sources.json</code>. Anyone can add new community repositories or disable/delete retired ones without updating the PC tool:</p>
+  <table>
+    <tr><th>Default Source</th><th>Kind</th><th>Manifest / Catalog Format</th><th>Retire / Replace</th></tr>
+    <tr><td><strong>Winter OS (Ours)</strong> — <code>phirzcol/winter-os</code></td><td>OS + Store</td><td><code>releases/latest/download/latest.json</code> &amp; <code>releases/download/apps/apps.json</code></td><td>1-click Toggle or Remove</td></tr>
+    <tr><td><strong>Gil's ESP32-P4 Launcher</strong> — <code>giltal/ESP32_P4_Launcher</code></td><td>OS + Store</td><td>Standard PAPP2 Store + Community catalog</td><td>1-click Toggle or Remove</td></tr>
+    <tr><td><strong>Local PC Builds</strong></td><td>Local Builds</td><td>Scans <code>build/apps/**/*.papp</code> offline</td><td>Edit path anytime</td></tr>
+  </table>
+
+  <h2>3. ELV1-Live + Single-Monitor VNC + Mono Audio Pipeline</h2>
+  <div class="diagram">
+    <svg width="1040" height="175" viewBox="0 0 1040 175">
+      <defs><marker id="arr2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#68e5a4"/></marker></defs>
+      <rect x="10" y="20" width="220" height="130" rx="8" fill="#18243a" stroke="#6ce2ff" stroke-width="1.5"/>
+      <text x="120" y="48" text-anchor="middle" font-weight="bold">WinterVncElvServer.exe</text>
+      <text x="120" y="72" text-anchor="middle" fill="#9fb4d4">Single-Monitor Capture</text>
+      <text x="120" y="92" text-anchor="middle" fill="#9fb4d4">Fit Resize OR Pan 1:1</text>
+      <text x="120" y="112" text-anchor="middle" fill="#f7c068">WASAPI 16kHz Mono (:4712)</text>
+      <text x="120" y="132" text-anchor="middle" fill="#68e5a4">UDP Beacon (:5911)</text>
+
+      <line x1="230" y1="50" x2="355" y2="42" stroke="#68e5a4" stroke-width="2" marker-end="url(#arr2)"/>
+      <line x1="230" y1="90" x2="355" y2="90" stroke="#6ce2ff" stroke-width="2" marker-end="url(#arr2)"/>
+      <line x1="230" y1="130" x2="355" y2="136" stroke="#f7c068" stroke-width="2" marker-end="url(#arr2)"/>
+
+      <rect x="360" y="16" width="280" height="44" rx="6" fill="#1b342b" stroke="#68e5a4"/>
+      <text x="500" y="43" text-anchor="middle">:5910 ELV1-Live (PTF3 ~600 kbps, 93% Skip)</text>
+      <rect x="360" y="68" width="280" height="44" rx="6" fill="#1a2c44" stroke="#6ce2ff"/>
+      <text x="500" y="95" text-anchor="middle">:5900 VNC + Blob Scheduler + Lip-Sync Audio</text>
+      <rect x="360" y="120" width="280" height="44" rx="6" fill="#322819" stroke="#f7c068"/>
+      <text x="500" y="147" text-anchor="middle">:5980 Zero-Install Web / Anbernic Viewer</text>
+
+      <line x1="640" y1="38" x2="725" y2="48" stroke="#68e5a4" stroke-width="2" marker-end="url(#arr2)"/>
+      <line x1="640" y1="90" x2="725" y2="90" stroke="#6ce2ff" stroke-width="2" marker-end="url(#arr2)"/>
+      <line x1="640" y1="142" x2="725" y2="132" stroke="#f7c068" stroke-width="2" marker-end="url(#arr2)"/>
+
+      <rect x="730" y="20" width="295" height="130" rx="8" fill="#18243a" stroke="#f27ca4" stroke-width="1.5"/>
+      <text x="877" y="48" text-anchor="middle" font-weight="bold">Target Devices</text>
+      <text x="877" y="74" text-anchor="middle" fill="#68e5a4">ESP32-P4 / S31: pi_display.papp (PPA YUV)</text>
+      <text x="877" y="98" text-anchor="middle" fill="#6ce2ff">ESP32-P4 / Linux: vnc.papp / vncviewer</text>
+      <text x="877" y="122" text-anchor="middle" fill="#f7c068">Anbernic Termux: winter_elv_client + Gamepad</text>
+    </svg>
+  </div>
+
+  <h2>4. Sprawl Game Dev Suite — Tools Reference</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag">WORLD BUILDER</span>
+      <h3>Map Editor &amp; Hydrological Generator</h3>
+      <p>Generate Islands, Continents (Scenic Divide mountains + D8 Priority-Flood downhill rivers with zero abandoned rivers), or DIY SC2000 grids. Paint Water, Roads, Settlements, Underground, Keep-Open &amp; Barrier layers.</p>
+    </div>
+    <div class="card">
+      <span class="tag">PHOTO TO 3D</span>
+      <h3>17-Part 3D Light Table + Animator</h3>
+      <p>Load 2/3/4/6-way reference photos, trace separate anatomical layers with Smoothing Eraser &amp; Snap Line, edit Multi-Island Top-Down Slices, pack BB envelopes, and preview 17-joint Walk Cycles.</p>
+    </div>
+    <div class="card">
+      <span class="tag">SCULPT &amp; PAINT</span>
+      <h3>Mesh Studio &amp; Warhammer Paint Booth</h3>
+      <p>Import <code>.OBJ/.GLB/.STL/.FBX</code>, build 1:4 Catmull-Clark PC/P4 LODs, sculpt with 3D Push/Pull, then paint &amp; mask miniatures with Painter's Tape, Hide/Solo Parts, Surface-Only No-Bleed Brush, and AI JSON CLI.</p>
+    </div>
+  </div>
+</main>
+
+<footer>
+  Winter OS Ecosystem Documentation &bull; Built for GitHub Pages (<code>phirzcol/winter-os/docs</code>)
+</footer>
+</body>
+</html>

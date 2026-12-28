@@ -43,6 +43,17 @@ namespace SprawlFlyover
         public static bool IsWall(byte t) { return t >= WALL_STONE && t <= WALL_CASTLE; }
     }
 
+    public static class SpLayerFlag
+    {
+        public const byte NONE           = 0;
+        public const byte FLOWING_WATER  = 1 << 0; // Streams, creeks, rivers (hydrological downhill flow)
+        public const byte STANDING_WATER = 1 << 1; // Lakes & ponds (standing inland water)
+        public const byte KEEP_OPEN      = 1 << 2; // Leave-Open / Clear Walkway marker (no trees/clutter)
+        public const byte BARRIER        = 1 << 3; // Impassable Barrier marker
+        public const byte SETTLEMENT     = 1 << 4; // Flattened / Smoothed Settlement Zone
+        public const byte UNDERGROUND    = 1 << 5; // Underground Entrance / Subterranean Region marker
+    }
+
     public static class SpProp
     {
         public const byte TREE = 0;
@@ -217,15 +228,63 @@ namespace SprawlFlyover
 
         public byte[] Tiles;
         public float[] Heights;
+        public byte[] LayerFlags; // PC-side layer bitmask (SpLayerFlag.*), persisted in .spmeta sidecar
         public List<PropRec> Props = new List<PropRec>();
         public List<NpcRec> Npcs = new List<NpcRec>();
         public List<SpawnRec> Spawns = new List<SpawnRec>();
         public List<PortalRec> Portals = new List<PortalRec>();
 
+        public void EnsureLayerFlags()
+        {
+            int n = MapW * MapH;
+            if (n <= 0) return;
+            if (LayerFlags == null || LayerFlags.Length != n)
+                LayerFlags = new byte[n];
+        }
+
+        public byte GetLayerFlags(int tx, int tz)
+        {
+            if (LayerFlags == null || tx < 0 || tz < 0 || tx >= MapW || tz >= MapH) return 0;
+            int idx = tz * MapW + tx;
+            return idx < LayerFlags.Length ? LayerFlags[idx] : (byte)0;
+        }
+
+        public void SetLayerFlag(int tx, int tz, byte flag, bool on)
+        {
+            if (tx < 0 || tz < 0 || tx >= MapW || tz >= MapH) return;
+            EnsureLayerFlags();
+            int idx = tz * MapW + tx;
+            if (on) LayerFlags[idx] |= flag;
+            else LayerFlags[idx] &= (byte)~flag;
+        }
+
+        public int ClearPropsInArea(float wx, float wz, float radiusM, bool onlyClutter)
+        {
+            float r2 = radiusM * radiusM;
+            int removed = 0;
+            for (int i = Props.Count - 1; i >= 0; i--)
+            {
+                var p = Props[i];
+                float dx = p.X - wx, dz = p.Z - wz;
+                if (dx * dx + dz * dz > r2) continue;
+                if (onlyClutter)
+                {
+                    bool clutter = (p.Kind == SpProp.TREE || p.Kind == SpProp.PINE || p.Kind == SpProp.PALM ||
+                                    p.Kind == SpProp.CHERRY_TREE || p.Kind == SpProp.WILLOW_TREE ||
+                                    p.Kind == SpProp.BUSH || p.Kind == SpProp.ROCK || p.Kind == SpProp.HERB);
+                    if (!clutter) continue;
+                }
+                Props.RemoveAt(i);
+                removed++;
+            }
+            return removed;
+        }
+
         public sealed class UndoSnapshot
         {
             public byte[] Tiles;
             public float[] Heights;
+            public byte[] LayerFlags;
             public List<PropRec> Props;
             public List<NpcRec> Npcs;
             public List<SpawnRec> Spawns;
@@ -234,10 +293,12 @@ namespace SprawlFlyover
 
         public UndoSnapshot CreateSnapshot()
         {
+            EnsureLayerFlags();
             var sn = new UndoSnapshot
             {
                 Tiles = (byte[])Tiles.Clone(),
                 Heights = (float[])Heights.Clone(),
+                LayerFlags = (byte[])LayerFlags.Clone(),
                 Props = new List<PropRec>(Props.Count),
                 Npcs = new List<NpcRec>(Npcs.Count),
                 Spawns = new List<SpawnRec>(Spawns.Count),
@@ -270,6 +331,7 @@ namespace SprawlFlyover
             if (sn == null) return;
             Tiles = (byte[])sn.Tiles.Clone();
             Heights = (float[])sn.Heights.Clone();
+            LayerFlags = sn.LayerFlags != null ? (byte[])sn.LayerFlags.Clone() : new byte[MapW * MapH];
             Props = sn.Props;
             Npcs = sn.Npcs;
             Spawns = sn.Spawns;
@@ -990,6 +1052,31 @@ namespace SprawlFlyover
             }
             FilePath = path;
             IsReadOnly = false;
+
+            // Persist PC LayerFlags sidecar (.spmeta) without altering P4-compatible .spmap binary!
+            try
+            {
+                EnsureLayerFlags();
+                bool anyFlag = false;
+                for (int i = 0; i < LayerFlags.Length; i++) if (LayerFlags[i] != 0) { anyFlag = true; break; }
+                string metaPath = path + ".spmeta";
+                if (anyFlag)
+                {
+                    using (var mbw = new BinaryWriter(File.Open(metaPath, FileMode.Create, FileAccess.Write)))
+                    {
+                        mbw.Write(0x544D5053u); // "SPMT"
+                        mbw.Write((ushort)1);
+                        mbw.Write((ushort)MapW);
+                        mbw.Write((ushort)MapH);
+                        mbw.Write(LayerFlags, 0, MapW * MapH);
+                    }
+                }
+                else if (File.Exists(metaPath))
+                {
+                    File.Delete(metaPath);
+                }
+            }
+            catch { }
         }
 
         public static SpMapData LoadFromFile(string path, bool openReadOnly = true)
@@ -1074,6 +1161,24 @@ namespace SprawlFlyover
 
                 m.FilePath = path;
                 m.IsReadOnly = openReadOnly;
+                m.EnsureLayerFlags();
+                string metaPath = path + ".spmeta";
+                if (File.Exists(metaPath))
+                {
+                    try
+                    {
+                        using (var mbr = new BinaryReader(File.Open(metaPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+                        {
+                            uint mm = mbr.ReadUInt32();
+                            ushort mv = mbr.ReadUInt16();
+                            int mw = mbr.ReadUInt16();
+                            int mh = mbr.ReadUInt16();
+                            if (mm == 0x544D5053u && mv == 1 && mw == m.MapW && mh == m.MapH)
+                                m.LayerFlags = mbr.ReadBytes(mw * mh);
+                        }
+                    }
+                    catch { }
+                }
                 return m;
             }
         }

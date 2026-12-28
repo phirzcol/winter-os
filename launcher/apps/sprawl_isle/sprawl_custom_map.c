@@ -106,6 +106,38 @@ static void spawn_ferry_docks_and_boats(sp_game_t *g) {
             bt->variant = (uint8_t)i;
         }
     }
+
+    /* Ensure EVERY non-Ferry overland portal (like Yukimi Onsen Grotto, Pirate Caves, Dungeon Crypts)
+     * has a clearly visible 3D entrance or portal arch so there are ZERO invisible portals! */
+    for (int i = 0; i < g->nportals; i++) {
+        const sp_portal_t *pt = &g->portals[i];
+        if (sp_ferry_is_portal(pt)) continue;
+        bool has_vis = false;
+        for (int k = 0; k < g->nprops; k++) {
+            sp_prop_kind_t pk = g->props[k].kind;
+            if (pk == PROP_PORTAL || pk == PROP_CAVE_ENTRANCE ||
+                pk == PROP_STEAMPUNK_ENTRY || pk == PROP_CASTLE_KEEP || pk == PROP_TREE_APT) {
+                float dx = g->props[k].x - pt->x, dz = g->props[k].z - pt->z;
+                if (dx * dx + dz * dz < 6.5f * 6.5f) { has_vis = true; break; }
+            }
+        }
+        if (!has_vis && g->nprops < SP_MAX_PROPS) {
+            sp_prop_t *vis = &g->props[g->nprops++];
+            memset(vis, 0, sizeof(*vis));
+            bool is_cave = (strstr(pt->label, "Grotto") != NULL || strstr(pt->label, "Cave") != NULL ||
+                            strstr(pt->label, "Vault") != NULL  || strstr(pt->label, "Den") != NULL  ||
+                            strstr(pt->label, "Crypt") != NULL  || strstr(pt->label, "Tomb") != NULL ||
+                            strstr(pt->label, "Tunnel") != NULL || strstr(pt->label, "Mine") != NULL ||
+                            strstr(pt->label, "grotto") != NULL || strstr(pt->label, "cave") != NULL);
+            vis->kind = is_cave ? PROP_CAVE_ENTRANCE : PROP_PORTAL;
+            vis->x = pt->x;
+            vis->z = pt->z;
+            vis->y = sp_world_height_at(g, pt->x, pt->z);
+            vis->yaw = 0.0f;
+            vis->radius = 0.0f;
+            vis->solid = false;
+        }
+    }
 }
 
 static void start_ferry_voyage(sp_game_t *g, const sp_portal_t *pt) {
@@ -300,10 +332,10 @@ void sp_train_init_for_map(sp_game_t *g, bool from_arrival) {
     g->train_z = 26.0f;
     if (is_south) {
         snprintf(g->train_dest_map,  sizeof(g->train_dest_map),  "steam_station_dest.spmap");
-        snprintf(g->train_dest_name, sizeof(g->train_dest_name), "Ironspire Terminus");
+        snprintf(g->train_dest_name, sizeof(g->train_dest_name), "Clockwork Deep Terminus");
     } else {
         snprintf(g->train_dest_map,  sizeof(g->train_dest_map),  "steam_station_south.spmap");
-        snprintf(g->train_dest_name, sizeof(g->train_dest_name), "Southern Isle Station");
+        snprintf(g->train_dest_name, sizeof(g->train_dest_name), "Vampire Isle Station");
     }
 
     if (from_arrival) {
@@ -570,15 +602,27 @@ void sp_cmap_scan_dir(sp_game_t *g) {
     if (!fs || !fs->opendir || !fs->readdir || !fs->closedir) return;
     papp_dir_t *d = fs->opendir("/sd/maps");
     if (!d) return;
+    /* Pass 1: Prioritize "0_*.spmap" featured maps at the top even on unsorted FAT32 SD cards! */
+    char others[16][48];
+    int noth = 0;
     papp_dirent_t ent;
-    while (g->nmap_list < 12 && fs->readdir(d, &ent) > 0) {
-        if (ent.is_dir) continue;
-        if (ends_with_spmap(ent.name)) {
-            snprintf(g->map_list[g->nmap_list], sizeof(g->map_list[0]), "%.47s", ent.name);
-            g->nmap_list++;
+    while (fs->readdir(d, &ent) > 0) {
+        if (ent.is_dir || !ends_with_spmap(ent.name)) continue;
+        if (ent.name[0] == '0' && ent.name[1] == '_') {
+            if (g->nmap_list < 12) {
+                snprintf(g->map_list[g->nmap_list], sizeof(g->map_list[0]), "%.47s", ent.name);
+                g->nmap_list++;
+            }
+        } else if (noth < 16) {
+            snprintf(others[noth], sizeof(others[0]), "%.47s", ent.name);
+            noth++;
         }
     }
     fs->closedir(d);
+    for (int i = 0; i < noth && g->nmap_list < 12; i++) {
+        snprintf(g->map_list[g->nmap_list], sizeof(g->map_list[0]), "%.47s", others[i]);
+        g->nmap_list++;
+    }
 }
 
 bool sp_cmap_load_file(sp_game_t *g, const char *filename, float override_x, float override_z, bool use_override) {
@@ -715,7 +759,7 @@ bool sp_cmap_load_file(sp_game_t *g, const char *filename, float override_x, flo
                 it->yaw = sr.yaw; it->radius = 0.0f; it->solid = false;
                 it->variant = (uint8_t)(sr.value > 0 ? sr.value : 50);
             }
-        } else if (sr.kind <= EN_BIG_BAD) {
+        } else if (sr.kind <= EN_LAMIA_WILD) {
             bool is_b = ((sr.flags & 1) != 0) || (sr.kind == EN_SPIDER_BOSS) || (sr.kind == EN_DREAD_LANCER) || (sr.kind == EN_MERFOLK_BOSS) || (sr.kind == EN_VAMPIRE) || (sr.kind == EN_BIG_BAD);
             sp_world_spawn_enemy(g, (sp_enemy_kind_t)sr.kind, sr.x, sr.z, is_b, true, 0);
         }
@@ -758,6 +802,7 @@ bool sp_cmap_load_file(sp_game_t *g, const char *filename, float override_x, flo
         g->pz = hdr.spawn_z;
     }
     g->py = sp_world_height_at(g, g->px, g->pz);
+    sp_world_stream_chunks(g);
     sp_followers_warp_to_player(g);
 
     char msg[88];
@@ -772,10 +817,10 @@ void sp_cmap_load_home(sp_game_t *g, float ox, float oz, bool use_override) {
         snprintf(keep, sizeof(keep), "%.47s", g->custom_map_file);
         if (sp_cmap_load_file(g, keep, ox, oz, use_override)) return;
     }
-    FILE *probe = fopen("/sd/maps/western_archipelago.spmap", "rb");
-    if (probe) {
-        fclose(probe);
-        if (sp_cmap_load_file(g, "western_archipelago.spmap", ox, oz, use_override)) return;
+    FILE *probe_twin = fopen("/sd/maps/0_archipelago_land.spmap", "rb");
+    if (probe_twin) {
+        fclose(probe_twin);
+        if (sp_cmap_load_file(g, "0_archipelago_land.spmap", ox, oz, use_override)) return;
     }
     sp_npcs_init(g);
     sp_world_load_island(g, use_override ? ox : 132.0f, use_override ? oz : 60.0f);
@@ -803,18 +848,222 @@ void sp_cmap_check_region_edges(sp_game_t *g, float dt) {
         char next[32]; snprintf(next, sizeof(next), "%.31s", g->link_w);
         sp_cmap_load_file(g, next, max_x - margin - 2.0f, g->pz, true);
     }
+    /* Portals never silently warp on walk-over — look at the visible portal/cave & press [A] Enter! */
+}
 
-    /* Walk directly through a non-Ferry Perspone Portal arch -> instant warp!
-     * (Ferry Docks wait for you to press [A] to board Captain Barnacle's sailboat!) */
-    for (int i = 0; i < g->nportals; i++) {
-        sp_portal_t *pt = &g->portals[i];
-        if (sp_ferry_is_portal(pt)) continue;
-        float dx = g->px - pt->x, dz = g->pz - pt->z;
-        if (dx * dx + dz * dz < 3.4f) {
-            sp_cmap_try_pickup_and_building_act(g);
-            return;
-        }
+const char *sp_cmap_building_name(const sp_prop_t *p, sp_prop_kind_t *out_int_kind) {
+    const char *bname = "Cozy Cottage";
+    sp_prop_kind_t int_kind = p->kind;
+    if (p->kind == PROP_CASTLE_KEEP) {
+        bname = (p->variant == 1) ? "Clockwork Citadel Hall" : "Highcrest Keep Grand Hall";
+        int_kind = PROP_GUILD_HALL;
+    } else if (p->kind == PROP_TREE_APT) {
+        if (p->variant == 0)      { bname = "Silverleaf Great-Tree Inn"; int_kind = PROP_INN_EXT; }
+        else if (p->variant == 1) { bname = "Gladebark Trunk Market";    int_kind = PROP_GEN_SHOP; }
+        else if (p->variant == 2) { bname = "Dewdrop Canopy Kitchen";    int_kind = PROP_COFFEE_SHOP; }
+        else if (p->variant == 3) { bname = "Starbow Woodland Guild";    int_kind = PROP_GUILD_HALL; }
+        else                      { bname = "4-Story Elf & Fairy Loft";  int_kind = PROP_TOWNHOME; }
+    } else if (p->variant == 5) {
+        if (p->kind == PROP_INN_EXT) bname = "Crossroads Outpost Inn";
+        else if (p->kind == PROP_BARN) bname = "Homestead Farm Barn";
+        else bname = "Frontier Homestead";
+    } else if (p->variant == 4) {
+        if (p->kind == PROP_INN_EXT) bname = "Al-Sands Caravanserai Inn";
+        else if (p->kind == PROP_GEN_SHOP) bname = "Sun-Bazaar Spice & Silk";
+        else if (p->kind == PROP_COFFEE_SHOP) bname = "Oasis Cardamom & Roast";
+        else if (p->kind == PROP_HOUSE_COASTAL) bname = "Golden Dome Oasis Villa";
+        else if (p->kind == PROP_HOUSE_CHALET) bname = "Windcatcher Sandstone Home";
+        else bname = "Khem-Sands Courtyard Home";
+    } else if (p->variant == 3) {
+        if (p->kind == PROP_INN_EXT) bname = "The Iron Boar Tavern & Inn";
+        else if (p->kind == PROP_GUILD_HALL) bname = "Vanguard Fighter's Guild Hall";
+        else if (p->kind == PROP_FORGE) bname = "Alden's Armorer & Smithy";
+        else if (p->kind == PROP_GEN_SHOP) bname = "Highkeep Provisions";
+        else if (p->kind == PROP_COFFEE_SHOP) bname = "Squire's Hearth & Roast";
+        else if (p->kind == PROP_BARN) bname = "Baron's Royal Stables";
+        else if (p->kind == PROP_SHED) bname = "Stables Tack & Hay Shed";
+        else if (p->kind == PROP_TOWNHOME) bname = "Highkeep Timber Townhome";
+        else if (p->kind == PROP_HOUSE_CHALET) bname = "Stonehaven Yeoman House";
+        else if (p->kind == PROP_HOUSE_COASTAL) bname = "Knight's Timber Longhouse";
+        else bname = "Thatchroof Squire Cottage";
+    } else if (p->variant == 2) {
+        if (p->kind == PROP_INN_EXT) bname = "Yukimi Onsen Ryokan Inn";
+        else if (p->kind == PROP_COFFEE_SHOP) bname = "Yuzu & Steam Coffee Bar";
+        else if (p->kind == PROP_COTTAGE) bname = "Hinoki Bathhouse Pavilion";
+        else if (p->kind == PROP_HOUSE_COASTAL) bname = "Snow Mist Onsen Villa";
+        else if (p->kind == PROP_HOUSE_CHALET) bname = "Cedar Springs Guest House";
+        else bname = "Yukimi Onsen Pavilion";
+    } else if (p->variant == 1) {
+        if (p->kind == PROP_INN_EXT) bname = "The Copper Boiler Inn";
+        else if (p->kind == PROP_COFFEE_SHOP) bname = "The Brass Kettle Roastery";
+        else if (p->kind == PROP_GEN_SHOP) bname = "Cogsworth & Co. Emporium";
+        else if (p->kind == PROP_GUILD_HALL) bname = "Ironspire Inventors' Guild";
+        else if (p->kind == PROP_FORGE) bname = "Ironspire Steam Foundry";
+        else if (p->kind == PROP_BARN) bname = "Clockwork Stables & Depot";
+        else if (p->kind == PROP_SHED) bname = "Brassworks Repair Shed";
+        else if (p->kind == PROP_TOWNHOME) bname = "Clockwork Loft Townhome";
+        else if (p->kind == PROP_HOUSE_COASTAL) bname = "Copper-Dome Steampunk Manor";
+        else if (p->kind == PROP_HOUSE_CHALET) bname = "Brass Workshop Residence";
+        else bname = "Ironspire Brick Townhome";
+    } else if (p->kind == PROP_INN_EXT) bname = "Four Bunks Inn";
+    else if (p->kind == PROP_COFFEE_SHOP) bname = (p->x > 190.0f) ? "Tali's Seafoa Roast" : "Mina & Leo's Sprawl Roast";
+    else if (p->kind == PROP_GEN_SHOP) {
+        if (p->x < 190.0f) bname = "Bram & Elena's Shop";
+        else if (p->x < 250.0f) bname = "Scout Fin's Harbor Trade";
+        else bname = "Seafoa General Outfitter";
+    } else if (p->kind == PROP_GUILD_HALL) bname = "Maren's Merchants' Guild";
+    else if (p->kind == PROP_FORGE) bname = "Torg's Forge & Works";
+    else if (p->kind == PROP_BARN) bname = (p->x > 190.0f) ? "Oren & Bria's Barn" : "Tessa's North Farm Barn";
+    else if (p->kind == PROP_SHED) bname = "Kael's Work & Sparring Shed";
+    else if (p->kind == PROP_TOWNHOME) bname = "Rowan & Sera's Lantern Loft";
+    else if (p->kind == PROP_COTTAGE || p->kind == PROP_HOUSE_COASTAL || p->kind == PROP_HOUSE_CHALET) {
+        if (p->x < 85.0f) bname = "Mute's Quiet Grove Chalet";
+        else if (p->x < 144.0f) bname = "Tessa's Harbor Villa";
+        else if (p->x < 190.0f) bname = "Winter's Watchhouse";
+        else if (p->x < 228.0f) bname = "Sage Mira's Herbalist Home";
+        else if (p->x < 260.0f) bname = "Mayor Aldous & Clara's Villa";
+        else bname = "Oren & Bria's Farmhouse Chalet";
     }
+    if (out_int_kind) *out_int_kind = int_kind;
+    return bname;
+}
+
+bool sp_cmap_act_portal(sp_game_t *g, int portal_idx) {
+    if (g->zone != ZONE_ISLAND || portal_idx < 0 || portal_idx >= g->nportals) return false;
+    sp_portal_t *pt = &g->portals[portal_idx];
+    if (sp_ferry_is_portal(pt)) {
+        start_ferry_voyage(g, pt);
+        return true;
+    }
+    bool has_dst = (pt->dst_x > 1.0f || pt->dst_z > 1.0f);
+    char lbl[24]; snprintf(lbl, sizeof(lbl), "%.23s", pt->label);
+    char tmap[32]; snprintf(tmap, sizeof(tmap), "%.31s", pt->target_map);
+    float tx = pt->dst_x, tz = pt->dst_z;
+
+    if (!tmap[0] || (g->is_custom_map && strcmp(tmap, g->custom_map_file) == 0)) {
+        if (has_dst) {
+            g->px = tx; g->pz = tz;
+            g->py = sp_world_height_at(g, g->px, g->pz);
+            g->region_cd = 2.0f;
+            sp_followers_warp_to_player(g);
+        }
+        char msg[88]; snprintf(msg, sizeof(msg), "Boarded %s!", lbl);
+        sp_world_toast(g, msg);
+        return true;
+    } else if (strcmp(tmap, "DEFAULT") == 0 || strcmp(tmap, "sprawl_isle") == 0) {
+        sp_world_load_island(g, has_dst ? tx : 132.0f, has_dst ? tz : 60.0f);
+        char msg[88]; snprintf(msg, sizeof(msg), "Warped through %s to Sprawl Isle!", lbl);
+        sp_world_toast(g, msg);
+        return true;
+    } else {
+        if (sp_cmap_load_file(g, tmap, tx, tz, has_dst)) {
+            char msg[88]; snprintf(msg, sizeof(msg), "Warped through %s!", lbl);
+            sp_world_toast(g, msg);
+        }
+        return true;
+    }
+}
+
+bool sp_cmap_act_prop(sp_game_t *g, int prop_idx) {
+    if (g->zone != ZONE_ISLAND || prop_idx < 0 || prop_idx >= g->nprops) return false;
+    sp_prop_t *p = &g->props[prop_idx];
+    if (p->kind == PROP_ITEM_COFFEE || p->kind == PROP_ITEM_POTION ||
+        p->kind == PROP_ITEM_CHEST || p->kind == PROP_ITEM_TORCH) {
+        if (p->kind == PROP_ITEM_COFFEE) {
+            g->coffee++;
+            sp_world_toast(g, "Picked up Hot Coffee!");
+        } else if (p->kind == PROP_ITEM_POTION) {
+            g->potions++;
+            sp_world_toast(g, "Picked up Health Potion!");
+        } else if (p->kind == PROP_ITEM_TORCH) {
+            g->torches++;
+            char tm[72]; snprintf(tm, sizeof(tm), "Picked up Torch! (Have %d) Press [F] to light!", g->torches);
+            sp_world_toast(g, tm);
+        } else {
+            int amt = p->variant > 0 ? p->variant : 50;
+            g->gold += amt;
+            char tm[64]; snprintf(tm, sizeof(tm), "Opened Treasure Chest! +%dG!", amt);
+            sp_world_toast(g, tm);
+        }
+        g->props[prop_idx] = g->props[--g->nprops];
+        return true;
+    }
+    if (p->kind == PROP_KIOSK) {
+        g->ui_mode = UI_KIOSK; g->ui_cursor = 0;
+        return true;
+    }
+    if (p->kind == PROP_STANDING_STONE) {
+        g->hp = g->max_hp;
+        sp_audio_play_sfx(g, SP_SFX_HEAL);
+        sp_world_add_float(g, p->x, p->y + 3.2f, p->z, "STONE BLESSING!", sp_rgb565(96, 238, 255));
+        sp_world_toast(g, "Standing Stone activated! Ancient runes restore Full HP & sharpen your spirit!");
+        return true;
+    }
+    if (p->kind == PROP_AMBUSH_CART) {
+        g->gold += 35;
+        sp_audio_play_sfx(g, SP_SFX_COIN);
+        sp_world_add_float(g, p->x, p->y + 2.2f, p->z, "+35G CARAVAN!", sp_rgb565(255, 224, 96));
+        sp_world_toast(g, p->variant == 1
+            ? "Dwarf-Elf Caravan Ambush! Found disputed Stone & Root treaty charter! (+35G)"
+            : "Cleared Roadside Ambush wagon & recovered merchant supplies! (+35G)");
+        return true;
+    }
+    if (p->kind == PROP_LEAF_PUZZLE) {
+        g->gold += 40;
+        sp_audio_play_sfx(g, SP_SFX_COIN);
+        sp_world_add_float(g, p->x, p->y + 2.8f, p->z, "LEAF PUZZLE +40G!", sp_rgb565(168, 255, 118));
+        sp_world_toast(g, "Golden-Leaf Rune Puzzle aligned! Arcane cache opens (+40G)!");
+        return true;
+    }
+    if (p->kind == PROP_HACK_NODE) {
+        g->gold += 45;
+        sp_audio_play_sfx(g, SP_SFX_PICK);
+        sp_world_add_float(g, p->x, p->y + 3.0f, p->z, "RELAY HACKED!", sp_rgb565(64, 255, 244));
+        sp_world_toast(g, p->variant == 1
+            ? "HACKED SUBWAY RELAY! Secret manifest: dead bodies shipped by train to Vampire Lord! (+45G)"
+            : "Clockwork Steam-Data Relay hacked! Extracted schematics & cipher (+45G)!");
+        return true;
+    }
+    if (p->kind == PROP_GIANT_CARROT) {
+        if (g->hp < g->max_hp) { g->hp += 20; if (g->hp > g->max_hp) g->hp = g->max_hp; }
+        sp_audio_play_sfx(g, SP_SFX_PICK);
+        sp_world_toast(g, "Volcanic Giant Carrot! Bunny Girls grow these 15ft tall — watch for Horned Bunnies! (+20 HP)");
+        return true;
+    }
+    if (p->kind == PROP_LAMIA_NEST) {
+        sp_world_toast(g, "Underground Lamia Nest! Serpentine venom mist rises — clear the Lamias for Guild bounty!");
+        return true;
+    }
+    if (p->kind == PROP_WASP_HIVE) {
+        sp_world_toast(g, "Giant Wasp Hive buzzing furiously! Slay the Giant Wasps to claim Royal Jelly bounty!");
+        return true;
+    }
+    float door_x = 0.0f, door_z = 0.0f;
+    if (sp_world_building_door_pos(p, &door_x, &door_z)) {
+        if (g->door_cd > 0.0f) return true;
+        sp_prop_kind_t int_kind = p->kind;
+        const char *bname = sp_cmap_building_name(p, &int_kind);
+        /* Save a clear outdoor spot slightly outward from the doorstep + outward yaw facing AWAY from the door! */
+        float rad = p->yaw * (3.1415926f / 180.0f);
+        float out_x = door_x - sinf(rad) * 0.75f;
+        float out_z = door_z + cosf(rad) * 0.75f;
+        if (sp_world_is_walkable(g, out_x, out_z, 0.55f)) {
+            g->return_x = out_x; g->return_z = out_z;
+        } else {
+            g->return_x = g->px; g->return_z = g->pz;
+        }
+        float oy = fmodf(p->yaw + 90.0f + 360.0f, 360.0f);
+        g->return_yaw = oy;
+        g->door_cd = 0.85f;
+        g->reticle_kind = RET_NONE;
+        g->reticle_idx = -1;
+        uint32_t seed = (uint32_t)((int)(p->x * 7.0f) ^ ((int)(p->z * 11.0f) << 3));
+        sp_world_load_interior(g, int_kind, bname, seed);
+        sp_followers_warp_to_player(g);
+        sp_net_sync_world(g);
+        return true;
+    }
+    return false;
 }
 
 /* ── Auto-Wire Placed Buildings & World Pickups on Custom Maps! ─────────── */
@@ -902,13 +1151,65 @@ bool sp_cmap_try_pickup_and_building_act(sp_game_t *g) {
             g->ui_mode = UI_KIOSK; g->ui_cursor = 0;
             return true;
         }
+        /* Off-Path Exploration POIs (Standing Stones, Roadside Ambushes, Leaf Puzzles, Clockwork Hack Nodes, Giant Carrots!) */
+        if (d2 < 4.5f * 4.5f) {
+            if (p->kind == PROP_STANDING_STONE) {
+                g->hp = g->max_hp;
+                sp_audio_play_sfx(g, SP_SFX_HEAL);
+                sp_world_add_float(g, p->x, p->y + 3.2f, p->z, "STONE BLESSING!", sp_rgb565(96, 238, 255));
+                sp_world_toast(g, "Standing Stone activated! Ancient runes restore Full HP & sharpen your spirit!");
+                return true;
+            }
+            if (p->kind == PROP_AMBUSH_CART) {
+                g->gold += 35;
+                sp_audio_play_sfx(g, SP_SFX_COIN);
+                sp_world_add_float(g, p->x, p->y + 2.2f, p->z, "+35G CARAVAN!", sp_rgb565(255, 224, 96));
+                sp_world_toast(g, p->variant == 1
+                    ? "Dwarf-Elf Caravan Ambush! Found disputed Stone & Root treaty charter! (+35G)"
+                    : "Cleared Roadside Ambush wagon & recovered merchant supplies! (+35G)");
+                return true;
+            }
+            if (p->kind == PROP_LEAF_PUZZLE) {
+                g->gold += 40;
+                sp_audio_play_sfx(g, SP_SFX_COIN);
+                sp_world_add_float(g, p->x, p->y + 2.8f, p->z, "LEAF PUZZLE +40G!", sp_rgb565(168, 255, 118));
+                sp_world_toast(g, "Golden-Leaf Rune Puzzle aligned! Arcane cache opens (+40G)!");
+                return true;
+            }
+            if (p->kind == PROP_HACK_NODE) {
+                g->gold += 45;
+                sp_audio_play_sfx(g, SP_SFX_PICK);
+                sp_world_add_float(g, p->x, p->y + 3.0f, p->z, "RELAY HACKED!", sp_rgb565(64, 255, 244));
+                sp_world_toast(g, p->variant == 1
+                    ? "HACKED SUBWAY RELAY! Secret manifest: dead bodies shipped by train to Vampire Lord! (+45G)"
+                    : "Clockwork Steam-Data Relay hacked! Extracted schematics & cipher (+45G)!");
+                return true;
+            }
+            if (p->kind == PROP_GIANT_CARROT) {
+                if (g->hp < g->max_hp) { g->hp += 20; if (g->hp > g->max_hp) g->hp = g->max_hp; }
+                sp_audio_play_sfx(g, SP_SFX_PICK);
+                sp_world_toast(g, "Volcanic Giant Carrot! Bunny Girls grow these 15ft tall — watch for Horned Bunnies! (+20 HP)");
+                return true;
+            }
+            if (p->kind == PROP_LAMIA_NEST) {
+                sp_world_toast(g, "Underground Lamia Nest! Serpentine venom mist rises — clear the Lamias for Guild bounty!");
+                return true;
+            }
+            if (p->kind == PROP_WASP_HIVE) {
+                sp_world_toast(g, "Giant Wasp Hive buzzing furiously! Slay the Giant Wasps to claim Royal Jelly bounty!");
+                return true;
+            }
+        }
         float door_x = 0.0f, door_z = 0.0f;
         if (sp_world_building_door_pos(p, &door_x, &door_z)) {
             float ddx = g->px - door_x, ddz = g->pz - door_z;
             if (ddx * ddx + ddz * ddz < 2.85f * 2.85f) {
                 const char *bname = "Cozy Cottage";
                 sp_prop_kind_t int_kind = p->kind;
-                if (p->kind == PROP_TREE_APT) {
+                if (p->kind == PROP_CASTLE_KEEP) {
+        bname = (p->variant == 1) ? "Clockwork Citadel Hall" : "Highcrest Keep Grand Hall";
+        int_kind = PROP_GUILD_HALL;
+    } else if (p->kind == PROP_TREE_APT) {
                     if (p->variant == 0)      { bname = "Silverleaf Great-Tree Inn"; int_kind = PROP_INN_EXT; }
                     else if (p->variant == 1) { bname = "Gladebark Trunk Market";    int_kind = PROP_GEN_SHOP; }
                     else if (p->variant == 2) { bname = "Dewdrop Canopy Kitchen";    int_kind = PROP_COFFEE_SHOP; }
@@ -1056,11 +1357,11 @@ bool sp_rocket_return_from_station(sp_game_t *g) {
     if (!g->is_space_station) return false;
     g->fade_alpha = 0.85f;
     g->train_fading_in = true;
-    /* Drop back right beside the Coastal Gnomish Launchpad while the Gnome Crew reassembles the next rocket! */
-    if (sp_cmap_load_file(g, "continent.spmap", 244.0f, 398.0f, true)) {
+    /* Drop back right beside Clockwork City's Gnomish Launchpad Pier while the Gnome Crew reassembles the next rocket! */
+    if (sp_cmap_load_file(g, "0_archipelago_land.spmap", 582.0f, 1232.0f, true)) {
         sp_rocket_init_for_map(g, true);
         sp_audio_play_sfx(g, SP_SFX_COIN);
-        sp_world_toast(g, "SPLASH-CLANK! Return pod touched down! Gnome Crew already reassembling the next rocket!");
+        sp_world_toast(g, "SPLASH-CLANK! Return pod touched down on Clockwork Pier! Gnome Crew already reassembling!");
         return true;
     }
     return false;

@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "sdkconfig.h"
 
-#define LX_LAUNCHER_VERSION  "0.53.0-w1"
+#define LX_LAUNCHER_VERSION  "0.53.0-w2"
 #define LX_ABI_STRING        "2.0-preview"
 
 /* The PSRAM (L2) cache line: 64 bytes, or 128 with CONFIG_CACHE_L2_CACHE_LINE_128B. esp_cache_msync()

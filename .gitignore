@@ -56,3 +56,5 @@ launcher/apps/sprawl_isle/telegram_config.json
 launcher/apps/sprawl_isle/telegram_config.json.tmp
 pc_tools/pc_launcher/pc_sd/apps/sprawl_player_name.txt
 pc_tools/pc_launcher/pc_sd/apps/sprawl_isle_save.bin
+pc_tools/pc_launcher/pc_launcher.ini
+*_tmp.exe

@@ -60,14 +60,16 @@ static void spawn_loot_pouch(sp_game_t *g, float x, float y, float z, int gold, 
 }
 
 static void add_proj_ex(sp_game_t *g, uint8_t kind, uint8_t style, bool from_player, float x, float y, float z,
-                        float vx, float vz, float life, float rad, int dmg) {
+                        float vx, float vy, float vz, float life, float rad, int dmg) {
     for (int i = 0; i < SP_MAX_PROJ; i++) {
         if (!g->projs[i].active) {
             sp_proj_t *p = &g->projs[i];
             p->active = true; p->kind = kind; p->style = style; p->from_player = from_player;
             p->x = x; p->y = y; p->z = z;
-            p->vx = vx; p->vz = vz;
-            p->yaw = atan2f(vz, vx) * (180.0f / 3.1415926f);
+            p->vx = vx; p->vy = vy; p->vz = vz;
+            float hspd = sqrtf(vx * vx + vz * vz);
+            p->yaw   = atan2f(vz, vx) * (180.0f / 3.1415926f);
+            p->pitch = (hspd > 0.01f) ? (atan2f(vy, hspd) * (180.0f / 3.1415926f)) : 0.0f;
             p->life = life; p->radius = rad; p->dmg = dmg;
             return;
         }
@@ -76,11 +78,23 @@ static void add_proj_ex(sp_game_t *g, uint8_t kind, uint8_t style, bool from_pla
 
 static void add_proj(sp_game_t *g, uint8_t kind, bool from_player, float x, float y, float z,
                      float vx, float vz, float life, float rad, int dmg) {
-    add_proj_ex(g, kind, (uint8_t)g->hero_class, from_player, x, y, z, vx, vz, life, rad, dmg);
+    float vy = 0.0f;
+    if (!from_player && kind != 3 && kind != 5) {
+        /* Aim enemy arrows, bolts & venom vertically toward the player's torso on hills/stairs! */
+        float hspd = sqrtf(vx * vx + vz * vz);
+        float hd = dist2d(x, z, g->px, g->pz);
+        if (hspd > 0.5f && hd > 0.5f) {
+            float t_flight = hd / hspd;
+            vy = ((g->py + 1.12f) - y) / t_flight;
+            if (vy >  hspd * 0.9f) vy =  hspd * 0.9f;
+            if (vy < -hspd * 0.9f) vy = -hspd * 0.9f;
+        }
+    }
+    add_proj_ex(g, kind, (uint8_t)g->hero_class, from_player, x, y, z, vx, vy, vz, life, rad, dmg);
 }
 
 void sp_spawn_ally_proj(sp_game_t *g, uint8_t kind, float x, float y, float z, float vx, float vz, int dmg) {
-    add_proj_ex(g, kind, (kind == 0) ? CLASS_RANGER : CLASS_ARCHMAGE, true, x, y, z, vx, vz, 1.8f, 0.85f, dmg);
+    add_proj_ex(g, kind, (kind == 0) ? CLASS_RANGER : CLASS_ARCHMAGE, true, x, y, z, vx, 0.0f, vz, 1.8f, 0.85f, dmg);
 }
 
 /* ── Shared Party XP Pool & Level-Up Progression ────────────────────────── */
@@ -111,6 +125,11 @@ static int enemy_xp_reward(const sp_game_t *g, const sp_enemy_t *e) {
         case EN_GOBLIN:       xp = 32;  break;
         case EN_FERAL_ZOMBIE: xp = 42;  break;
         case EN_BIG_BAD:      xp = 500; break;
+        case EN_GIANT_WASP:   xp = 38;  break;
+        case EN_WOOD_DRYAD:   xp = 56;  break;
+        case EN_HORNED_BUNNY: xp = 26;  break;
+        case EN_WOLF_KOBOLD:  xp = 52;  break;
+        case EN_LAMIA_WILD:   xp = 68;  break;
     }
     if (!e->is_wild) xp += (int)g->mission_diff * 22;
     if (e->is_boss) xp += 110;
@@ -194,6 +213,11 @@ static void hit_enemy_impl(sp_game_t *g, int enemy_idx, int dmg, bool from_remot
             else if (e->kind == EN_GOBLIN)     { drop_id = LOOT_MOSS_CLUMP; gold_drop = e->is_boss ? 130 : 14; }
             else if (e->kind == EN_FERAL_ZOMBIE){ drop_id = LOOT_BONE_SHARD; gold_drop = e->is_boss ? 140 : 16; }
             else if (e->kind == EN_BIG_BAD)    { drop_id = LOOT_LANCER_EMBLEM; gold_drop = 500; }
+            else if (e->kind == EN_GIANT_WASP) { drop_id = LOOT_ANTIDOTE_HERB; gold_drop = e->is_boss ? 120 : 18; }
+            else if (e->kind == EN_WOOD_DRYAD) { drop_id = LOOT_FOREST_CORE;   gold_drop = e->is_boss ? 145 : 26; }
+            else if (e->kind == EN_HORNED_BUNNY){ drop_id = LOOT_WILD_BERRIES; gold_drop = e->is_boss ? 95  : 12; }
+            else if (e->kind == EN_WOLF_KOBOLD){ drop_id = LOOT_WILD_FANG;     gold_drop = e->is_boss ? 140 : 24; }
+            else if (e->kind == EN_LAMIA_WILD) { drop_id = LOOT_CAVE_CRYSTAL;  gold_drop = e->is_boss ? 160 : 32; }
             else                               { drop_id = LOOT_BONE_SHARD; gold_drop = e->is_boss ? 120 : 9; }
         } else {
             if (e->kind == EN_DREAD_LANCER)    { drop_id = LOOT_LANCER_EMBLEM; gold_drop = 95; }
@@ -318,14 +342,45 @@ static void do_player_attack(sp_game_t *g) {
         dmg = (dmg * 5) / 2; /* 2.5x Sneak Attack Bonus! */
     }
 
-    /* Ranged classes launch bespoke class magic sprites / wind-trailed 3D arrows;
-     * Melee classes (and anyone wielding the curved Katana!) launch a crisp steel-cyan crescent slash! */
+    /* Ranged classes launch bespoke class magic sprites / wind-trailed 3D arrows aimed in TRUE 3D
+     * toward the exact point in space under the center reticle (looking down shoots down, up shoots up!). */
     if (!is_katana && (g->hero_class == CLASS_ARCHMAGE || g->hero_class == CLASS_PRIEST ||
-        g->hero_class == CLASS_GADGETEER || g->hero_class == CLASS_RANGER)) {
+        g->hero_class == CLASS_GADGETEER || g->hero_class == CLASS_RANGER || g->hero_class == CLASS_WITCH)) {
         uint8_t pk = (g->hero_class == CLASS_RANGER) ? 0 : 2; /* 0 = 3D Arrow+Wind, 2 = Class Magic Sprite */
-        float spd = (g->hero_class == CLASS_RANGER) ? 16.5f : 14.0f;
-        add_proj_ex(g, pk, (uint8_t)g->hero_class, true, g->px + fx * 0.95f, g->py + (g->sneaking ? 0.92f : 1.25f), g->pz + fz * 0.95f,
-                    fx * spd, fz * spd, 1.8f, 0.85f, dmg);
+        float spd = (g->hero_class == CLASS_RANGER) ? 18.5f : 16.0f;
+        float apitch = g->cam_pitch;
+        if (g->first_person) {
+            if (apitch < -45.0f) apitch = -45.0f;
+            if (apitch >  45.0f) apitch =  45.0f;
+        } else {
+            if (apitch > -8.0f)  apitch = -24.0f;
+            if (apitch < -44.0f) apitch = -44.0f;
+        }
+        float cy_r = g->cam_yaw * (3.1415926f / 180.0f);
+        float cp_r = apitch * (3.1415926f / 180.0f);
+        float dx3 = cosf(cy_r) * cosf(cp_r);
+        float dy3 = sinf(cp_r);
+        float dz3 = sinf(cy_r) * cosf(cp_r);
+        g->pyaw = g->cam_yaw;
+
+        float sy0 = g->py + (g->first_person ? (g->sneaking ? 1.24f : 1.66f) : (g->sneaking ? 0.94f : 1.32f));
+        float sx0 = g->px + dx3 * 0.72f;
+        float sy1 = sy0   + dy3 * 0.72f;
+        float sz0 = g->pz + dz3 * 0.72f;
+
+        if (g->aim_has_hit) {
+            float tx = g->aim_hit_x - sx0;
+            float ty = g->aim_hit_y - sy1;
+            float tz = g->aim_hit_z - sz0;
+            float td = sqrtf(tx * tx + ty * ty + tz * tz);
+            if (td > 0.9f) {
+                dx3 = tx / td;
+                dy3 = ty / td;
+                dz3 = tz / td;
+            }
+        }
+        add_proj_ex(g, pk, (uint8_t)g->hero_class, true, sx0, sy1, sz0,
+                    dx3 * spd, dy3 * spd, dz3 * spd, 2.2f, 0.85f, dmg);
         /* Priest heals a little HP on cast! */
         if (g->hero_class == CLASS_PRIEST && g->hp < g->max_hp) {
             g->hp += 4;
@@ -337,7 +392,7 @@ static void do_player_attack(sp_game_t *g) {
     } else if (!g->first_person) {
         /* Third-person only: melee slash visual burst (First-person uses pure 3D shoulder-pivoted weapon swing!) */
         add_proj_ex(g, 5, (uint8_t)g->hero_class, true, g->px + fx * 1.35f, g->py + (g->sneaking ? 0.88f : 1.20f), g->pz + fz * 1.35f,
-                    fx * 4.2f, fz * 4.2f, 0.22f, 0.8f, 0);
+                    fx * 4.2f, 0.0f, fz * 4.2f, 0.22f, 0.8f, 0);
     }
 
     /* Practice Dummies & Cuttable Giant Spider Webs! */
@@ -416,8 +471,352 @@ void sp_toggle_camp_tent(sp_game_t *g) {
     sp_world_toast(g, "Pitched Camp Tent! Resting in real time (2m -> Well Rested) | [B] Pack Up");
 }
 
-/* ── Context Interact (Unified Attack/Interact): Doors Right Next To You, NPCs, Signs, Pickups ── */
+/* ── Execute a Single Targeted Prop Interaction (Skyrim Reticle-Driven!) ── */
+static bool act_on_prop_idx(sp_game_t *g, int idx) {
+    if (idx < 0 || idx >= g->nprops) return false;
+    sp_prop_t *pr = &g->props[idx];
+    if (pr->kind == PROP_ROCKET) {
+        return sp_rocket_try_board(g);
+    }
+    if (pr->kind == PROP_BUSH && pr->variant == 1) {
+        int qty = 1 + (((int)(pr->x + pr->z) + g->day_count) & 1);
+        g->loot[LOOT_WILD_BERRIES] += qty;
+        pr->variant = 0;
+        pr->hit_flash = 650;
+        char ft[32], msg[96];
+        snprintf(ft, sizeof(ft), "+%d Wild Berries!", qty);
+        snprintf(msg, sizeof(msg), "Picked +%d Wild Berries! Eat (+25 HP) or sell (8G) at Bram's Shop.", qty);
+        sp_world_add_float(g, pr->x, pr->y + 1.6f, pr->z, ft, sp_rgb565(255, 198, 92));
+        sp_audio_play_sfx(g, SP_SFX_PICK);
+        sp_world_toast(g, msg);
+        return true;
+    }
+    if (pr->kind == PROP_HERB && pr->variant == 1) {
+        g->loot[LOOT_ANTIDOTE_HERB]++;
+        pr->variant = 0;
+        pr->hit_flash = 650;
+        char ft[32], msg[96];
+        snprintf(ft, sizeof(ft), "+1 Antidote Herb!");
+        snprintf(msg, sizeof(msg), "Picked Antidote Herb! (Have %d) Cure Poison [RB/H] or bring 3 to Sage Mira!", g->loot[LOOT_ANTIDOTE_HERB]);
+        sp_world_add_float(g, pr->x, pr->y + 1.5f, pr->z, ft, sp_rgb565(132, 248, 255));
+        sp_audio_play_sfx(g, SP_SFX_PICK);
+        sp_world_toast(g, msg);
+        return true;
+    }
+    if (pr->kind == PROP_PLAQUE) {
+        const char *ttl = "Plaque";
+        const char *body = sp_plaque_text(pr->variant, &ttl);
+        uint8_t prev_tix = g->follower_tickets;
+        bool is_new = sp_world_record_plaque_found(g, pr->variant);
+        int pcnt = sp_plaques_found_count(g);
+        char msg[96];
+        if (g->follower_tickets > prev_tix) {
+            snprintf(msg, sizeof(msg), "TICKET EARNED! [%s] %.50s (%d/%d)", ttl, body, pcnt, SP_PLAQUE_COUNT);
+            sp_world_add_float(g, pr->x, pr->y + 2.1f, pr->z, "+1 FOLLOWER TICKET!", sp_rgb565(126, 255, 168));
+        } else if (is_new) {
+            snprintf(msg, sizeof(msg), "NEW (%d/%d) [%s] %.54s", pcnt, SP_PLAQUE_COUNT, ttl, body);
+            sp_world_add_float(g, pr->x, pr->y + 1.9f, pr->z, ttl, sp_rgb565(255, 224, 96));
+        } else {
+            snprintf(msg, sizeof(msg), "[%s] %.72s", ttl, body);
+            sp_world_add_float(g, pr->x, pr->y + 1.8f, pr->z, ttl, sp_rgb565(255, 224, 96));
+        }
+        sp_audio_play_sfx(g, SP_SFX_PICK);
+        sp_world_toast(g, msg);
+        return true;
+    }
+    if (pr->kind == PROP_TOMBSTONE) {
+        static const char *tomb_epitaphs[16] = {
+            "Monique - Loved Child",
+            "Sir Tripsalot - Tripped over his own cape during a dramatic exit.",
+            "Barnaby Brew - Drank the bubbling green potion anyway.",
+            "Crusty Pete - Insisted the werewolf just wanted belly rubs.",
+            "Gilda Gold - Buried with her tax forms and a stern frown.",
+            "Wobbly Ned - Lost a 3-day staring contest with a gargoyle.",
+            "Chef Sizzle - Flambeed a swamp mushroom far too enthusiastically.",
+            "Fidgety Fred - Could not resist pressing the big red button.",
+            "Misty Mae - Swore the glowing purple toadstool tasted like pie.",
+            "Captain Soggy - Proudly launched a solid-brick rowboat.",
+            "Bouncing Bob - Tested gravity from the bell tower twice.",
+            "Snoring Sam - Slept right through an entire goblin raid.",
+            "Polite Percy - Held the dungeon door open for a Mimic.",
+            "Lucky Lou - Finally ran out of luck on Friday the 13th.",
+            "Barkeep Gus - Asked for five minutes of peace and quiet.",
+            "Alchemist Al - Accidentally turned himself into prize turnips."
+        };
+        const char *ep = tomb_epitaphs[pr->variant % 16];
+        bool is_monique = (pr->variant == 0);
+        sp_audio_play_sfx(g, SP_SFX_PICK);
+        sp_world_add_float(g, pr->x, pr->y + 1.9f, pr->z,
+                           is_monique ? "Monique - Loved Child" : "Tombstone",
+                           is_monique ? sp_rgb565(255, 240, 224) : sp_rgb565(198, 226, 178));
+        sp_world_toast(g, ep);
+        return true;
+    }
+    if (pr->kind == PROP_MSG_POST) {
+        sp_audio_play_sfx(g, SP_SFX_EMOTE);
+        sp_world_add_float(g, pr->x, pr->y + 2.4f, pr->z, "Daily Post!", sp_rgb565(255, 236, 140));
+        sp_world_toast(g, sp_daily_post_text(g->day_count));
+        return true;
+    }
+    if (pr->kind == PROP_BENCH) {
+        g->sit_timer = 8.0f;
+        sp_world_toast(g, "You take a relaxing seat on the wooden bench.");
+        return true;
+    }
+    if (pr->kind == PROP_ONSEN_POOL) {
+        if (g->gold >= 15) {
+            g->gold -= 15;
+            g->hp = g->max_hp;
+            g->stamina = g->max_stamina;
+            g->poison_t = 0.0f;
+            g->well_rested_t = 600.0f;
+            g->sit_timer = 5.0f;
+            sp_audio_play_sfx(g, SP_SFX_HEAL);
+            sp_world_add_float(g, pr->x, pr->y + 2.2f, pr->z, "ONSEN SOAK! FULL HP+STAM", sp_rgb565(120, 248, 255));
+            sp_world_toast(g, "Paid 15G for Yukimi Hot Springs! Warm mineral soak restored Full HP, Stamina & Well Rested!");
+        } else {
+            sp_world_toast(g, "Yukimi Hot Springs admission is 15G! (Relaxing mineral soak: Full HP, Stamina & Well Rested)");
+        }
+        return true;
+    }
+    if (pr->kind == PROP_HORSE) {
+        sp_audio_play_sfx(g, SP_SFX_EMOTE);
+        sp_world_add_float(g, pr->x, pr->y + 2.4f, pr->z, "*Nicker!*", sp_rgb565(255, 224, 128));
+        sp_world_toast(g, "You pat the sturdy medieval warhorse on the neck — it nickers happily!");
+        return true;
+    }
+    if (pr->kind == PROP_MED_WELL) {
+        g->hp += 15; if (g->hp > g->max_hp) g->hp = g->max_hp;
+        g->stamina = g->max_stamina;
+        sp_audio_play_sfx(g, SP_SFX_HEAL);
+        sp_world_add_float(g, pr->x, pr->y + 2.4f, pr->z, "+15 HP & STAMINA", sp_rgb565(120, 236, 255));
+        sp_world_toast(g, "You drink cool fresh water from the village stone well (+15 HP & Full Stamina)!");
+        return true;
+    }
+    if (pr->kind == PROP_AIRLOCK) {
+        return sp_rocket_return_from_station(g);
+    }
+    if (pr->kind == PROP_CAMPFIRE) {
+        if (g->hp < g->max_hp) {
+            g->hp += 15;
+            if (g->hp > g->max_hp) g->hp = g->max_hp;
+            sp_audio_play_sfx(g, SP_SFX_HEAL);
+            sp_world_add_float(g, g->px, g->py + 2.2f, g->pz, "+15 HP (Warm!)", sp_rgb565(255, 186, 82));
+            sp_world_toast(g, "You warm your hands by the crackling campfire (+15 HP)!");
+        } else {
+            sp_world_toast(g, "The village campfire crackles warmly. (HP already full!)");
+        }
+        return true;
+    }
+    if (g->zone == ZONE_INN) {
+        if (pr->kind == PROP_GUILD_DESK) { g->ui_mode = UI_GUILD_DESK; g->ui_cursor = 0; return true; }
+        if (pr->kind == PROP_QUEST_BOARD) { g->ui_mode = UI_GOALS; g->ui_cursor = 0; return true; }
+        if (pr->kind == PROP_ANVIL) { g->ui_mode = UI_FORGE; g->ui_cursor = 0; return true; }
+        if (pr->kind == PROP_BARREL_WEAP) {
+            g->has_starter_weap = true; g->weapon_armed = true;
+            sp_audio_play_sfx(g, SP_SFX_PICK);
+            sp_world_add_float(g, pr->x, pr->y + 1.9f, pr->z, "STARTER WEAP (0G)", sp_rgb565(255, 226, 112));
+            sp_world_toast(g, "Took free Starter Weapon (0G value) from the Forge barrel!");
+            return true;
+        }
+        if (pr->kind == PROP_BARREL_ARMOR) {
+            g->has_starter_armor = true;
+            sp_audio_play_sfx(g, SP_SFX_PICK);
+            sp_world_add_float(g, pr->x, pr->y + 1.9f, pr->z, "STARTER GEAR (0G)", sp_rgb565(132, 248, 255));
+            sp_world_toast(g, "Took free Starter Wearable (0G value) from the Forge barrel!");
+            return true;
+        }
+        if (pr->kind == PROP_ITEM_TORCH) {
+            g->torches++;
+            sp_audio_play_sfx(g, SP_SFX_PICK);
+            sp_world_toast(g, "Picked up a spare Torch from the workbench! Press [LT/F] to light.");
+            g->props[idx] = g->props[--g->nprops];
+            return true;
+        }
+        if (pr->kind == PROP_BED || pr->kind == PROP_DOUBLE_BED) { g->ui_mode = UI_INN_BED; g->ui_cursor = 0; return true; }
+        if (pr->kind == PROP_FIREPLACE) {
+            if (g->hp < g->max_hp) {
+                g->hp += 15; if (g->hp > g->max_hp) g->hp = g->max_hp;
+                sp_audio_play_sfx(g, SP_SFX_HEAL);
+                sp_world_add_float(g, g->px, g->py + 2.2f, g->pz, "+15 HP (Hearth)", sp_rgb565(255, 198, 92));
+                sp_world_toast(g, "You warm up by the crackling stone fireplace (+15 HP)!");
+            } else {
+                sp_world_toast(g, "The stone fireplace crackles cozily! (HP already full!)");
+            }
+            return true;
+        }
+        if (pr->kind == PROP_DINING_TABLE || pr->kind == PROP_COFFEE_TABLE || pr->kind == PROP_SHELF) {
+            if (g->interior_kind == PROP_GEN_SHOP) { g->ui_mode = UI_SHOP; g->ui_cursor = 0; return true; }
+            if (g->interior_kind == PROP_INN_EXT && strstr(g->interior_title, "Outpost") != NULL) {
+                if (pr->kind == PROP_DINING_TABLE) { g->ui_mode = UI_SHOP; g->ui_cursor = 0; return true; }
+                if (pr->kind == PROP_COFFEE_TABLE) {
+                    if (g->gold >= 15) {
+                        g->gold -= 15; g->coffee++;
+                        sp_audio_play_sfx(g, SP_SFX_COIN);
+                        sp_world_toast(g, "Outpost Coffee Bar: Brewed a fresh Hot Coffee (-15G)!");
+                    } else {
+                        sp_world_toast(g, "Outpost Coffee Bar: Fresh Hot Coffee is 15G!");
+                    }
+                    return true;
+                }
+            }
+            if (g->interior_kind == PROP_GUILD_HALL && pr->kind == PROP_DINING_TABLE) { g->ui_mode = UI_KIOSK; g->ui_cursor = 0; return true; }
+            if (g->interior_kind == PROP_COFFEE_SHOP && pr->kind != PROP_SHELF) {
+                if (g->gold >= 15) {
+                    g->gold -= 15; g->coffee++;
+                    sp_audio_play_sfx(g, SP_SFX_COIN);
+                    sp_world_toast(g, "Bought a fresh Hot Coffee at the counter (-15G)!");
+                } else {
+                    g->sit_timer = 5.0f;
+                    sp_world_toast(g, "You sit by the warm cups & plates. (Hot Coffee is 15G!)");
+                }
+                return true;
+            }
+            if (pr->kind == PROP_SHELF) sp_world_toast(g, "Shelves lined with sea charts, recipes, and family journals!");
+            else { g->sit_timer = 5.5f; sp_world_toast(g, "The wooden dining table is set with warm plates and cups!"); }
+            return true;
+        }
+        if (pr->kind == PROP_CHAIR) {
+            g->sit_timer = 6.0f;
+            sp_world_toast(g, "You pull up a wooden chair and take a seat.");
+            return true;
+        }
+    } else if (g->zone == ZONE_MISSION && pr->kind == PROP_PORTAL) {
+        float rx = g->return_x > 10.0f ? g->return_x : 174.0f;
+        float rz = g->return_z > 10.0f ? g->return_z : 62.5f;
+        sp_cmap_load_home(g, rx, rz, true);
+        g->pyaw = 180.0f;
+        g->cam_yaw = 180.0f;
+        sp_followers_warp_to_player(g);
+        sp_net_sync_world(g);
+        sp_world_toast(g, "Returned to The Sprawl! Visit Bram to sell your loot!");
+        return true;
+    }
+    return sp_cmap_act_prop(g, idx);
+}
+
+/* ── Skyrim Look-Based Interact: Executes ONLY What You Are Looking At Under the Reticle! ── */
 static bool do_interact(sp_game_t *g) {
+    if (g->in_tent) {
+        sp_toggle_camp_tent(g);
+        return true;
+    }
+    switch (g->reticle_kind) {
+        case RET_NONE:
+            return false;
+        case RET_TENT:
+            if (g->tent_pitched && dist2d(g->px, g->pz, g->tent_x, g->tent_z) < 4.2f) {
+                g->in_tent = true;
+                g->tent_rest_t = 0.0f;
+                g->sneaking = false;
+                g->sprinting = false;
+                sp_audio_play_sfx(g, SP_SFX_PICK);
+                sp_world_toast(g, "Resting inside your Camp Tent (2m -> Well Rested) | [B] Pack Up");
+                return true;
+            }
+            return false;
+        case RET_TRAIN:
+            return sp_train_try_board(g);
+        case RET_INN_EXIT:
+            if (g->zone == ZONE_INN) {
+                if (g->door_cd > 0.0f) return true;
+                g->door_cd = 0.85f;
+                g->reticle_kind = RET_NONE;
+                g->reticle_idx = -1;
+                float eyaw = g->return_yaw;
+                if (g->is_custom_map && g->custom_map_file[0]) {
+                    char ret_map[48];
+                    snprintf(ret_map, sizeof(ret_map), "%.47s", g->custom_map_file);
+                    sp_cmap_load_file(g, ret_map, g->return_x, g->return_z, true);
+                } else {
+                    sp_world_load_island(g, g->return_x > 10.0f ? g->return_x : 112.0f, g->return_z > 10.0f ? g->return_z : 67.5f);
+                }
+                g->pyaw = eyaw;
+                g->cam_yaw = eyaw;
+                sp_followers_warp_to_player(g);
+                sp_net_sync_world(g);
+                return true;
+            }
+            return false;
+        case RET_ISLAND_KIOSK:
+            g->ui_mode = UI_KIOSK; g->ui_cursor = 0;
+            return true;
+        case RET_DEATH_PACK:
+            if (same_drop_area(g, &g->death_pack)) {
+                sp_drop_t *dp = &g->death_pack;
+                g->gold    += dp->gold;
+                g->coffee  += dp->coffee;
+                g->potions += dp->potions;
+                g->torches += dp->torches;
+                for (int k = 0; k < LOOT_COUNT; k++) g->loot[k] += dp->loot[k];
+                g->equip_weap_pieces  += dp->equip_weap_pieces;
+                g->equip_armor_pieces += dp->equip_armor_pieces;
+                if (dp->weapon_tier > g->weapon_tier || (dp->weapon_tier == g->weapon_tier && dp->weapon_plus > g->weapon_plus)) {
+                    g->weapon_tier = dp->weapon_tier; g->weapon_plus = dp->weapon_plus;
+                }
+                if (dp->armor_tier > g->armor_tier || (dp->armor_tier == g->armor_tier && dp->armor_plus > g->armor_plus)) {
+                    g->armor_tier = dp->armor_tier; g->armor_plus = dp->armor_plus;
+                }
+                g->has_starter_weap = true; g->has_starter_armor = true; g->weapon_armed = true;
+                g->max_hp = 100 + (g->level > 1 ? (g->level - 1) * 15 : 0) + g->armor_tier * 25 + g->armor_plus * 15;
+                if (g->hp > g->max_hp) g->hp = g->max_hp;
+                dp->active = false;
+                sp_audio_play_sfx(g, SP_SFX_COIN);
+                sp_world_add_float(g, g->px, g->py + 2.4f, g->pz, "GEAR RETRIEVED!", sp_rgb565(120, 248, 255));
+                sp_world_toast(g, "Retrieved your Death Pack! All lost gold, items & upgraded gear restored!");
+                sp_world_save_game(g);
+                return true;
+            }
+            return false;
+        case RET_DROP:
+            if (g->reticle_idx >= 0 && g->reticle_idx < SP_MAX_DROPS && g->drops[g->reticle_idx].active) {
+                sp_drop_t *d = &g->drops[g->reticle_idx];
+                g->gold += d->gold;
+                int loot_first = -1;
+                for (int k = 0; k < LOOT_COUNT; k++) {
+                    if (d->loot[k] > 0) { g->loot[k] += d->loot[k]; if (loot_first < 0) loot_first = k; }
+                }
+                g->equip_weap_pieces  += d->equip_weap_pieces;
+                g->equip_armor_pieces += d->equip_armor_pieces;
+                int ep = d->equip_weap_pieces + d->equip_armor_pieces;
+                int total_ep = g->equip_weap_pieces + g->equip_armor_pieces;
+                char msg[96];
+                if (loot_first >= 0 && ep > 0)
+                    snprintf(msg, sizeof(msg), "Looted +%dG, %s & +%d Equip Pc! (Smith: %d/5)", d->gold, g_loot_defs[loot_first].name, ep, total_ep);
+                else if (loot_first >= 0)
+                    snprintf(msg, sizeof(msg), "Looted +%dG & %s!", d->gold, g_loot_defs[loot_first].name);
+                else
+                    snprintf(msg, sizeof(msg), "Looted +%dG & +%d Equip Pc! (Smith: %d/5)", d->gold, ep, total_ep);
+                sp_audio_play_sfx(g, SP_SFX_PICK);
+                sp_world_add_float(g, d->x, d->y + 1.6f, d->z, "+LOOT!", sp_rgb565(255, 226, 98));
+                sp_world_toast(g, msg);
+                d->active = false;
+                return true;
+            }
+            return false;
+        case RET_NPC:
+            if (g->reticle_idx >= 0 && g->reticle_idx < g->nnpcs) {
+                sp_npc_open_chat(g, g->reticle_idx);
+                return true;
+            }
+            return false;
+        case RET_PORTAL: {
+            if (g->door_cd > 0.0f) return true;
+            int pidx = g->reticle_idx;
+            g->door_cd = 0.85f;
+            g->reticle_kind = RET_NONE;
+            g->reticle_idx = -1;
+            return sp_cmap_act_portal(g, pidx);
+        }
+        case RET_PROP:
+            return act_on_prop_idx(g, g->reticle_idx);
+    }
+    return false;
+}
+
+/* Legacy unused block removed cleanly above */
+#if 0
+static bool do_interact_legacy(sp_game_t *g) {
     if (g->in_tent) {
         sp_toggle_camp_tent(g);
         return true;
@@ -814,6 +1213,7 @@ static bool do_interact(sp_game_t *g) {
     }
     return false;
 }
+#endif
 
 /* Unified Smart Action Button: Interacts with nearby Door / Non-Hostile NPC / Sign / Item, else Attacks! */
 static void do_unified_action(sp_game_t *g) {
@@ -1011,22 +1411,27 @@ static void update_stealth(sp_game_t *g) {
     if (g->torch_lit) vis += 52;
     if (g->is_moving) vis += 8;
 
-    /* Nearby fire, lanterns, torches, candles illuminate you! */
+    /* Nearby fire, lanterns, torches, candles illuminate you! (O(1) spatial grid!) */
     int light_add = 0;
-    for (int i = 0; i < g->nprops; i++) {
-        const sp_prop_t *p = &g->props[i];
-        float lrad = 0.0f;
-        int lpow = 0;
-        if (p->kind == PROP_CAMPFIRE || p->kind == PROP_FIREPLACE) { lrad = 13.0f; lpow = 42; }
-        else if (p->kind == PROP_TORCH || p->kind == PROP_LANTERN || p->kind == PROP_CRYSTAL_LAMP) { lrad = 11.0f; lpow = 34; }
-        else if (p->kind == PROP_CANDLE || p->kind == PROP_CRYSTAL) { lrad = 7.5f; lpow = 22; }
-        else continue;
-        float dx = g->px - p->x, dz = g->pz - p->z;
-        float d2 = dx * dx + dz * dz;
-        if (d2 < lrad * lrad) {
-            float f = 1.0f - sqrtf(d2) / lrad;
-            int add = (int)((float)lpow * f);
-            if (add > light_add) light_add = add;
+    {
+        sp_pgrid_it_t it_st;
+        sp_pgrid_begin(g, g->px, g->pz, 14.0f, &it_st);
+        int i;
+        while ((i = sp_pgrid_next(&it_st)) >= 0) {
+            const sp_prop_t *p = &g->props[i];
+            float lrad = 0.0f;
+            int lpow = 0;
+            if (p->kind == PROP_CAMPFIRE || p->kind == PROP_FIREPLACE) { lrad = 13.0f; lpow = 42; }
+            else if (p->kind == PROP_TORCH || p->kind == PROP_LANTERN || p->kind == PROP_CRYSTAL_LAMP) { lrad = 11.0f; lpow = 34; }
+            else if (p->kind == PROP_CANDLE || p->kind == PROP_CRYSTAL) { lrad = 7.5f; lpow = 22; }
+            else continue;
+            float dx = g->px - p->x, dz = g->pz - p->z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < lrad * lrad) {
+                float f = 1.0f - sqrtf(d2) / lrad;
+                int add = (int)((float)lpow * f);
+                if (add > light_add) light_add = add;
+            }
         }
     }
     vis += light_add;
@@ -1040,7 +1445,9 @@ static void update_stealth(sp_game_t *g) {
         const sp_enemy_t *e = &g->enemies[i];
         if (!e->active) continue;
         float dx = g->px - e->x, dz = g->pz - e->z;
-        float d = sqrtf(dx * dx + dz * dz);
+        float d2 = dx * dx + dz * dz;
+        if (d2 > 80.0f * 80.0f) continue; /* Freeze far-away continent enemies (>80m) -> zero CPU waste! */
+        float d = sqrtf(d2);
         float aggro = (e->kind >= EN_SPIDER && e->kind <= EN_SPIDER_BOSS) ? 14.0f :
                       (e->kind >= EN_MERMAN && e->kind <= EN_MERFOLK_BOSS) ? 16.0f :
                       (e->is_wild ? 12.0f : 20.0f);
@@ -1121,7 +1528,9 @@ static void update_enemies_and_projs(sp_game_t *g, float dt) {
         if (g->lan_role == LAN_CLIENT) continue;
 
         float dx = g->px - e->x, dz = g->pz - e->z;
-        float d = sqrtf(dx * dx + dz * dz);
+        float d2 = dx * dx + dz * dz;
+        if (d2 > 80.0f * 80.0f) continue; /* Freeze far-away continent enemies (>80m) -> zero CPU waste! */
+        float d = sqrtf(d2);
 
         /* Disguised Mimic Chest springs open when player approaches! */
         if (e->kind == EN_MIMIC && e->state == 4) {
@@ -1418,6 +1827,7 @@ static void update_enemies_and_projs(sp_game_t *g, float dt) {
             if (fabsf(d - p->radius) < 1.1f) damage_player(g, p->dmg);
         } else {
             p->x += p->vx * dt;
+            p->y += p->vy * dt;
             p->z += p->vz * dt;
             if (p->from_player) {
                 /* Player arrows & spells slice through cuttable spider webs! */
@@ -1434,14 +1844,39 @@ static void update_enemies_and_projs(sp_game_t *g, float dt) {
                 }
                 if (cut_web) continue;
             }
-            if (!sp_world_is_walkable(g, p->x, p->z, 0.25f)) { p->active = false; continue; }
+            /* True 3D Terrain, Wall & Building Collision (so shots fly cleanly over cliffs, stairs & water!) */
+            {
+                float max_wx = (float)g->map_w * SP_TILE_SIZE - 1.0f;
+                float max_wz = (float)g->map_h * SP_TILE_SIZE - 1.0f;
+                if (p->x < 1.0f || p->z < 1.0f || p->x > max_wx || p->z > max_wz) { p->active = false; continue; }
+                int tx = (int)(p->x / SP_TILE_SIZE), tz = (int)(p->z / SP_TILE_SIZE);
+                if (tx >= 0 && tx < g->map_w && tz >= 0 && tz < g->map_h) {
+                    if (g->tiles[tz * g->map_w + tx] >= TILE_WALL_STONE) { p->active = false; continue; }
+                }
+                float ground_y = sp_world_height_at(g, p->x, p->z);
+                if (p->y <= ground_y + 0.06f) { p->active = false; continue; }
+                bool hit_solid = false;
+                sp_pgrid_it_t pit;
+                sp_pgrid_begin(g, p->x, p->z, 5.0f, &pit);
+                int pi;
+                while ((pi = sp_pgrid_next(&pit)) >= 0) {
+                    const sp_prop_t *pr = &g->props[pi];
+                    if (!pr->solid || pr->radius < 0.35f || pr->kind == PROP_BRIDGE || pr->kind == PROP_DUMMY) continue;
+                    float r = pr->radius * 0.80f;
+                    float dx = p->x - pr->x, dz = p->z - pr->z;
+                    if (dx * dx + dz * dz < r * r && p->y >= pr->y - 0.5f && p->y <= pr->y + 5.8f) {
+                        hit_solid = true; break;
+                    }
+                }
+                if (hit_solid) { p->active = false; continue; }
+            }
             if (p->from_player) {
                 /* Hit Practice Dummies with ranged spells/arrows! */
                 int dcnt = 0;
                 for (int k = 0; k < g->nprops; k++) {
                     sp_prop_t *pr = &g->props[k];
                     if (pr->kind == PROP_DUMMY) {
-                        if (dist2d(p->x, p->z, pr->x, pr->z) < 1.3f) {
+                        if (dist2d(p->x, p->z, pr->x, pr->z) < 1.35f && p->y >= pr->y - 0.3f && p->y <= pr->y + 2.4f) {
                             pr->hit_flash = 8;
                             char txt[24]; snprintf(txt, sizeof(txt), "-%d!", p->dmg);
                             sp_world_add_float(g, pr->x, pr->y + 2.1f, pr->z, txt, sp_rgb565(112, 234, 255));
@@ -1454,18 +1889,21 @@ static void update_enemies_and_projs(sp_game_t *g, float dt) {
                 if (!p->active) continue;
                 /* Provoke Vampire / Zombie NPCs if struck by player's ranged spells or arrows! */
                 sp_npc_provoke_at(g, p->x, p->z, 1.55f);
-                /* Hit Enemies with player's 360-degree spells/arrows! */
+                /* Hit Enemies in true 3D (checks both XZ radius AND vertical height overlap!) */
                 for (int k = 0; k < SP_MAX_ENEMIES; k++) {
                     sp_enemy_t *en = &g->enemies[k];
                     if (!en->active) continue;
-                    float rad = en->is_boss ? 1.8f : 1.35f;
-                    if (dist2d(p->x, p->z, en->x, en->z) < rad) {
+                    float rad = en->is_boss ? 1.85f : 1.35f;
+                    float eh  = en->is_boss ? 3.60f : 2.35f;
+                    if (dist2d(p->x, p->z, en->x, en->z) < rad &&
+                        p->y >= en->y - 0.35f && p->y <= en->y + eh) {
                         hit_enemy(g, en, p->dmg);
                         p->active = false;
                         break;
                     }
                 }
-            } else if (dist2d(p->x, p->z, g->px, g->pz) < 1.05f) {
+            } else if (dist2d(p->x, p->z, g->px, g->pz) < 1.05f &&
+                       p->y >= g->py - 0.25f && p->y <= g->py + 2.15f) {
                 damage_player(g, p->dmg);
                 if (p->kind == 4) apply_poison(g, 10.0f); /* Spider Venom Spit inflicts Poison! */
                 p->active = false;
@@ -1540,74 +1978,242 @@ static const e3d_mesh *pick_hero_mesh(int cls, float atk_anim, uint8_t atk_combo
     return armed ? g_mesh.hero_cls[cls] : g_mesh.hero_unarmed[cls];
 }
 
-/* ── Coarse 16x16 Spatial Prop Grid (Zero-Heap Fast Culling for 2,200+ Continent Props!) ─ */
-#define SP_PGRID_N 16
-static int16_t  s_pgrid_head[SP_PGRID_N * SP_PGRID_N];
-static int16_t  s_pgrid_next[SP_MAX_PROPS];
-static int16_t  s_pgrid_big[96]; /* Castle walls/towers/keep/clocktower visible out to 125m */
-static int      s_pgrid_nbig = 0;
-static int16_t  s_tree_apts[24]; /* Cached Giant Tree Apartments for Silverleaf elevated rope suspension bridges! */
-static int      s_ntree_apts = 0;
-static float    s_pgrid_minx = 0.0f, s_pgrid_minz = 0.0f;
-static float    s_pgrid_invx = 1.0f, s_pgrid_invz = 1.0f;
-static uint32_t s_pgrid_sig  = 0xFFFFFFFFu;
-
-static inline bool prop_is_castle_landmark(sp_prop_kind_t k) {
-    return (k >= PROP_CASTLE_WALL && k <= PROP_CASTLE_GATE) || k == PROP_SP_CLOCK_TOWER;
-}
-
-static void sp_pgrid_ensure(const sp_game_t *g) {
-    uint32_t sig = ((uint32_t)g->nprops << 8) ^ ((uint32_t)g->zone << 24) ^
-                   ((uint32_t)g->map_w << 16) ^ (uint32_t)g->map_h;
-    if (g->nprops > 0) {
-        sig ^= (uint32_t)(int)(g->props[0].x * 16.0f) * 2654435761u;
-        sig ^= (uint32_t)(int)(g->props[g->nprops - 1].z * 16.0f) * 2246822519u;
-        sig ^= (uint32_t)g->props[g->nprops - 1].kind * 3266489917u;
-    }
-    if (sig == s_pgrid_sig) return;
-    s_pgrid_sig = sig;
-    memset(s_pgrid_head, -1, sizeof(s_pgrid_head));
-    s_pgrid_nbig = 0;
-    s_ntree_apts = 0;
-    if (g->nprops <= 0) return;
-
-    float minx = g->props[0].x, maxx = minx;
-    float minz = g->props[0].z, maxz = minz;
-    for (int i = 1; i < g->nprops; i++) {
-        float x = g->props[i].x, z = g->props[i].z;
-        if (x < minx) minx = x; if (x > maxx) maxx = x;
-        if (z < minz) minz = z; if (z > maxz) maxz = z;
-    }
-    float spanx = maxx - minx; if (spanx < 16.0f) spanx = 16.0f;
-    float spanz = maxz - minz; if (spanz < 16.0f) spanz = 16.0f;
-    s_pgrid_minx = minx - 1.0f;
-    s_pgrid_minz = minz - 1.0f;
-    s_pgrid_invx = (float)SP_PGRID_N / (spanx + 2.0f);
-    s_pgrid_invz = (float)SP_PGRID_N / (spanz + 2.0f);
-
-    for (int i = 0; i < g->nprops; i++) {
-        if (g->props[i].kind == PROP_TREE_APT && s_ntree_apts < 24) {
-            s_tree_apts[s_ntree_apts++] = (int16_t)i;
-        }
-        if (prop_is_castle_landmark(g->props[i].kind) && s_pgrid_nbig < 96) {
-            s_pgrid_big[s_pgrid_nbig++] = (int16_t)i;
-            continue;
-        }
-        int cx = (int)((g->props[i].x - s_pgrid_minx) * s_pgrid_invx);
-        int cz = (int)((g->props[i].z - s_pgrid_minz) * s_pgrid_invz);
-        if (cx < 0) cx = 0; else if (cx >= SP_PGRID_N) cx = SP_PGRID_N - 1;
-        if (cz < 0) cz = 0; else if (cz >= SP_PGRID_N) cz = SP_PGRID_N - 1;
-        int cell = cz * SP_PGRID_N + cx;
-        s_pgrid_next[i] = s_pgrid_head[cell];
-        s_pgrid_head[cell] = (int16_t)i;
-    }
-}
+/* Shared Adaptive Spatial Prop Grid now lives in sprawl_world.c (sp_pgrid_*)! */
 
 typedef struct {
     int16_t idx;
     float   cd2;
     float   pd2;
 } sp_vis_item_t;
+
+/* ── Skyrim-Style Center-Reticle Look Resolver + 3D Aim Convergence Ray ── */
+static void update_reticle_target(sp_game_t *g, float camx, float camy, float camz,
+                                  float f3x, float f3y, float f3z) {
+    g->reticle_kind = RET_NONE;
+    g->reticle_idx  = -1;
+    g->reticle_verb[0] = '\0';
+    g->reticle_name[0] = '\0';
+    g->reticle_on_enemy = false;
+    g->aim_has_hit = false;
+
+    if (g->ui_mode != UI_NONE || g->sailing || g->train_ride_cam != 0 || g->rocket_cam_mode != 0) return;
+
+    float cx = (float)g->fb_w * 0.5f;
+    float cy = (float)g->fb_h * 0.5f;
+
+    /* 1. True 3D Center-Reticle Aim Point (Enemy under reticle first, else terrain/air along camera ray!) */
+    float best_en_px = 34.0f;
+    float best_en_d  = 40.0f;
+    for (int i = 0; i < SP_MAX_ENEMIES; i++) {
+        const sp_enemy_t *en = &g->enemies[i];
+        if (!en->active) continue;
+        float pd = dist2d(g->px, g->pz, en->x, en->z);
+        if (pd > 38.0f) continue;
+        float sx, sy, depth;
+        float ey = en->y + (en->is_boss ? 1.65f : 1.05f);
+        if (e3d_project_world(g->e3d, en->x, ey, en->z, &sx, &sy, &depth) && depth > 0.6f && depth < best_en_d) {
+            float err = sqrtf((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy));
+            float hit_px = en->is_boss ? 42.0f : 28.0f;
+            if (err < hit_px && err < best_en_px) {
+                best_en_px = err;
+                best_en_d  = depth;
+                g->reticle_on_enemy = true;
+                g->aim_has_hit = true;
+                g->aim_hit_x = en->x;
+                g->aim_hit_y = ey;
+                g->aim_hit_z = en->z;
+            }
+        }
+    }
+    if (!g->aim_has_hit) {
+        /* Raymarch camera sightline to terrain or 28m ahead so spells/arrows converge dead-center! */
+        float t_hit = 28.0f;
+        for (float t = 2.0f; t <= 36.0f; t += 1.25f) {
+            float rx = camx + f3x * t;
+            float ry = camy + f3y * t;
+            float rz = camz + f3z * t;
+            if (rx < 1.0f || rz < 1.0f || rx >= g->map_w * SP_TILE_SIZE - 1.0f || rz >= g->map_h * SP_TILE_SIZE - 1.0f) {
+                t_hit = t; break;
+            }
+            float gy = sp_world_height_at(g, rx, rz);
+            if (ry <= gy + 0.08f) { t_hit = t; break; }
+        }
+        g->aim_has_hit = true;
+        g->aim_hit_x = camx + f3x * t_hit;
+        g->aim_hit_y = camy + f3y * t_hit;
+        g->aim_hit_z = camz + f3z * t_hit;
+    }
+
+    if (g->in_tent) {
+        g->reticle_kind = RET_TENT;
+        snprintf(g->reticle_verb, sizeof(g->reticle_verb), "Pack Up");
+        snprintf(g->reticle_name, sizeof(g->reticle_name), "Camp Tent");
+        return;
+    }
+
+    /* 2. Skyrim Look-Target Candidate Scorer: pick the interactable closest to screen center within reach! */
+    float max_err = (float)g->fb_w * 0.095f;
+    if (max_err < 64.0f) max_err = 64.0f;
+    if (max_err > 102.0f) max_err = 102.0f;
+    float best_score = 1e9f;
+
+    #define TRY_RET(rk, ridx, wx, wy, wz, max_r, verb, name_str) do { \
+        float _pd = dist2d(g->px, g->pz, (wx), (wz)); \
+        if (_pd <= (max_r)) { \
+            float _sx, _sy, _dep; \
+            if (e3d_project_world(g->e3d, (wx), (wy), (wz), &_sx, &_sy, &_dep) && _dep > 0.15f && _dep < ((max_r) + 16.0f)) { \
+                float _err = sqrtf((_sx - cx) * (_sx - cx) + (_sy - cy) * (_sy - cy)); \
+                if (_err <= max_err) { \
+                    float _sc = _err + _pd * 2.5f; \
+                    if (_sc < best_score) { \
+                        best_score = _sc; \
+                        g->reticle_kind = (rk); \
+                        g->reticle_idx  = (ridx); \
+                        snprintf(g->reticle_verb, sizeof(g->reticle_verb), "%.15s", (verb)); \
+                        snprintf(g->reticle_name, sizeof(g->reticle_name), "%.39s", (name_str)); \
+                    } \
+                } \
+            } \
+        } \
+    } while (0)
+
+    /* Camp Tent */
+    if (g->tent_pitched) {
+        float ty = sp_world_height_at(g, g->tent_x, g->tent_z) + 1.0f;
+        TRY_RET(RET_TENT, 0, g->tent_x, ty, g->tent_z, 4.0f, "Rest", "Camp Tent");
+    }
+    /* Boarding Steam Train */
+    if (g->has_train && g->train_state == 2 && !g->player_on_train) {
+        TRY_RET(RET_TRAIN, 0, g->train_x - 2.4f, 1.8f, g->train_z, 9.5f, "Board", g->train_dest_name[0] ? g->train_dest_name : "Steam Train");
+    }
+    /* Interior South Exit Doorway (open doorway sits at x=16, z=22..24 -> project z=23.0f ahead of player!) */
+    if (g->zone == ZONE_INN && g->door_cd <= 0.0f) {
+        float d_ex = dist2d(g->px, g->pz, 16.0f, 22.0f);
+        if (d_ex <= 4.8f) {
+            float _sx, _sy, _dep;
+            bool aimed_door = (e3d_project_world(g->e3d, 16.0f, 1.45f, 23.0f, &_sx, &_sy, &_dep) && _dep > 0.2f && _dep < 12.0f &&
+                               sqrtf((_sx - cx) * (_sx - cx) + (_sy - cy) * (_sy - cy)) <= max_err * 1.85f);
+            bool in_doorway = (g->pz >= 20.6f && fabsf(g->px - 16.0f) < 2.6f && sinf(g->cam_yaw * (3.1415926f / 180.0f)) > 0.25f);
+            if (aimed_door || in_doorway) {
+                best_score = 0.0f;
+                g->reticle_kind = RET_INN_EXIT;
+                g->reticle_idx  = 0;
+                snprintf(g->reticle_verb, sizeof(g->reticle_verb), "Exit");
+                snprintf(g->reticle_name, sizeof(g->reticle_name), "Outside");
+            }
+        }
+    }
+    /* Built-in Island Mission Kiosk */
+    if (g->zone == ZONE_ISLAND && !g->is_custom_map) {
+        float ky = sp_world_height_at(g, 162.0f, 56.0f) + 1.4f;
+        TRY_RET(RET_ISLAND_KIOSK, 0, 162.0f, ky, 56.0f, 4.8f, "Open", "Mission Kiosk");
+    }
+    /* Dark Souls Death Pack */
+    if (same_drop_area(g, &g->death_pack)) {
+        TRY_RET(RET_DEATH_PACK, 0, g->death_pack.x, g->death_pack.y + 0.7f, g->death_pack.z, 4.2f, "Retrieve", "Death Pack");
+    }
+    /* Ground Loot Drops */
+    for (int i = 0; i < SP_MAX_DROPS; i++) {
+        if (!g->drops[i].active) continue;
+        TRY_RET(RET_DROP, i, g->drops[i].x, g->drops[i].y + 0.55f, g->drops[i].z, 4.0f, "Loot", "Loot Pouch");
+    }
+    /* Non-Hostile NPCs */
+    for (int i = 0; i < g->nnpcs && i < SP_MAX_NPCS; i++) {
+        const sp_npc_t *n = &g->npcs[i];
+        if (n->zone != g->zone || sp_followers_is_npc_recruited(g, i)) continue;
+        if (n->sched_state == 2 || n->sched_state == 5) continue;
+        TRY_RET(RET_NPC, i, n->x, n->y + 1.35f, n->z, 4.6f, "Talk", n->name ? n->name : "Villager");
+    }
+    /* Overland Portals & Ferry Docks */
+    if (g->zone == ZONE_ISLAND) {
+        for (int i = 0; i < g->nportals; i++) {
+            const sp_portal_t *pt = &g->portals[i];
+            bool is_f = sp_ferry_is_portal(pt);
+            float py_p = sp_world_height_at(g, pt->x, pt->z) + 1.5f;
+            TRY_RET(RET_PORTAL, i, pt->x, py_p, pt->z, is_f ? 8.8f : 4.8f, is_f ? "Sail" : "Enter", pt->label);
+        }
+    }
+    /* Nearby Interactable Props (Doors, Pickables, Signs, POIs, Interior Furniture) via O(1) Spatial Grid! */
+    sp_pgrid_it_t it_r;
+    sp_pgrid_begin(g, g->px, g->pz, 16.0f, &it_r);
+    int pi;
+    while ((pi = sp_pgrid_next(&it_r)) >= 0) {
+        const sp_prop_t *pr = &g->props[pi];
+        float py_c = pr->y + 1.15f;
+        if (pr->kind == PROP_BUSH && pr->variant == 1)        { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.85f, pr->z, 3.8f, "Pick", "Wild Berries"); continue; }
+        if (pr->kind == PROP_HERB && pr->variant == 1)        { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.65f, pr->z, 3.8f, "Pick", "Antidote Herb"); continue; }
+        if (pr->kind == PROP_ITEM_COFFEE)                     { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.65f, pr->z, 4.0f, "Pick", "Hot Coffee"); continue; }
+        if (pr->kind == PROP_ITEM_POTION)                     { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.65f, pr->z, 4.0f, "Pick", "Health Potion"); continue; }
+        if (pr->kind == PROP_ITEM_TORCH)                      { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.80f, pr->z, 4.0f, "Pick", "Torch"); continue; }
+        if (pr->kind == PROP_ITEM_CHEST)                      { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.70f, pr->z, 4.2f, "Open", "Treasure Chest"); continue; }
+        if (pr->kind == PROP_PLAQUE)                          { const char *pttl = "Brass Plaque"; sp_plaque_text(pr->variant, &pttl); TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.2f, pr->z, 3.8f, "Read", pttl); continue; }
+        if (pr->kind == PROP_TOMBSTONE)                       { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.0f, pr->z, 3.8f, "Read", "Tombstone"); continue; }
+        if (pr->kind == PROP_MSG_POST)                        { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.6f, pr->z, 4.2f, "Read", "Daily Message Post"); continue; }
+        if (pr->kind == PROP_BENCH)                           { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.75f, pr->z, 3.2f, "Sit", "Wooden Bench"); continue; }
+        if (pr->kind == PROP_ONSEN_POOL)                      { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.6f, pr->z, 5.5f, "Soak", "Hot Spring (15G)"); continue; }
+        if (pr->kind == PROP_HORSE)                           { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.5f, pr->z, 3.8f, "Pet", "Warhorse"); continue; }
+        if (pr->kind == PROP_MED_WELL)                        { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.2f, pr->z, 3.8f, "Drink", "Stone Well"); continue; }
+        if (pr->kind == PROP_ROCKET)                          { TRY_RET(RET_PROP, pi, pr->x, pr->y + 3.0f, pr->z, 7.5f, "Launch", "Aether Rocket"); continue; }
+        if (pr->kind == PROP_AIRLOCK)                         { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.6f, pr->z, 4.8f, "Board", "Return Escape Pod"); continue; }
+        if (pr->kind == PROP_CAMPFIRE)                        { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.65f, pr->z, 4.0f, "Warm", "Campfire"); continue; }
+        if (pr->kind == PROP_KIOSK)                           { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.6f, pr->z, 4.6f, "Open", "Guild Kiosk"); continue; }
+        if (pr->kind == PROP_STANDING_STONE)                  { TRY_RET(RET_PROP, pi, pr->x, pr->y + 2.0f, pr->z, 5.2f, "Activate", "Standing Stone"); continue; }
+        if (pr->kind == PROP_AMBUSH_CART)                     { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.1f, pr->z, 5.0f, "Search", "Ambush Caravan"); continue; }
+        if (pr->kind == PROP_LEAF_PUZZLE)                     { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.4f, pr->z, 5.0f, "Solve", "Golden-Leaf Rune"); continue; }
+        if (pr->kind == PROP_HACK_NODE)                       { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.5f, pr->z, 5.0f, "Hack", "Steam-Data Relay"); continue; }
+        if (pr->kind == PROP_GIANT_CARROT)                    { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.5f, pr->z, 5.0f, "Pick", "Giant Carrot"); continue; }
+        if (pr->kind == PROP_LAMIA_NEST)                      { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.1f, pr->z, 5.0f, "Inspect", "Lamia Nest"); continue; }
+        if (pr->kind == PROP_WASP_HIVE)                       { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.6f, pr->z, 5.0f, "Inspect", "Giant Wasp Hive"); continue; }
+        if (g->zone == ZONE_MISSION && pr->kind == PROP_PORTAL) { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.6f, pr->z, 4.2f, "Enter", "Return Portal"); continue; }
+        if (g->zone == ZONE_INN) {
+            if (pr->kind == PROP_GUILD_DESK)  { TRY_RET(RET_PROP, pi, pr->x, py_c, pr->z, 4.8f, "Open", "Guild Desk"); continue; }
+            if (pr->kind == PROP_QUEST_BOARD) { TRY_RET(RET_PROP, pi, pr->x, py_c + 0.4f, pr->z, 4.6f, "Read", "Quest Board"); continue; }
+            if (pr->kind == PROP_ANVIL)       { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.9f, pr->z, 4.2f, "Forge", "Smithing Anvil"); continue; }
+            if (pr->kind == PROP_BARREL_WEAP) { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.9f, pr->z, 3.8f, "Take", "Weapon Barrel"); continue; }
+            if (pr->kind == PROP_BARREL_ARMOR){ TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.9f, pr->z, 3.8f, "Take", "Armor Barrel"); continue; }
+            if (pr->kind == PROP_BED || pr->kind == PROP_DOUBLE_BED) { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.7f, pr->z, 3.8f, "Rest", "Inn Bed"); continue; }
+            if (pr->kind == PROP_FIREPLACE)   { TRY_RET(RET_PROP, pi, pr->x, pr->y + 1.1f, pr->z, 4.0f, "Warm", "Fireplace"); continue; }
+            if (pr->kind == PROP_CHAIR)       { TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.7f, pr->z, 2.8f, "Sit", "Wooden Chair"); continue; }
+            if (pr->kind == PROP_DINING_TABLE || pr->kind == PROP_COFFEE_TABLE || pr->kind == PROP_SHELF) {
+                const char *tv = (pr->kind == PROP_SHELF) ? "Read" :
+                                 (g->interior_kind == PROP_GEN_SHOP ? "Shop" :
+                                 (g->interior_kind == PROP_COFFEE_SHOP ? "Order" : "Use"));
+                const char *tn = (pr->kind == PROP_SHELF) ? "Bookshelf" :
+                                 (g->interior_kind == PROP_GEN_SHOP ? "Shop Counter" :
+                                 (g->interior_kind == PROP_COFFEE_SHOP ? "Coffee Counter" : "Table"));
+                TRY_RET(RET_PROP, pi, pr->x, pr->y + 0.95f, pr->z, 3.8f, tv, tn);
+                continue;
+            }
+        }
+        /* Building Front Doors: project the ACTUAL DOOR ON THE FRONT WALL (not the doorstep under your feet!) */
+        if (g->zone == ZONE_ISLAND && g->door_cd <= 0.0f) {
+            float dx_step = 0.0f, dz_step = 0.0f, dx_wall = 0.0f, dz_wall = 0.0f;
+            if (sp_world_building_door_pos(pr, &dx_step, &dz_step) &&
+                sp_world_building_door_wall_pos(pr, &dx_wall, &dz_wall)) {
+                float d_step = dist2d(g->px, g->pz, dx_step, dz_step);
+                float d_wall = dist2d(g->px, g->pz, dx_wall, dz_wall);
+                if (d_step <= 4.4f || d_wall <= 4.8f) {
+                    float _sx, _sy, _dep;
+                    if (e3d_project_world(g->e3d, dx_wall, pr->y + 1.48f, dz_wall, &_sx, &_sy, &_dep) && _dep > 0.25f && _dep < 14.0f) {
+                        float _err = sqrtf((_sx - cx) * (_sx - cx) + (_sy - cy) * (_sy - cy));
+                        if (_err <= max_err * 1.65f) {
+                            float _sc = _err * 0.85f + d_step * 2.0f;
+                            if (_sc < best_score) {
+                                const char *bn = sp_cmap_building_name(pr, NULL);
+                                best_score = _sc;
+                                g->reticle_kind = RET_PROP;
+                                g->reticle_idx  = pi;
+                                snprintf(g->reticle_verb, sizeof(g->reticle_verb), "Open");
+                                snprintf(g->reticle_name, sizeof(g->reticle_name), "%.39s", bn);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #undef TRY_RET
+}
 
 static void render_3d_scene(sp_game_t *g) {
     sp_pgrid_ensure(g);
@@ -1705,7 +2311,10 @@ static void render_3d_scene(sp_game_t *g) {
             /* Nearest Street Lamp, Crystal Lamp, Standing Torch, Campfire or Fireplace illuminates ground & walls like a torch! */
             int best_l = -1;
             float best_d2 = 22.0f * 22.0f;
-            for (int i = 0; i < g->nprops; i++) {
+            sp_pgrid_it_t it_lt;
+            sp_pgrid_begin(g, g->px, g->pz, 22.0f, &it_lt);
+            int i;
+            while ((i = sp_pgrid_next(&it_lt)) >= 0) {
                 const sp_prop_t *lp = &g->props[i];
                 if (village_lights_off && (lp->kind == PROP_LANTERN || lp->kind == PROP_CRYSTAL_LAMP)) continue;
                 if (lp->kind != PROP_LANTERN && lp->kind != PROP_CRYSTAL_LAMP &&
@@ -1735,6 +2344,7 @@ static void render_3d_scene(sp_game_t *g) {
     }
 
     e3d_begin(g->e3d, g->fb, g->fb_w);
+    update_reticle_target(g, cam->pos[0], cam->pos[1], cam->pos[2], f3x, f3y, f3z);
 
     /* Torch, Lamp & Ambient Halos:
      * In First-Person, place halos cleanly AHEAD of NEAR (2.5m ground pool + 6.0m forward beam)
@@ -1765,7 +2375,10 @@ static void render_3d_scene(sp_game_t *g) {
         int near_idx[12];
         float near_d2[12];
         int n_near = 0;
-        for (int i = 0; i < g->nprops; i++) {
+        sp_pgrid_it_t it_hl;
+        sp_pgrid_begin(g, g->px, g->pz, 38.0f, &it_hl);
+        int i;
+        while ((i = sp_pgrid_next(&it_hl)) >= 0) {
             const sp_prop_t *lp = &g->props[i];
             if (village_lights_off && (lp->kind == PROP_LANTERN || lp->kind == PROP_CRYSTAL_LAMP)) continue;
             if (lp->kind != PROP_LANTERN && lp->kind != PROP_CRYSTAL_LAMP && lp->kind != PROP_TORCH &&
@@ -1935,63 +2548,34 @@ static void render_3d_scene(sp_game_t *g) {
     int n_vis_pr = 0;
     /* 1. Visit nearby spatial grid cells overlapping [px - big_d, px + big_d] */
     float qrad = big_d[dd] + 2.0f;
-    int cx0 = (int)((g->px - qrad - s_pgrid_minx) * s_pgrid_invx);
-    int cx1 = (int)((g->px + qrad - s_pgrid_minx) * s_pgrid_invx);
-    int cz0 = (int)((g->pz - qrad - s_pgrid_minz) * s_pgrid_invz);
-    int cz1 = (int)((g->pz + qrad - s_pgrid_minz) * s_pgrid_invz);
-    if (cx0 < 0) cx0 = 0; if (cx1 >= SP_PGRID_N) cx1 = SP_PGRID_N - 1;
-    if (cz0 < 0) cz0 = 0; if (cz1 >= SP_PGRID_N) cz1 = SP_PGRID_N - 1;
-    for (int cz = cz0; cz <= cz1; cz++) {
-        for (int cx = cx0; cx <= cx1; cx++) {
-            for (int i = s_pgrid_head[cz * SP_PGRID_N + cx]; i >= 0; i = s_pgrid_next[i]) {
-                const sp_prop_t *p = &g->props[i];
-                float vx = p->x - cam_x, vz = p->z - cam_z;
-                float fwd = vx * cfx + vz * cfz;
-                if (fwd < -10.0f) continue;
-                bool is_big = (p->kind >= PROP_COFFEE_SHOP && p->kind <= PROP_COTTAGE) ||
-                              p->kind == PROP_TOWNHOME || p->kind == PROP_GUILD_HALL || p->kind == PROP_PORTAL ||
-                              p->kind == PROP_CAVE_ENTRANCE || p->kind == PROP_FORGE ||
-                              p->kind == PROP_HOUSE_COASTAL || p->kind == PROP_HOUSE_CHALET ||
-                              p->kind == PROP_FERRY_BOAT || p->kind == PROP_DOCK ||
-                              p->kind == PROP_TREE_APT || p->kind == PROP_LAUNCHPAD || p->kind == PROP_ROCKET ||
-                              p->kind == PROP_STEAMPUNK_ENTRY || p->kind == PROP_TICKET_BOOTH || p->kind == PROP_RAIL_TRACK ||
-                              (p->kind >= PROP_SP_CLOCK_TOWER && p->kind <= PROP_SP_BOILER_TANK);
-                bool is_small = (p->kind == PROP_BUSH || p->kind == PROP_HERB || p->kind == PROP_ROCK ||
-                                 (p->kind >= PROP_ANIMAL_CAT && p->kind <= PROP_ANIMAL_DEER) ||
-                                 p->kind == PROP_ANIMAL_CRAB || p->kind == PROP_TOMBSTONE ||
-                                 (p->kind >= PROP_ITEM_COFFEE && p->kind <= PROP_ITEM_CHEST) || p->kind == PROP_ITEM_TORCH);
-                float pdx = p->x - g->px, pdz = p->z - g->pz;
-                float d2 = pdx * pdx + pdz * pdz;
-                float max_d2 = (p->kind == PROP_PLAQUE) ? plq_d2 : (is_big ? big_d2 : (is_small ? sm_d2 : mid_d2));
-                if (d2 > max_d2) continue;
-                float side = fabsf(vx * crx + vz * crz);
-                if (side > (fwd > 0.0f ? fwd * 1.35f : 0.0f) + (is_big ? 16.0f : 10.0f)) continue;
-                float cd2 = vx * vx + vz * vz;
-                if (n_vis_pr < 320) {
-                    int ins = n_vis_pr++;
-                    while (ins > 0 && cd2 < vis_pr[ins - 1].cd2) {
-                        vis_pr[ins] = vis_pr[ins - 1];
-                        ins--;
-                    }
-                    vis_pr[ins].idx = (int16_t)i;
-                    vis_pr[ins].cd2 = cd2;
-                    vis_pr[ins].pd2 = d2;
-                }
-            }
-        }
-    }
-    /* 2. Always check Castle Walls / Towers / Keep / Clock Tower landmarks (125m draw range!) */
-    for (int bi = 0; bi < s_pgrid_nbig; bi++) {
-        int i = s_pgrid_big[bi];
+    sp_pgrid_it_t it_pr;
+    sp_pgrid_begin(g, g->px, g->pz, qrad, &it_pr);
+    int pi_cell;
+    while ((pi_cell = sp_pgrid_next(&it_pr)) >= 0) {
+        if (sp_pgrid_is_big_idx(pi_cell)) continue; /* Drawn in far landmark pass below! */
+        int i = pi_cell;
         const sp_prop_t *p = &g->props[i];
         float vx = p->x - cam_x, vz = p->z - cam_z;
         float fwd = vx * cfx + vz * cfz;
-        if (fwd < -14.0f) continue;
+        if (fwd < -18.0f) continue;
+        bool is_big = (p->kind >= PROP_COFFEE_SHOP && p->kind <= PROP_COTTAGE) ||
+                      p->kind == PROP_TOWNHOME || p->kind == PROP_GUILD_HALL || p->kind == PROP_PORTAL ||
+                      p->kind == PROP_CAVE_ENTRANCE || p->kind == PROP_FORGE || p->kind == PROP_BRIDGE ||
+                      p->kind == PROP_HOUSE_COASTAL || p->kind == PROP_HOUSE_CHALET ||
+                      p->kind == PROP_FERRY_BOAT || p->kind == PROP_DOCK ||
+                      p->kind == PROP_TREE_APT || p->kind == PROP_LAUNCHPAD || p->kind == PROP_ROCKET ||
+                      p->kind == PROP_STEAMPUNK_ENTRY || p->kind == PROP_TICKET_BOOTH || p->kind == PROP_RAIL_TRACK ||
+                      (p->kind >= PROP_SP_CLOCK_TOWER && p->kind <= PROP_SP_BOILER_TANK);
+        bool is_small = (p->kind == PROP_BUSH || p->kind == PROP_HERB || p->kind == PROP_ROCK ||
+                         (p->kind >= PROP_ANIMAL_CAT && p->kind <= PROP_ANIMAL_DEER) ||
+                         p->kind == PROP_ANIMAL_CRAB || p->kind == PROP_TOMBSTONE ||
+                         (p->kind >= PROP_ITEM_COFFEE && p->kind <= PROP_ITEM_CHEST) || p->kind == PROP_ITEM_TORCH);
         float pdx = p->x - g->px, pdz = p->z - g->pz;
         float d2 = pdx * pdx + pdz * pdz;
-        if (d2 > 125.0f * 125.0f) continue;
+        float max_d2 = (p->kind == PROP_PLAQUE) ? plq_d2 : (is_big ? big_d2 : (is_small ? sm_d2 : mid_d2));
+        if (d2 > max_d2) continue;
         float side = fabsf(vx * crx + vz * crz);
-        if (side > (fwd > 0.0f ? fwd * 1.35f : 0.0f) + 24.0f) continue;
+        if (side > (fwd > 0.0f ? fwd * 1.45f : 0.0f) + (is_big ? 26.0f : 14.0f)) continue;
         float cd2 = vx * vx + vz * vz;
         if (n_vis_pr < 320) {
             int ins = n_vis_pr++;
@@ -2004,10 +2588,152 @@ static void render_3d_scene(sp_game_t *g) {
             vis_pr[ins].pd2 = d2;
         }
     }
+    /* 2. Always check Castle Walls / Towers / Keep / Clock Tower / Wall Arc landmarks (125m draw range!) */
+    const int16_t *big_list = NULL;
+    int n_big_list = sp_pgrid_big_list(&big_list);
+    for (int bi = 0; bi < n_big_list; bi++) {
+        int i = big_list[bi];
+        const sp_prop_t *p = &g->props[i];
+        float vx = p->x - cam_x, vz = p->z - cam_z;
+        float fwd = vx * cfx + vz * cfz;
+        /* Curved wall arcs, stretched continuous curtain walls & long arched bridges:
+         * expand midpoint cull bounds by half-span so their ends NEVER pop out! */
+        float span_pad = 0.0f;
+        if (p->kind == PROP_CW_WALL_ARC) span_pad = 145.0f;
+        else if (p->kind == PROP_CASTLE_WALL && p->variant >= 2) span_pad = 3.1f * (float)p->variant * 0.5f + 4.0f;
+        else if (p->kind == PROP_BRIDGE && p->radius > 3.5f) span_pad = p->radius + 6.0f;
+        if (fwd < -22.0f - span_pad) continue;
+        float pdx = p->x - g->px, pdz = p->z - g->pz;
+        float d2 = pdx * pdx + pdz * pdz;
+        bool is_sky_imp = (p->kind == PROP_SP_CLOCK_TOWER || p->kind == PROP_SP_BOILER_TANK ||
+                           (p->kind == PROP_CASTLE_KEEP && p->variant == 1) ||
+                           (p->kind == PROP_GUILD_HALL && p->variant == 1) ||
+                           (p->kind == PROP_ROCKET && g->rocket_state == 0));
+        float max_ld = (p->kind == PROP_CW_WALL_ARC) ? 210.0f : (is_sky_imp ? 240.0f : (125.0f + span_pad));
+        if (d2 > max_ld * max_ld) continue;
+        float side = fabsf(vx * crx + vz * crz);
+        if (p->kind != PROP_CW_WALL_ARC && side > (fwd > 0.0f ? fwd * 1.45f : 0.0f) + 30.0f + span_pad) continue;
+        float cd2 = vx * vx + vz * vz;
+        if (n_vis_pr < 320) {
+            int ins = n_vis_pr++;
+            while (ins > 0 && cd2 < vis_pr[ins - 1].cd2) {
+                vis_pr[ins] = vis_pr[ins - 1];
+                ins--;
+            }
+            vis_pr[ins].idx = (int16_t)i;
+            vis_pr[ins].cd2 = cd2;
+            vis_pr[ins].pd2 = d2;
+        }
+    }
+    /* Foliage-only budget: NEVER hide buildings, walls, gates, bridges or POIs behind nearby trees/bushes!
+     * Distant trees (>36m) draw as 1-sprite Krivanek 4-angle impostors, so we can show far denser forests! */
+    int max_foliage = (dd == 0) ? 44 : (dd == 1 ? 76 : 124);
+    int drawn_foliage = 0;
+
+    /* Greene & Kass-inspired 32x18 Coarse Screen-Space Occluder Grid (2.3 KB in SRAM!):
+     * vis_pr[] is already sorted front-to-back, so solid foreground buildings stamp their conservative
+     * inner wall core and reject completely hidden props behind them BEFORE e3d_draw() touches pixels! */
+    enum { OCC_W = 32, OCC_H = 18 };
+    float occ_z[OCC_W * OCC_H];
+    for (int oi = 0; oi < OCC_W * OCC_H; oi++) occ_z[oi] = 1e9f;
+    float occ_sx = (float)OCC_W / (float)(g->fb_w > 0 ? g->fb_w : 1024);
+    float occ_sy = (float)OCC_H / (float)(g->fb_h > 0 ? g->fb_h : 600);
+    bool occ_enabled = (g->zone == ZONE_ISLAND && !g->is_underground && g->rocket_cam_mode == 0 && !g->sailing);
+
     for (int vi = 0; vi < n_vis_pr; vi++) {
         int i = vis_pr[vi].idx;
         float d2 = vis_pr[vi].pd2;
         sp_prop_t *p = &g->props[i];
+        bool is_fol = (p->kind == PROP_TREE || p->kind == PROP_PINE || p->kind == PROP_PALM ||
+                       p->kind == PROP_CHERRY_TREE || p->kind == PROP_WILLOW_TREE ||
+                       p->kind == PROP_BUSH || p->kind == PROP_ROCK);
+        if (is_fol) {
+            if (drawn_foliage >= max_foliage) continue;
+            drawn_foliage++;
+        }
+
+        /* Conservative Coarse Occluder Test (outer AABB at nearest depth vs stamped foreground wall cores) */
+        if (occ_enabled && d2 > 9.0f * 9.0f &&
+            p->kind != PROP_CW_WALL_ARC && p->kind != PROP_BRIDGE && p->kind != PROP_CASTLE_WALL &&
+            p->kind != PROP_TREE_APT && p->kind != PROP_PORTAL && p->kind != PROP_ROCKET &&
+            p->kind != PROP_SP_CLOCK_TOWER && p->kind != PROP_CASTLE_KEEP) {
+            float r_out = (p->radius > 0.5f ? p->radius : 1.2f) + 1.8f;
+            float h_out = is_fol ? 6.8f : ((p->kind == PROP_TOWNHOME || p->kind == PROP_INN_EXT || p->kind == PROP_GUILD_HALL) ? 10.5f : 7.5f);
+            float ox0, oy0, od0, ox1, oy1, od1, ox2, oy2, od2, ox3, oy3, od3;
+            bool p0 = e3d_project_world(g->e3d, p->x - crx * r_out, p->y,         p->z - crz * r_out, &ox0, &oy0, &od0);
+            bool p1 = e3d_project_world(g->e3d, p->x + crx * r_out, p->y,         p->z + crz * r_out, &ox1, &oy1, &od1);
+            bool p2 = e3d_project_world(g->e3d, p->x - crx * r_out, p->y + h_out, p->z - crz * r_out, &ox2, &oy2, &od2);
+            bool p3 = e3d_project_world(g->e3d, p->x + crx * r_out, p->y + h_out, p->z + crz * r_out, &ox3, &oy3, &od3);
+            if (p0 && p1 && p2 && p3) {
+                float minx = ox0; if (ox1 < minx) minx = ox1; if (ox2 < minx) minx = ox2; if (ox3 < minx) minx = ox3;
+                float maxx = ox0; if (ox1 > maxx) maxx = ox1; if (ox2 > maxx) maxx = ox2; if (ox3 > maxx) maxx = ox3;
+                float miny = oy0; if (oy1 < miny) miny = oy1; if (oy2 < miny) miny = oy2; if (oy3 < miny) miny = oy3;
+                float maxy = oy0; if (oy1 > maxy) maxy = oy1; if (oy2 > maxy) maxy = oy2; if (oy3 > maxy) maxy = oy3;
+                float z_near = od0; if (od1 < z_near) z_near = od1; if (od2 < z_near) z_near = od2; if (od3 < z_near) z_near = od3;
+                z_near -= r_out + 1.2f;
+                int cx0 = (int)floorf(minx * occ_sx), cx1 = (int)floorf(maxx * occ_sx);
+                int cy0 = (int)floorf(miny * occ_sy), cy1 = (int)floorf(maxy * occ_sy);
+                if (cx0 < 0) cx0 = 0; if (cx1 >= OCC_W) cx1 = OCC_W - 1;
+                if (cy0 < 0) cy0 = 0; if (cy1 >= OCC_H) cy1 = OCC_H - 1;
+                if (cx0 <= cx1 && cy0 <= cy1) {
+                    bool hidden = true;
+                    for (int cy = cy0; cy <= cy1 && hidden; cy++) {
+                        const float *row = &occ_z[cy * OCC_W];
+                        for (int cx = cx0; cx <= cx1; cx++) {
+                            if (row[cx] >= z_near) { hidden = false; break; }
+                        }
+                    }
+                    if (hidden) continue; /* 100% occluded behind closer foreground buildings! */
+                }
+            }
+        }
+
+        /* RiLoD / Krivanek 4-Angle Distant Clockwork Skyline Impostors (72m..240m -> 1 billboard call!) */
+        if (d2 > 72.0f * 72.0f) {
+            int sky_id = -1;
+            if (p->kind == PROP_SP_CLOCK_TOWER)                 sky_id = 0;
+            else if (p->kind == PROP_CASTLE_KEEP && p->variant == 1) sky_id = 1;
+            else if (p->kind == PROP_GUILD_HALL  && p->variant == 1) sky_id = 2;
+            else if (p->kind == PROP_SP_BOILER_TANK)            sky_id = 3;
+            else if (p->kind == PROP_ROCKET && g->rocket_state == 0) sky_id = 4;
+            if (sky_id >= 0 && g_sky_imp[sky_id][0].pixels) {
+                float rel = atan2f(cam_z - p->z, cam_x - p->x) * (180.0f / 3.1415926f) - p->yaw;
+                int q = ((int)floorf((rel + 45.0f) / 90.0f)) & 3;
+                /* e3d_draw_billboard anchors BOTTOM edge at wy -> pass exact sprite base (cy - wh*0.5)! */
+                float base_y = p->y + (g_sky_imp_cy[sky_id] - g_sky_imp_wh[sky_id] * 0.5f);
+                e3d_draw_billboard(g->e3d, p->x, base_y, p->z,
+                                   g_sky_imp_wh[sky_id], &g_sky_imp[sky_id][q], false, 0);
+                continue;
+            }
+        }
+        /* Mid-Distance 4-Angle Baked Town-House Impostors (> 46m -> 1 crisp 56x56 sprite instead of 90+ tris!) */
+        if (d2 > 46.0f * 46.0f) {
+            int hid = -1;
+            if (p->variant == 1) {
+                if (p->kind == PROP_COTTAGE)            hid = 0;
+                else if (p->kind == PROP_TOWNHOME)      hid = 1;
+                else if (p->kind == PROP_HOUSE_COASTAL) hid = 2;
+                else if (p->kind == PROP_HOUSE_CHALET)  hid = 3;
+                else if (p->kind == PROP_INN_EXT)       hid = 4;
+                else if (p->kind == PROP_GEN_SHOP)      hid = 5;
+                else if (p->kind == PROP_COFFEE_SHOP)   hid = 6;
+                else if (p->kind == PROP_FORGE)         hid = 7;
+            } else if (p->variant == 0 && p->kind == PROP_COTTAGE) {
+                hid = 8;
+            } else if (p->variant == 3) {
+                if (p->kind == PROP_COTTAGE)            hid = 9;
+                else if (p->kind == PROP_INN_EXT)       hid = 10;
+                else if (p->kind == PROP_TOWNHOME)      hid = 11;
+            }
+            if (hid >= 0 && g_house_imp[hid][0].pixels) {
+                float rel = atan2f(cam_z - p->z, cam_x - p->x) * (180.0f / 3.1415926f) - p->yaw;
+                int q = ((int)floorf((rel + 45.0f) / 90.0f)) & 3;
+                float base_y = p->y + (g_house_imp_cy[hid] - g_house_imp_wh[hid] * 0.5f);
+                e3d_draw_billboard(g->e3d, p->x, base_y, p->z,
+                                   g_house_imp_wh[hid], &g_house_imp[hid][q], false, 0);
+                continue;
+            }
+        }
 
         /* Dynamic prop halos are now pre-sorted closest-first above so nearby lamps always illuminate first! */
 
@@ -2015,15 +2741,38 @@ static void render_3d_scene(sp_game_t *g) {
         float bob = 0.0f;
         float yaw = p->yaw;
         int32_t col = -1;
+        /* Deterministic per-tree procedural variant (0..3) + Krivanek 4-angle baked impostor (> 36m)! */
+        uint32_t fol_hv = (uint32_t)((int)(p->x * 13.0f) * 73856093 ^ (int)(p->z * 17.0f) * 19349663);
+        int tv = (int)(fol_hv & (SP_TREE_VARIANTS - 1));
+        int imp_sp = -1;
+        if (d2 > 36.0f * 36.0f) {
+            if (p->kind == PROP_TREE)             imp_sp = 0;
+            else if (p->kind == PROP_PINE)        imp_sp = 1;
+            else if (p->kind == PROP_PALM)        imp_sp = 2;
+            else if (p->kind == PROP_CHERRY_TREE) imp_sp = 3;
+            else if (p->kind == PROP_WILLOW_TREE) imp_sp = 4;
+        }
+        if (imp_sp >= 0 && g_tree_imp[imp_sp][0].pixels) {
+            float sy_imp = 0.86f + (float)((fol_hv >> 5) & 31u) * (0.28f / 31.0f);
+            float rel = atan2f(cam_z - p->z, cam_x - p->x) * (180.0f / 3.1415926f) - p->yaw;
+            int q = ((int)floorf((rel + 45.0f) / 90.0f)) & 3;
+            bool flip_x = ((fol_hv >> 15) & 1u) != 0;
+            /* e3d_draw_billboard anchors BOTTOM edge at wy -> pass exact sprite base (cy - wh*0.5)! */
+            float base_y = p->y + (g_tree_imp_cy[imp_sp] - g_tree_imp_wh[imp_sp] * 0.5f) * sy_imp;
+            e3d_draw_billboard(g->e3d, p->x, base_y, p->z,
+                               g_tree_imp_wh[imp_sp] * sy_imp, &g_tree_imp[imp_sp][q], flip_x, 0);
+            continue;
+        }
+        bool far_tree = (d2 > 40.0f * 40.0f);
         switch (p->kind) {
-            case PROP_TREE:           pm = g_mesh.tree; break;
-            case PROP_PINE:           pm = g_mesh.pine; break;
-            case PROP_PALM:           pm = g_mesh.palm; break;
-            case PROP_CHERRY_TREE:    pm = g_mesh.cherry_tree; break;
-            case PROP_WILLOW_TREE:    pm = g_mesh.willow_tree; break;
+            case PROP_TREE:           pm = far_tree ? g_mesh.tree_lod        : g_mesh.tree[tv]; break;
+            case PROP_PINE:           pm = far_tree ? g_mesh.pine_lod        : g_mesh.pine[tv]; break;
+            case PROP_PALM:           pm = far_tree ? g_mesh.palm_lod        : g_mesh.palm[tv]; break;
+            case PROP_CHERRY_TREE:    pm = far_tree ? g_mesh.cherry_tree_lod : g_mesh.cherry_tree[tv]; break;
+            case PROP_WILLOW_TREE:    pm = far_tree ? g_mesh.willow_tree_lod : g_mesh.willow_tree[tv]; break;
             case PROP_BUSH:
                 if (p->hit_flash > 0 && --p->hit_flash == 0) p->variant = 1; /* Berries regrow! */
-                pm = (p->variant == 1) ? g_mesh.bush_berries : g_mesh.bush;
+                pm = (d2 > 28.0f * 28.0f) ? g_mesh.bush_lod : ((p->variant == 1) ? g_mesh.bush_berries[tv] : g_mesh.bush[tv]);
                 break;
             case PROP_HERB:
                 if (p->hit_flash > 0 && --p->hit_flash == 0) p->variant = 1; /* Herbs regrow! */
@@ -2068,6 +2817,14 @@ static void render_3d_scene(sp_game_t *g) {
             case PROP_QUEST_BOARD:    pm = g_mesh.quest_board; break;
             case PROP_WEAPON_RACK:    pm = g_mesh.weapon_rack; break;
             case PROP_RUG:            pm = g_mesh.rug; break;
+            case PROP_GIANT_CARROT:   pm = g_mesh.giant_carrot; break;
+            case PROP_STANDING_STONE: pm = g_mesh.standing_stone; break;
+            case PROP_AMBUSH_CART:    pm = g_mesh.ambush_cart; break;
+            case PROP_LEAF_PUZZLE:    pm = g_mesh.leaf_puzzle; bob = 0.05f * sinf(g->sim_time * 2.4f + i); break;
+            case PROP_HACK_NODE:      pm = g_mesh.hack_node; break;
+            case PROP_WASP_HIVE:      pm = g_mesh.wasp_hive; break;
+            case PROP_LAMIA_NEST:     pm = g_mesh.lamia_nest; break;
+            case PROP_CW_WALL_ARC:    pm = g_mesh.cw_wall_arc[p->variant < 3 ? p->variant : 0]; break;
             case PROP_ARCH:           pm = g_mesh.arch; break;
             case PROP_PORTAL:         pm = g_mesh.portal; break;
             case PROP_ANIMAL_CAT:     pm = g_mesh.animal_cat;     bob = 0.04f * fabsf(sinf(g->sim_time * 2.4f + i)); yaw += 14.0f * sinf(g->sim_time * 0.7f + i); break;
@@ -2260,8 +3017,14 @@ static void render_3d_scene(sp_game_t *g) {
             }
         }
         float sx = 1.0f, sy = 1.0f, sz = 1.0f;
-        /* Subtle deterministic scale + rotational variety for trees, bushes & boulders (0 extra RAM!) */
-        if (p->kind == PROP_TREE || p->kind == PROP_PINE || p->kind == PROP_PALM ||
+        /* Stretched single-mesh Continuous Curtain Walls (variant >= 2) & Single Arched '^' Bridges (radius > 3.5m)! */
+        if (p->kind == PROP_CASTLE_WALL && p->variant >= 2) {
+            sx = (float)p->variant * 0.5f;
+        } else if (p->kind == PROP_BRIDGE && p->radius > 3.5f) {
+            sx = p->radius / 3.05f;
+            sy = 1.0f + ((p->radius > 20.0f) ? 0.65f : p->radius * 0.032f);
+            sz = 1.15f;
+        } else if (p->kind == PROP_TREE || p->kind == PROP_PINE || p->kind == PROP_PALM ||
             p->kind == PROP_CHERRY_TREE || p->kind == PROP_WILLOW_TREE ||
             p->kind == PROP_BUSH || p->kind == PROP_ROCK) {
             uint32_t hv = (uint32_t)((int)(p->x * 13.0f) * 73856093 ^ (int)(p->z * 17.0f) * 19349663);
@@ -2272,6 +3035,70 @@ static void render_3d_scene(sp_game_t *g) {
         uint32_t pflags = (p->kind == PROP_SPIDER_WEB) ? (E3D_DOUBLE_SIDED | E3D_NO_SHADOW) :
                           (p->kind == PROP_CRYSTAL_LAMP ? (E3D_UNLIT | E3D_NO_SHADOW) : E3D_NO_SHADOW);
         draw_mesh_at(g->e3d, pm, p->x, p->y + bob, p->z, yaw, sx, sy, sz, col, pflags);
+
+        /* Stamp solid foreground building core into the 32x18 Coarse Occluder Grid (strictly conservative!) */
+        if (occ_enabled && pm && d2 < 75.0f * 75.0f) {
+            float r_in = 0.0f, h_in = 0.0f;
+            if (p->kind == PROP_COTTAGE || p->kind == PROP_HOUSE_COASTAL || p->kind == PROP_HOUSE_CHALET) { r_in = 2.0f; h_in = 2.9f; }
+            else if (p->kind == PROP_COFFEE_SHOP || p->kind == PROP_GEN_SHOP || p->kind == PROP_BARN || p->kind == PROP_FORGE) { r_in = 2.4f; h_in = 3.4f; }
+            else if (p->kind == PROP_TOWNHOME) { r_in = 2.2f; h_in = 5.2f; }
+            else if (p->kind == PROP_INN_EXT)  { r_in = 2.8f; h_in = 5.2f; }
+            else if (p->kind == PROP_GUILD_HALL) { r_in = 3.2f; h_in = 4.2f; }
+            else if (p->kind == PROP_CASTLE_KEEP) { r_in = 4.5f; h_in = 6.4f; }
+            else if (p->kind == PROP_SP_CLOCK_TOWER) { r_in = 1.7f; h_in = 9.8f; }
+            else if (p->kind == PROP_SP_BOILER_TANK) { r_in = 1.6f; h_in = 5.4f; }
+            else if (p->kind == PROP_CASTLE_WALL) {
+                /* Stamp oriented curtain-wall span directly into 32x18 occluder grid! */
+                float hl = (p->variant >= 2) ? (3.1f * (float)p->variant * 0.46f) : 2.7f;
+                float wr = p->yaw * (3.1415926f / 180.0f);
+                float wx_d = cosf(wr) * hl, wz_d = sinf(wr) * hl;
+                float sx0, sy0, sd0, sx1, sy1, sd1, sx2, sy2, sd2, sx3, sy3, sd3;
+                bool q0 = e3d_project_world(g->e3d, p->x - wx_d, p->y + 0.35f, p->z - wz_d, &sx0, &sy0, &sd0);
+                bool q1 = e3d_project_world(g->e3d, p->x + wx_d, p->y + 0.35f, p->z + wz_d, &sx1, &sy1, &sd1);
+                bool q2 = e3d_project_world(g->e3d, p->x - wx_d, p->y + 4.20f, p->z - wz_d, &sx2, &sy2, &sd2);
+                bool q3 = e3d_project_world(g->e3d, p->x + wx_d, p->y + 4.20f, p->z + wz_d, &sx3, &sy3, &sd3);
+                if (q0 && q1 && q2 && q3) {
+                    float minx = (sx0 < sx1 ? sx0 : sx1), maxx = (sx0 > sx1 ? sx0 : sx1);
+                    float miny = (sy2 > sy3 ? sy2 : sy3), maxy = (sy0 < sy1 ? sy0 : sy1);
+                    float z_far = sd0; if (sd1 > z_far) z_far = sd1; if (sd2 > z_far) z_far = sd2; if (sd3 > z_far) z_far = sd3;
+                    z_far += 1.4f;
+                    int cx0 = (int)ceilf(minx * occ_sx), cx1 = (int)floorf(maxx * occ_sx) - 1;
+                    int cy0 = (int)ceilf(miny * occ_sy), cy1 = (int)floorf(maxy * occ_sy) - 1;
+                    if (cx0 < 0) cx0 = 0; if (cx1 >= OCC_W) cx1 = OCC_W - 1;
+                    if (cy0 < 0) cy0 = 0; if (cy1 >= OCC_H) cy1 = OCC_H - 1;
+                    for (int cy = cy0; cy <= cy1; cy++) {
+                        float *row = &occ_z[cy * OCC_W];
+                        for (int cx = cx0; cx <= cx1; cx++) {
+                            if (z_far < row[cx]) row[cx] = z_far;
+                        }
+                    }
+                }
+            }
+            if (r_in > 0.0f) {
+                float sx0, sy0, sd0, sx1, sy1, sd1, sx2, sy2, sd2, sx3, sy3, sd3;
+                bool q0 = e3d_project_world(g->e3d, p->x - crx * r_in, p->y + 0.35f, p->z - crz * r_in, &sx0, &sy0, &sd0);
+                bool q1 = e3d_project_world(g->e3d, p->x + crx * r_in, p->y + 0.35f, p->z + crz * r_in, &sx1, &sy1, &sd1);
+                bool q2 = e3d_project_world(g->e3d, p->x - crx * r_in, p->y + h_in,  p->z - crz * r_in, &sx2, &sy2, &sd2);
+                bool q3 = e3d_project_world(g->e3d, p->x + crx * r_in, p->y + h_in,  p->z + crz * r_in, &sx3, &sy3, &sd3);
+                if (q0 && q1 && q2 && q3) {
+                    float minx = (sx0 > sx2 ? sx0 : sx2), maxx = (sx1 < sx3 ? sx1 : sx3);
+                    if (minx > maxx) { float tmp = minx; minx = maxx; maxx = tmp; }
+                    float miny = (sy2 > sy3 ? sy2 : sy3), maxy = (sy0 < sy1 ? sy0 : sy1);
+                    float z_far = sd0; if (sd1 > z_far) z_far = sd1; if (sd2 > z_far) z_far = sd2; if (sd3 > z_far) z_far = sd3;
+                    z_far += r_in + 0.8f;
+                    int cx0 = (int)ceilf(minx * occ_sx), cx1 = (int)floorf(maxx * occ_sx) - 1;
+                    int cy0 = (int)ceilf(miny * occ_sy), cy1 = (int)floorf(maxy * occ_sy) - 1;
+                    if (cx0 < 0) cx0 = 0; if (cx1 >= OCC_W) cx1 = OCC_W - 1;
+                    if (cy0 < 0) cy0 = 0; if (cy1 >= OCC_H) cy1 = OCC_H - 1;
+                    for (int cy = cy0; cy <= cy1; cy++) {
+                        float *row = &occ_z[cy * OCC_W];
+                        for (int cx = cx0; cx <= cx1; cx++) {
+                            if (z_far < row[cx]) row[cx] = z_far;
+                        }
+                    }
+                }
+            }
+        }
 
         /* Lightweight Animated Flames (4-frame crossed vertex sheets swapped every 4 frames!)
          * + Single Camera-Facing Dithered Smoke Puffs (ESP32-P4 Fast Decision Rule!) */
@@ -2339,12 +3166,14 @@ static void render_3d_scene(sp_game_t *g) {
     }
 
     /* Elevated Timber & Rope Suspension Bridges connecting adjacent Silverleaf Giant Tree Apartments! */
-    if (s_ntree_apts >= 2 && g_mesh.tree_bridge) {
+    const int16_t *tree_apts = NULL;
+    int ntree_apts = sp_pgrid_tree_apts(&tree_apts);
+    if (ntree_apts >= 2 && g_mesh.tree_bridge) {
         float bmax_d2 = (big_d[dd] + 10.0f) * (big_d[dd] + 10.0f);
-        for (int ta = 0; ta < s_ntree_apts; ta++) {
-            const sp_prop_t *pa = &g->props[s_tree_apts[ta]];
-            for (int tb = ta + 1; tb < s_ntree_apts; tb++) {
-                const sp_prop_t *pb = &g->props[s_tree_apts[tb]];
+        for (int ta = 0; ta < ntree_apts; ta++) {
+            const sp_prop_t *pa = &g->props[tree_apts[ta]];
+            for (int tb = ta + 1; tb < ntree_apts; tb++) {
+                const sp_prop_t *pb = &g->props[tree_apts[tb]];
                 float bdx = pb->x - pa->x, bdz = pb->z - pa->z;
                 float bd2 = bdx * bdx + bdz * bdz;
                 if (bd2 < 10.5f * 10.5f || bd2 > 28.0f * 28.0f) continue;
@@ -2478,7 +3307,8 @@ static void render_3d_scene(sp_game_t *g) {
                              (n->model_id == 25) ? g_mesh.bunny_girl :
                              (n->model_id < 6)   ? g_mesh.hero_cls[n->model_id] :
                                                    g_mesh.npc_cls[(n->model_id - 6) % 6];
-        draw_mesh_at(g->e3d, nm, n->x, n->y + nbob, n->z, n->yaw, 1.0f, sy, 1.0f, -1, E3D_NO_SHADOW);
+        uint32_t nflg = (n->model_id == 25 || n->model_id == 18 || n->model_id == 19 || n->model_id == 22 || n->model_id == 23) ? (E3D_NO_SHADOW | E3D_DOUBLE_SIDED) : E3D_NO_SHADOW;
+        draw_mesh_at(g->e3d, nm, n->x, n->y + nbob, n->z, n->yaw, 1.0f, sy, 1.0f, -1, nflg);
     }
 
     /* Local Player Avatar (Smooth 4-phase stride & bounce in 3rd-Person; Shoulder-Pivoted FP Weapon in 1st-Person!) */
@@ -2489,7 +3319,7 @@ static void render_3d_scene(sp_game_t *g) {
         const e3d_mesh *pmesh = pick_hero_mesh(pcls, g->atk_anim, g->atk_combo, g->is_moving, g->walk_phase, g->weapon_armed && !using_katana);
         float step_bounce = g->is_moving ? ((g->sprinting ? 0.11f : 0.065f) * fabsf(sinf(g->walk_phase))) : 0.0f;
         float lean = g->is_moving ? (g->sprinting ? -10.0f : (g->sneaking ? -8.0f : -4.0f)) : 0.0f;
-        draw_mesh_rot(g->e3d, pmesh, g->px, g->py + step_bounce, g->pz, g->pyaw, 0.0f, 0.0f, lean, 1.0f, psy, 1.0f, -1, E3D_NO_SHADOW);
+        draw_mesh_rot(g->e3d, pmesh, g->px, g->py + step_bounce, g->pz, g->pyaw, 0.0f, 0.0f, lean, 1.0f, psy, 1.0f, -1, (pcls == CLASS_WITCH) ? (E3D_NO_SHADOW | E3D_DOUBLE_SIDED) : E3D_NO_SHADOW);
         if (using_katana && g->weapon_armed) {
             float prad = g->pyaw * (3.1415926f / 180.0f);
             float pfx = cosf(prad), pfz = sinf(prad);
@@ -2563,7 +3393,7 @@ static void render_3d_scene(sp_game_t *g) {
         } else {
             /* Fighter Greatsword, Curved Katana, Paladin Broadsword, Archmage Staff & Priestess Staff:
              * Tracks Up/Down Look pitch smoothly and sweeps cleanly across the viewport on swing! */
-            bool is_staff = (!using_katana && (pcls == CLASS_ARCHMAGE || pcls == CLASS_PRIEST));
+            bool is_staff = (!using_katana && (pcls == CLASS_ARCHMAGE || pcls == CLASS_PRIEST || pcls == CLASS_WITCH));
             float fwd = 1.04f, rgt = 0.46f, wy_off = -0.68f;
             float roll_ax = is_staff ? 18.0f : 20.0f;
             float pitch_az = is_staff ? -14.0f : -16.0f;
@@ -2739,6 +3569,11 @@ static void render_3d_scene(sp_game_t *g) {
             case EN_GOBLIN:       em = g_mesh.goblin;   ey_bob = 0.06f * fabsf(sinf(g->sim_time * 7.2f + (float)i)); break;
             case EN_FERAL_ZOMBIE: em = g_mesh.feral_zombie; eyaw_add = 7.0f * sinf(g->sim_time * 2.8f + (float)i); break;
             case EN_BIG_BAD:      em = g_mesh.big_bad; ey_bob = 0.22f * sinf(g->sim_time * 2.4f); break;
+            case EN_GIANT_WASP:   em = g_mesh.giant_wasp;   ey_bob = 0.35f + 0.22f * sinf(g->sim_time * 11.0f + (float)i); break;
+            case EN_WOOD_DRYAD:   em = g_mesh.wood_dryad;   ey_bob = 0.14f * sinf(g->sim_time * 2.6f + (float)i); break;
+            case EN_HORNED_BUNNY: em = g_mesh.horned_bunny; ey_bob = 0.28f * fabsf(sinf(g->sim_time * 7.5f + (float)i)); break;
+            case EN_WOLF_KOBOLD:  em = g_mesh.wolf_kobold;  ey_bob = 0.08f * fabsf(sinf(g->sim_time * 6.2f + (float)i)); break;
+            case EN_LAMIA_WILD:   em = e->is_boss ? g_mesh.lamia_boss : g_mesh.lamia_f; eyaw_add = 10.0f * sinf(g->sim_time * 4.4f + (float)i); break;
         }
         if (e->kind >= EN_MERMAN && e->kind <= EN_MERFOLK_BOSS) {
             if (is_lamia) {
@@ -2761,7 +3596,7 @@ static void render_3d_scene(sp_game_t *g) {
         if (!p->active) continue;
         int st = (p->style < CLASS_COUNT) ? (int)p->style : 1;
         if (p->kind == 0) {
-            draw_mesh_at(g->e3d, g_mesh.arrow_3d, p->x, p->y, p->z, p->yaw, 1, 1, 1, -1, E3D_NO_SHADOW);
+            draw_mesh_rot(g->e3d, g_mesh.arrow_3d, p->x, p->y, p->z, p->yaw, 0.0f, 0.0f, p->pitch, 1, 1, 1, -1, E3D_NO_SHADOW);
             if (p->from_player && st == CLASS_RANGER) {
                 e3d_draw_billboard(g->e3d, p->x, p->y, p->z, 0.82f, &g_magic_spr[CLASS_RANGER][mf], false, 0);
             }
@@ -2833,14 +3668,17 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
     sp_game_t *g = &g_game;
     memset(g, 0, sizeof(*g));
+    g->tiles   = (uint8_t *)calloc((size_t)SP_MAX_MAP_W * SP_MAX_MAP_H, sizeof(uint8_t));
+    g->heights = (float *)calloc((size_t)SP_MAX_MAP_W * SP_MAX_MAP_H, sizeof(float));
+    if (!g->tiles || !g->heights) return 1;
 
     papp_disp_info_t dinfo;
     papp_disp_info(&dinfo);
     int disp_w = dinfo.width > 0 ? dinfo.width : 1024;
     int disp_h = dinfo.height > 0 ? dinfo.height : 600;
     papp_surface_t *surf = NULL;
-    g->render_scale = 67;
-    g->active_rscale = 67;
+    g->render_scale = 50;
+    g->active_rscale = 50;
     if (!recreate_display_and_e3d(g, &surf, disp_w, disp_h, false)) return 1;
 
     sp_meshes_init(g->e3d);
@@ -2867,8 +3705,8 @@ int main(int argc, char **argv) {
     g->weather = WEATHER_CLEAR;
     g->weather_timer = 70.0f;
     g->sit_npc_id = -1;
-    g->render_scale = 67;
-    g->active_rscale = 67;
+    g->render_scale = 50;
+    g->active_rscale = 50;
     g->dyn_scale = false; /* Keep resolution steady by default (toggleable in Display Settings; 50% uses 1-cycle 2x SIMD!) */
     g->target_fps = 0;    /* 0 = Uncapped Max FPS (20 / 30 / 60 selectable in Display Settings!) */
     g->motion_hold_t = 0.0f;
@@ -2877,6 +3715,8 @@ int main(int argc, char **argv) {
     g->fog_mode = 2;  /* Mid by default (OFF / Near / Mid / Full in MENU [M]) */
     g->far_lod = true;/* Preloaded Skyrim-style 4x4 Far-LOD color bleed into fog! */
     g->show_fps = true;
+    g->show_party_hud = false; /* Toggled in Settings under Party Info HUD! */
+    g->show_touch_hud = false; /* Toggled in Settings under Touch Controls HUD! */
     g->first_person = true; /* First-Person is the default camera view (toggle anytime via R3 / [V])! */
     g->brightness_lvl = 2; /* 100% default (60/80/100/120/145%) */
     g->audio_vol = 75;     /* Crisp 22kHz RPG SFX enabled by default; BGM toggleable in Settings! */
@@ -2913,14 +3753,16 @@ int main(int argc, char **argv) {
             }
             fclose(lf);
             static const char *city_maps[8] = {
-                "western_archipelago.spmap", "western_archipelago.spmap", "southern_island.spmap",
-                "continent.spmap", "continent.spmap", "continent.spmap", "continent.spmap", "continent.spmap"
+                "0_archipelago_land.spmap", "0_archipelago_sea.spmap", "0_archipelago_sea.spmap",
+                "0_archipelago_land.spmap", "0_archipelago_land.spmap", "0_archipelago_land.spmap",
+                "0_archipelago_land.spmap", "0_archipelago_land.spmap"
             };
-            static const float city_x[8] = { 96.0f, 226.0f, 158.0f, 178.0f, 240.0f, 472.0f, 550.0f, 532.0f };
-            static const float city_z[8] = { 67.5f, 198.0f, 128.0f, 266.0f, 102.0f, 225.0f,  26.0f, 408.0f };
+            static const float city_x[8] = { 724.0f, 632.0f, 520.0f, 724.0f, 530.0f, 1544.0f, 1120.0f, 1152.0f };
+            static const float city_z[8] = { 1228.0f, 712.0f, 1084.0f, 1228.0f, 136.0f, 772.0f, 296.0f, 1148.0f };
             static const char *city_nm[8] = {
-                "AI Island", "Seafoa Village", "Mirehaven", "Ironspire",
-                "Highkeep", "Silverleaf", "Yukimi Onsen", "Khem-Sands"
+                "Round Clockwork City (1:1)", "Port Tortuga (1:1 Sea)", "Vampire & Subway Isle (1:1)",
+                "Round Clockwork City (1:1)", "Highcrest Citadel (1:1)", "Elven Tree Grove (1:1)",
+                "Alpine Hot Springs (1:1)", "Emberhearth Start (1:1)"
             };
             if (strcmp(mode, "new") == 0) {
                 if (lname[0]) snprintf(g->player_name, sizeof(g->player_name), "%.14s", lname);
@@ -2980,6 +3822,7 @@ int main(int argc, char **argv) {
         if (dt > 0.16f)  dt = 0.16f; /* Real wall-clock pacing down to 6.25 FPS -> zero slow-mo speed shifts! */
         g->sim_time += dt;
         g->anim_frame++;
+        if (g->door_cd > 0.0f) { g->door_cd -= dt; if (g->door_cd < 0.0f) g->door_cd = 0.0f; }
 
         fps_frames++;
         if (frame_start_us - fps_t0 >= 500000ULL) {
@@ -3103,8 +3946,8 @@ int main(int argc, char **argv) {
         bool ui_consumed = false;
         if (t_down || t_press) {
             ui_consumed = sp_ui_handle_touch(g, pt[0].x, pt[0].y, t_press, t_down);
-            /* Check HUD Unified Action & Jump buttons directly when in gameplay */
-            if (!ui_consumed && t_press && g->ui_mode == UI_NONE) {
+            /* Check HUD Unified Action & Jump buttons directly when Touch Controls are ON */
+            if (!ui_consumed && t_press && g->ui_mode == UI_NONE && g->show_touch_hud) {
                 int bw = (g->fb_w >= 800) ? 94 : 72;
                 int bh = (g->fb_w >= 800) ? 44 : 34;
                 int ax0 = g->fb_w - bw - 14, ay0 = g->fb_h - bh - 14;
@@ -3406,6 +4249,7 @@ int main(int argc, char **argv) {
         sp_train_update(g, dt);
     sp_rocket_update(g, dt);
         sp_cmap_check_region_edges(g, dt);
+        sp_world_stream_chunks(g);
         sp_net_tick(g, dt);
         sp_audio_tick(g); /* Pre-render audio pump -> ring topped up to ~350ms before raster! */
 
@@ -3449,6 +4293,8 @@ int main(int argc, char **argv) {
     sp_net_shutdown(g);
     sp_world_free_meshes(g);
     sp_meshes_free();
+    free(g->tiles); g->tiles = NULL;
+    free(g->heights); g->heights = NULL;
     e3d_destroy(g->e3d);
     papp_disp_surface_destroy(surf);
     return 0;

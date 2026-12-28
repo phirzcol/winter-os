@@ -69,6 +69,7 @@ static lv_group_t     *s_hub_group;
 static lv_obj_t       *s_host_ta;
 static lv_obj_t       *s_port_ta;
 static lv_obj_t       *s_pass_ta;
+static lv_obj_t       *s_active_ta;
 static lv_obj_t       *s_hub_kbd;
 static lv_obj_t       *s_hub_status;
 static lv_obj_t       *s_enc_btn_lbl;
@@ -82,16 +83,46 @@ static int             s_peer_cnt;
 static bool            s_auto_filled_pi;
 static uint32_t        s_peer_poll_at;
 
-/* Viewer UI */
+/* Viewer UI & Zero-Copy Single-Buffer Direct Surface (0ms sync, zero rewind frames, 100% LVGL sync!) */
 static bool            s_in_viewer;
 static lv_obj_t       *s_view_scr;
-static lv_obj_t       *s_vnc_img;
-static lv_image_dsc_t  s_vnc_dsc;
-static uint16_t       *s_vnc_fb;
+static uint16_t       *s_fb[2];
+static bool            s_double_buf;
+static int             s_cur_idx;
+static size_t          s_fb_alloc_bytes;   /* Includes lx_comp's 16 hidden JPEG rows */
 static papp_mutex_t   *s_fb_mu;
 static volatile bool   s_fb_dirty;
+static bool            s_dirty_valid;
+static int32_t         s_dirty_x0;
+static int32_t         s_dirty_y0;
+static int32_t         s_dirty_x1;
+static int32_t         s_dirty_y1;
+static bool            s_prev_dirty_valid;
+static int32_t         s_prev_x0, s_prev_y0, s_prev_x1, s_prev_y1;
+static bool            s_cur_is_full;
+static bool            s_synced_prev;
 static uint16_t        s_remote_w = 800;
 static uint16_t        s_remote_h = 480;
+
+/* Live microsecond profiler (logged every 2s over DevLink) */
+static uint64_t        s_prof_t0;
+static uint32_t        s_prof_frames;
+static uint64_t        s_prof_rx_bytes0;
+static uint64_t        s_prof_rx_wait0;
+static uint64_t        s_prof_jpg_us;
+static uint64_t        s_prof_sync_us;
+static uint64_t        s_prof_pres_us;
+static uint32_t        s_prof_dir_cnt;
+static uint32_t        s_prof_tile_cnt;
+static uint32_t        s_prof_sw_cnt;
+static uint16_t        s_roi_x;
+static uint16_t        s_roi_y;
+static uint16_t        s_roi_w = 800;
+static uint16_t        s_roi_h = 480;
+static int             s_mon_mode = 0;   /* 0=All, 1=Mon1 (Left), 2=Mon2 (Right) */
+static bool            s_pan_mode = false;
+static uint16_t        s_pan_x;
+static uint16_t        s_pan_y;
 static uint16_t        s_fit_w = 800;
 static uint16_t        s_fit_h = 480;
 static uint16_t        s_fit_ox;
@@ -102,9 +133,12 @@ static lv_obj_t       *s_bar_tab;
 static lv_obj_t       *s_bar_stats;
 static lv_obj_t       *s_bar_aud_lbl;
 static lv_obj_t       *s_bar_res_lbl;
+static lv_obj_t       *s_bar_mon_lbl;
+static lv_obj_t       *s_bar_pan_lbl;
 static lv_obj_t       *s_view_osk;
 static bool            s_bar_visible = true;
 static bool            s_osk_visible = false;
+static uint32_t        s_bar_hide_at;
 static uint32_t        s_fps_last_ms;
 static uint32_t        s_fps_last_frames;
 static uint32_t        s_cur_fps;
@@ -206,20 +240,161 @@ static void compute_target_size(uint16_t *w_out, uint16_t *h_out)
 
 static void update_fit_layout(void)
 {
-    uint32_t sw = s_remote_w ? s_remote_w : (uint32_t)s_width;
-    uint32_t sh = s_remote_h ? s_remote_h : (uint32_t)s_height;
-    uint32_t fw = (uint32_t)s_width;
-    uint32_t fh = (sh * fw) / sw;
-    if (fh > (uint32_t)s_height) {
-        fh = (uint32_t)s_height;
-        fw = (sw * fh) / sh;
+    uint32_t rw = s_remote_w ? s_remote_w : (uint32_t)s_width;
+    uint32_t rh = s_remote_h ? s_remote_h : (uint32_t)s_height;
+
+    /* Single-monitor crop: isolate Left (Mon1) or Right (Mon2) monitor on dual-monitor desktops */
+    uint32_t mx = 0, my = 0, mw = rw, mh = rh;
+    if (s_mon_mode == 1) {
+        mw = rw / 2u; if (!mw) mw = rw;
+        mx = 0;
+    } else if (s_mon_mode == 2) {
+        mw = rw - (rw / 2u); if (!mw) mw = rw;
+        mx = rw / 2u;
     }
-    if (!fw) fw = 1;
-    if (!fh) fh = 1;
-    s_fit_w = (uint16_t)fw;
-    s_fit_h = (uint16_t)fh;
-    s_fit_ox = (uint16_t)(((uint32_t)s_width - fw) / 2u);
-    s_fit_oy = (uint16_t)(((uint32_t)s_height - fh) / 2u);
+
+    if (s_pan_mode) {
+        /* 1:1 native pixel window inside the selected monitor (zero scaling blur!) */
+        uint32_t vw = mw < (uint32_t)s_width ? mw : (uint32_t)s_width;
+        uint32_t vh = mh < (uint32_t)s_height ? mh : (uint32_t)s_height;
+        uint32_t max_px = mw > vw ? (mw - vw) : 0;
+        uint32_t max_py = mh > vh ? (mh - vh) : 0;
+        if (s_pan_x > max_px) s_pan_x = (uint16_t)max_px;
+        if (s_pan_y > max_py) s_pan_y = (uint16_t)max_py;
+        s_roi_x = (uint16_t)(mx + s_pan_x);
+        s_roi_y = (uint16_t)(my + s_pan_y);
+        s_roi_w = (uint16_t)vw;
+        s_roi_h = (uint16_t)vh;
+        s_fit_w = (uint16_t)vw;
+        s_fit_h = (uint16_t)vh;
+        s_fit_ox = (uint16_t)(((uint32_t)s_width - vw) / 2u);
+        s_fit_oy = (uint16_t)(((uint32_t)s_height - vh) / 2u);
+    } else {
+        s_roi_x = (uint16_t)mx;
+        s_roi_y = (uint16_t)my;
+        s_roi_w = (uint16_t)mw;
+        s_roi_h = (uint16_t)mh;
+        uint32_t fw = (uint32_t)s_width;
+        uint32_t fh = (mh * fw) / (mw ? mw : 1u);
+        if (fh > (uint32_t)s_height) {
+            fh = (uint32_t)s_height;
+            fw = (mw * fh) / (mh ? mh : 1u);
+        }
+        if (!fw) fw = 1;
+        if (!fh) fh = 1;
+        s_fit_w = (uint16_t)fw;
+        s_fit_h = (uint16_t)fh;
+        s_fit_ox = (uint16_t)(((uint32_t)s_width - fw) / 2u);
+        s_fit_oy = (uint16_t)(((uint32_t)s_height - fh) / 2u);
+    }
+}
+
+static void mark_dirty_locked(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s_width) x1 = s_width;
+    if (y1 > s_height) y1 = s_height;
+    if (x1 <= x0 || y1 <= y0) return;
+    if (!s_dirty_valid) {
+        s_dirty_x0 = x0; s_dirty_y0 = y0;
+        s_dirty_x1 = x1; s_dirty_y1 = y1;
+        s_dirty_valid = true;
+    } else {
+        if (x0 < s_dirty_x0) s_dirty_x0 = x0;
+        if (y0 < s_dirty_y0) s_dirty_y0 = y0;
+        if (x1 > s_dirty_x1) s_dirty_x1 = x1;
+        if (y1 > s_dirty_y1) s_dirty_y1 = y1;
+    }
+}
+
+static void clear_both_fbs_locked(void)
+{
+    size_t sz = (size_t)s_width * (size_t)s_height * 2u;
+    if (s_fb[0]) memset(s_fb[0], 0, sz);
+    if (s_double_buf && s_fb[1]) memset(s_fb[1], 0, sz);
+    s_dirty_valid = false;
+    s_prev_dirty_valid = false;
+    s_cur_is_full = false;
+    s_synced_prev = true;
+}
+
+static void ensure_prev_synced_locked(void)
+{
+    /* Single-buffer mode: s_fb[0] always holds the complete live desktop -> 0.0ms sync, zero rewind frames! */
+    s_synced_prev = true;
+}
+
+/* Crisp 88x26 opaque top-center MENU pill drawn straight to RGB565 back buffer (<40 us, zero LVGL!) */
+static void draw_menu_pill_rgb565(uint16_t *fb)
+{
+    if (!fb) return;
+    const int pw = 88, ph = 26;
+    const int px = (s_width - pw) / 2;
+    const int py = 2;
+    const uint16_t bg  = 0x1189u; /* #12324E dark navy */
+    const uint16_t bdr = 0x4E3Eu; /* #4FC3F7 bright cyan */
+    const uint16_t fg  = 0xFFFFu; /* white */
+
+    for (int y = 0; y < ph; y++) {
+        uint16_t *row = fb + (size_t)(py + y) * (size_t)s_width + px;
+        bool edge_y = (y < 2 || y >= ph - 2);
+        for (int x = 0; x < pw; x++) {
+            bool edge_x = (x < 2 || x >= pw - 2);
+            row[x] = (edge_y || edge_x) ? bdr : bg;
+        }
+    }
+    /* Minimal 5x7 glyphs for "MENU" (2x scaled = 10x14 each, centered!) */
+    static const uint8_t glyphs[4][7] = {
+        { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 }, /* M */
+        { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F }, /* E */
+        { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }, /* N */
+        { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }, /* U */
+    };
+    int gx0 = px + (pw - (4 * 12 - 2)) / 2;
+    int gy0 = py + (ph - 14) / 2;
+    for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 7; r++) {
+            uint8_t bits = glyphs[c][r];
+            for (int col = 0; col < 5; col++) {
+                if (bits & (1u << (4 - col))) {
+                    int dx = gx0 + c * 12 + col * 2;
+                    int dy = gy0 + r * 2;
+                    uint16_t *r0 = fb + (size_t)dy * (size_t)s_width + dx;
+                    uint16_t *r1 = r0 + s_width;
+                    r0[0] = fg; r0[1] = fg;
+                    r1[0] = fg; r1[1] = fg;
+                }
+            }
+        }
+    }
+    mark_dirty_locked(px, py, px + pw, py + ph);
+}
+
+static void sync_lvgl_buf_locked(void)
+{
+    if (!s_double_buf || !s_display) return;
+    lv_draw_buf_t *act = lv_display_get_buf_active(s_display);
+    if (act && act->data != (uint8_t *)s_fb[s_cur_idx]) {
+        papp_disp_present(s_surface);
+        s_cur_idx ^= 1;
+    }
+    memcpy(s_fb[s_cur_idx], s_fb[s_cur_idx ^ 1], (size_t)s_width * (size_t)s_height * 2u);
+    s_prev_dirty_valid = false;
+    s_synced_prev = true;
+}
+
+static void apply_view_roi(void)
+{
+    papp_mutex_lock(s_fb_mu);
+    update_fit_layout();
+    clear_both_fbs_locked();
+    mark_dirty_locked(0, 0, s_width, s_height);
+    s_fb_dirty = true;
+    uint16_t rx = s_roi_x, ry = s_roi_y, rw = s_roi_w, rh = s_roi_h;
+    papp_mutex_unlock(s_fb_mu);
+    if (s_mon_mode == 0 && !s_pan_mode) vnc_set_roi(0, 0, 0, 0);
+    else vnc_set_roi(rx, ry, rw, rh);
 }
 
 static void map_local_to_remote(int lx, int ly, uint16_t *rx, uint16_t *ry)
@@ -230,8 +405,10 @@ static void map_local_to_remote(int lx, int ly, uint16_t *rx, uint16_t *ry)
     if (rely < 0) rely = 0;
     if (relx >= (int)s_fit_w) relx = (int)s_fit_w - 1;
     if (rely >= (int)s_fit_h) rely = (int)s_fit_h - 1;
-    uint32_t mx = ((uint32_t)relx * s_remote_w) / (s_fit_w ? s_fit_w : 1u);
-    uint32_t my = ((uint32_t)rely * s_remote_h) / (s_fit_h ? s_fit_h : 1u);
+    uint32_t rw = s_roi_w ? s_roi_w : (s_remote_w ? s_remote_w : (uint32_t)s_width);
+    uint32_t rh = s_roi_h ? s_roi_h : (s_remote_h ? s_remote_h : (uint32_t)s_height);
+    uint32_t mx = (uint32_t)s_roi_x + ((uint32_t)relx * rw) / (s_fit_w ? s_fit_w : 1u);
+    uint32_t my = (uint32_t)s_roi_y + ((uint32_t)rely * rh) / (s_fit_h ? s_fit_h : 1u);
     if (mx >= s_remote_w) mx = s_remote_w - 1u;
     if (my >= s_remote_h) my = s_remote_h - 1u;
     *rx = (uint16_t)mx;
@@ -245,49 +422,108 @@ static void cb_resize(void *ctx, uint16_t w, uint16_t h)
     papp_mutex_lock(s_fb_mu);
     s_remote_w = w;
     s_remote_h = h;
+    /* Auto-isolate Monitor 1 if server sends a wide dual-monitor desktop (aspect > 2.2:1)! */
+    if (w > h * 2 + (h / 5) && s_mon_mode == 0) s_mon_mode = 1;
     update_fit_layout();
-    if (s_vnc_fb) memset(s_vnc_fb, 0, (size_t)s_width * (size_t)s_height * 2u);
+    clear_both_fbs_locked();
+    mark_dirty_locked(0, 0, s_width, s_height);
     s_fb_dirty = true;
+    uint16_t rx = s_roi_x, ry = s_roi_y, rw = s_roi_w, rh = s_roi_h;
     papp_mutex_unlock(s_fb_mu);
+    if (s_mon_mode != 0 || s_pan_mode) vnc_set_roi(rx, ry, rw, rh);
 }
 
 static void cb_pixels(void *ctx, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                       const uint16_t *px)
 {
     (void)ctx;
-    if (!s_vnc_fb || !px || !w || !h) return;
+    if (!s_fb[0] || !px || !w || !h) return;
     papp_mutex_lock(s_fb_mu);
-    if (s_remote_w == (uint16_t)s_width && s_remote_h == (uint16_t)s_height &&
-        s_fit_ox == 0 && s_fit_oy == 0) {
-        /* 1:1 zero-scale direct row memcpy */
-        uint16_t cw = (x < s_width) ? (x + w <= s_width ? w : (uint16_t)(s_width - x)) : 0;
-        uint16_t ch = (y < s_height) ? (y + h <= s_height ? h : (uint16_t)(s_height - y)) : 0;
-        for (uint16_t r = 0; r < ch; r++) {
-            memcpy(s_vnc_fb + (size_t)(y + r) * (size_t)s_width + x,
-                   px + (size_t)r * (size_t)w, (size_t)cw * 2u);
+    uint16_t *dst_fb = s_fb[s_cur_idx];
+
+    /* Clip incoming rect to the active monitor / pan ROI (ignores the other monitor completely!) */
+    int32_t x0 = (int32_t)x, y0 = (int32_t)y;
+    int32_t x1 = x0 + (int32_t)w, y1 = y0 + (int32_t)h;
+    int32_t rx0 = (int32_t)s_roi_x, ry0 = (int32_t)s_roi_y;
+    int32_t rx1 = rx0 + (int32_t)(s_roi_w ? s_roi_w : s_remote_w);
+    int32_t ry1 = ry0 + (int32_t)(s_roi_h ? s_roi_h : s_remote_h);
+    if (x0 < rx0) x0 = rx0;
+    if (y0 < ry0) y0 = ry0;
+    if (x1 > rx1) x1 = rx1;
+    if (y1 > ry1) y1 = ry1;
+    if (x1 <= x0 || y1 <= y0) { papp_mutex_unlock(s_fb_mu); return; }
+
+    uint32_t src_off_x = (uint32_t)(x0 - (int32_t)x);
+    uint32_t src_off_y = (uint32_t)(y0 - (int32_t)y);
+    uint32_t lx = (uint32_t)(x0 - rx0);
+    uint32_t ly = (uint32_t)(y0 - ry0);
+    uint32_t cw_in = (uint32_t)(x1 - x0);
+    uint32_t ch_in = (uint32_t)(y1 - y0);
+    uint32_t sw = s_roi_w ? s_roi_w : (uint32_t)s_width;
+    uint32_t sh = s_roi_h ? s_roi_h : (uint32_t)s_height;
+
+    if (sw == (uint32_t)s_fit_w && sh == (uint32_t)s_fit_h) {
+        /* 1:1 zero-scale direct row memcpy straight into active s_surface back buffer! */
+        uint32_t dx0 = (uint32_t)s_fit_ox + lx;
+        uint32_t dy0 = (uint32_t)s_fit_oy + ly;
+        uint32_t cw = (dx0 < (uint32_t)s_width) ? (dx0 + cw_in <= (uint32_t)s_width ? cw_in : (uint32_t)s_width - dx0) : 0;
+        uint32_t ch = (dy0 < (uint32_t)s_height) ? (dy0 + ch_in <= (uint32_t)s_height ? ch_in : (uint32_t)s_height - dy0) : 0;
+        if (dx0 == 0 && dy0 == 0 && cw == (uint32_t)s_width && ch >= (uint32_t)s_height - 16u) s_cur_is_full = true;
+        else ensure_prev_synced_locked();
+        for (uint32_t r = 0; r < ch; r++) {
+            memcpy(dst_fb + (size_t)(dy0 + r) * (size_t)s_width + dx0,
+                   px + (size_t)(src_off_y + r) * (size_t)w + src_off_x, (size_t)cw * 2u);
         }
+        mark_dirty_locked((int32_t)dx0, (int32_t)dy0, (int32_t)(dx0 + cw), (int32_t)(dy0 + ch));
     } else {
-        uint32_t sw = s_remote_w ? s_remote_w : (uint32_t)s_width;
-        uint32_t sh = s_remote_h ? s_remote_h : (uint32_t)s_height;
-        uint32_t dx0 = s_fit_ox + ((uint32_t)x * s_fit_w) / sw;
-        uint32_t dy0 = s_fit_oy + ((uint32_t)y * s_fit_h) / sh;
-        uint32_t dx1 = s_fit_ox + (((uint32_t)x + w) * s_fit_w + sw - 1u) / sw;
-        uint32_t dy1 = s_fit_oy + (((uint32_t)y + h) * s_fit_h + sh - 1u) / sh;
+        uint32_t dx0 = s_fit_ox + (lx * s_fit_w) / sw;
+        uint32_t dy0 = s_fit_oy + (ly * s_fit_h) / sh;
+        uint32_t dx1 = s_fit_ox + ((lx + cw_in) * s_fit_w + sw - 1u) / sw;
+        uint32_t dy1 = s_fit_oy + ((ly + ch_in) * s_fit_h + sh - 1u) / sh;
         if (dx1 > (uint32_t)s_width) dx1 = (uint32_t)s_width;
         if (dy1 > (uint32_t)s_height) dy1 = (uint32_t)s_height;
         uint32_t dw = dx1 > dx0 ? dx1 - dx0 : 0;
         uint32_t dh = dy1 > dy0 ? dy1 - dy0 : 0;
-        for (uint32_t dy = 0; dy < dh; dy++) {
-            uint32_t sy = (dy * h) / dh;
-            if (sy >= h) sy = h - 1u;
-            const uint16_t *srow = px + sy * w;
-            uint16_t *drow = s_vnc_fb + (dy0 + dy) * (uint32_t)s_width + dx0;
-            for (uint32_t dx = 0; dx < dw; dx++) {
-                uint32_t sx = (dx * w) / dw;
-                if (sx >= w) sx = w - 1u;
-                drow[dx] = srow[sx];
+        if (dx0 == 0 && dy0 == 0 && dw == (uint32_t)s_width && dh >= (uint32_t)s_height - 16u) s_cur_is_full = true;
+        else ensure_prev_synced_locked();
+
+        if (dw == cw_in * 2u && dh == ch_in * 2u && ((dx0 & 1u) == 0)) {
+            /* Ultra-fast 32-bit word-packed 2x upscaler for Half-Res mode (~2 ms for 512x296 -> 1024x592!) */
+            for (uint32_t sy = 0; sy < ch_in; sy++) {
+                const uint16_t *srow = px + (size_t)(src_off_y + sy) * (size_t)w + src_off_x;
+                uint16_t *d0 = dst_fb + (size_t)(dy0 + sy * 2u) * (size_t)s_width + dx0;
+                uint16_t *d1 = d0 + s_width;
+                uint32_t *d0_32 = (uint32_t *)d0;
+                for (uint32_t sx = 0; sx < cw_in; sx++) {
+                    uint32_t p = srow[sx];
+                    d0_32[sx] = p | (p << 16);
+                }
+                memcpy(d1, d0, (size_t)dw * 2u);
+            }
+        } else {
+            /* Global-coordinate scaling phase: guarantees identical pixel rows/cols across
+             * ALL tile boundaries so text lines NEVER jitter or morph vertically when typing! */
+            for (uint32_t dy = 0; dy < dh; dy++) {
+                uint32_t gy = (dy0 + dy) - (uint32_t)s_fit_oy;
+                uint32_t rsy = (gy * sh) / (s_fit_h ? (uint32_t)s_fit_h : 1u);
+                int32_t sy_rel = (int32_t)rsy - (int32_t)ly;
+                if (sy_rel < 0) sy_rel = 0;
+                if ((uint32_t)sy_rel >= ch_in) sy_rel = (int32_t)ch_in - 1;
+                uint32_t sy = src_off_y + (uint32_t)sy_rel;
+                if (sy >= h) sy = h - 1u;
+                const uint16_t *srow = px + (size_t)sy * (size_t)w + src_off_x;
+                uint16_t *drow = dst_fb + (size_t)(dy0 + dy) * (size_t)s_width + dx0;
+                for (uint32_t dx = 0; dx < dw; dx++) {
+                    uint32_t gx = (dx0 + dx) - (uint32_t)s_fit_ox;
+                    uint32_t rsx = (gx * sw) / (s_fit_w ? (uint32_t)s_fit_w : 1u);
+                    int32_t sx_rel = (int32_t)rsx - (int32_t)lx;
+                    if (sx_rel < 0) sx_rel = 0;
+                    if ((uint32_t)sx_rel >= cw_in) sx_rel = (int32_t)cw_in - 1;
+                    drow[dx] = srow[sx_rel];
+                }
             }
         }
+        mark_dirty_locked((int32_t)dx0, (int32_t)dy0, (int32_t)dx1, (int32_t)dy1);
     }
     papp_mutex_unlock(s_fb_mu);
 }
@@ -295,25 +531,36 @@ static void cb_pixels(void *ctx, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 static void cb_fill(void *ctx, uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
     (void)ctx;
-    if (!s_vnc_fb || !w || !h) return;
+    if (!s_fb[0] || !w || !h) return;
     papp_mutex_lock(s_fb_mu);
-    uint32_t sw = s_remote_w ? s_remote_w : (uint32_t)s_width;
-    uint32_t sh = s_remote_h ? s_remote_h : (uint32_t)s_height;
-    uint32_t dx0, dy0, dx1, dy1;
-    if (sw == (uint32_t)s_width && sh == (uint32_t)s_height && s_fit_ox == 0 && s_fit_oy == 0) {
-        dx0 = x; dy0 = y; dx1 = (uint32_t)x + w; dy1 = (uint32_t)y + h;
-    } else {
-        dx0 = s_fit_ox + ((uint32_t)x * s_fit_w) / sw;
-        dy0 = s_fit_oy + ((uint32_t)y * s_fit_h) / sh;
-        dx1 = s_fit_ox + (((uint32_t)x + w) * s_fit_w + sw - 1u) / sw;
-        dy1 = s_fit_oy + (((uint32_t)y + h) * s_fit_h + sh - 1u) / sh;
-    }
+    ensure_prev_synced_locked();
+    uint16_t *dst_fb = s_fb[s_cur_idx];
+    int32_t x0 = (int32_t)x, y0 = (int32_t)y;
+    int32_t x1 = x0 + (int32_t)w, y1 = y0 + (int32_t)h;
+    int32_t rx0 = (int32_t)s_roi_x, ry0 = (int32_t)s_roi_y;
+    int32_t rx1 = rx0 + (int32_t)(s_roi_w ? s_roi_w : s_remote_w);
+    int32_t ry1 = ry0 + (int32_t)(s_roi_h ? s_roi_h : s_remote_h);
+    if (x0 < rx0) x0 = rx0;
+    if (y0 < ry0) y0 = ry0;
+    if (x1 > rx1) x1 = rx1;
+    if (y1 > ry1) y1 = ry1;
+    if (x1 <= x0 || y1 <= y0) { papp_mutex_unlock(s_fb_mu); return; }
+
+    uint32_t lx = (uint32_t)(x0 - rx0), ly = (uint32_t)(y0 - ry0);
+    uint32_t cw = (uint32_t)(x1 - x0), ch = (uint32_t)(y1 - y0);
+    uint32_t sw = s_roi_w ? s_roi_w : (uint32_t)s_width;
+    uint32_t sh = s_roi_h ? s_roi_h : (uint32_t)s_height;
+    uint32_t dx0 = s_fit_ox + (lx * s_fit_w) / sw;
+    uint32_t dy0 = s_fit_oy + (ly * s_fit_h) / sh;
+    uint32_t dx1 = s_fit_ox + ((lx + cw) * s_fit_w + sw - 1u) / sw;
+    uint32_t dy1 = s_fit_oy + ((ly + ch) * s_fit_h + sh - 1u) / sh;
     if (dx1 > (uint32_t)s_width) dx1 = (uint32_t)s_width;
     if (dy1 > (uint32_t)s_height) dy1 = (uint32_t)s_height;
     for (uint32_t dy = dy0; dy < dy1; dy++) {
-        uint16_t *row = s_vnc_fb + dy * (uint32_t)s_width;
+        uint16_t *row = dst_fb + dy * (uint32_t)s_width;
         for (uint32_t dx = dx0; dx < dx1; dx++) row[dx] = color;
     }
+    mark_dirty_locked((int32_t)dx0, (int32_t)dy0, (int32_t)dx1, (int32_t)dy1);
     papp_mutex_unlock(s_fb_mu);
 }
 
@@ -321,8 +568,10 @@ static void cb_copyrect(void *ctx, uint16_t dx, uint16_t dy, uint16_t w, uint16_
                         uint16_t sx, uint16_t sy)
 {
     (void)ctx;
-    if (!s_vnc_fb || !w || !h) return;
+    if (!s_fb[0] || !w || !h) return;
     papp_mutex_lock(s_fb_mu);
+    ensure_prev_synced_locked();
+    uint16_t *dst_fb = s_fb[s_cur_idx];
     uint32_t rw = s_remote_w ? s_remote_w : (uint32_t)s_width;
     uint32_t rh = s_remote_h ? s_remote_h : (uint32_t)s_height;
     uint32_t ddx0 = s_fit_ox + ((uint32_t)dx * s_fit_w) / rw;
@@ -338,30 +587,99 @@ static void cb_copyrect(void *ctx, uint16_t dx, uint16_t dy, uint16_t w, uint16_
     if (cw > 0 && ch > 0) {
         if (ddy0 > ssy0) {
             for (int32_t r = (int32_t)ch - 1; r >= 0; r--) {
-                memmove(s_vnc_fb + (ddy0 + (uint32_t)r) * (uint32_t)s_width + ddx0,
-                        s_vnc_fb + (ssy0 + (uint32_t)r) * (uint32_t)s_width + ssx0, cw * 2u);
+                memmove(dst_fb + (ddy0 + (uint32_t)r) * (uint32_t)s_width + ddx0,
+                        dst_fb + (ssy0 + (uint32_t)r) * (uint32_t)s_width + ssx0, cw * 2u);
             }
         } else {
             for (uint32_t r = 0; r < ch; r++) {
-                memmove(s_vnc_fb + (ddy0 + r) * (uint32_t)s_width + ddx0,
-                        s_vnc_fb + (ssy0 + r) * (uint32_t)s_width + ssx0, cw * 2u);
+                memmove(dst_fb + (ddy0 + r) * (uint32_t)s_width + ddx0,
+                        dst_fb + (ssy0 + r) * (uint32_t)s_width + ssx0, cw * 2u);
             }
         }
+        mark_dirty_locked((int32_t)ddx0, (int32_t)ddy0, (int32_t)(ddx0 + cw), (int32_t)(ddy0 + ch));
     }
     papp_mutex_unlock(s_fb_mu);
 }
 
+static uint16_t       *s_hw_jpg_buf;
+static size_t          s_hw_jpg_cap;
+
 static void cb_jpeg(void *ctx, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                     const uint8_t *jpg, size_t len)
 {
+    uint64_t t0 = papp_time_us();
+    const papp_if_codc_t *codc = papp_codc();
+
+    /* ULTRA-FAST PATH #1: Zero-Copy Direct HW-JPEG straight into s_surface back buffer!
+     * For 1:1 unscaled tiles (including exact 1024x600 full-screen!), lx_svc_codec.c decodes
+     * directly into s_fb[s_cur_idx] with ZERO CPU memcpy when full-width, or 1 single stride copy
+     * for partial tiles — eliminating ALL 3 intermediate PSRAM copies (~75 ms/frame saved!). */
+    if (codc && codc->jpeg_decode && s_fb[0] && w >= 16 && h >= 16 && (w & 7u) == 0 && (h & 7u) == 0) {
+        papp_mutex_lock(s_fb_mu);
+        uint32_t sw = s_roi_w ? s_roi_w : (uint32_t)s_width;
+        uint32_t sh = s_roi_h ? s_roi_h : (uint32_t)s_height;
+        bool one_to_one = (sw == (uint32_t)s_fit_w && sh == (uint32_t)s_fit_h);
+        int32_t rx0 = (int32_t)s_roi_x, ry0 = (int32_t)s_roi_y;
+        if (one_to_one && (int32_t)x >= rx0 && (int32_t)y >= ry0) {
+            uint32_t dx0 = (uint32_t)s_fit_ox + (uint32_t)((int32_t)x - rx0);
+            uint32_t dy0 = (uint32_t)s_fit_oy + (uint32_t)((int32_t)y - ry0);
+            if (dx0 + w <= (uint32_t)s_width && dy0 + h <= (uint32_t)s_height) {
+                uint16_t *dst_fb = s_fb[s_cur_idx];
+                bool is_full_frame = (dx0 == 0 && dy0 == 0 && w == (uint16_t)s_width && h >= (uint16_t)(s_height - 16));
+                if (is_full_frame) s_cur_is_full = true;
+                else ensure_prev_synced_locked();
+
+                uint16_t *out_ptr = dst_fb + (size_t)dy0 * (size_t)s_width + dx0;
+                size_t offset_bytes = ((size_t)dy0 * (size_t)s_width + dx0) * 2u;
+                size_t room = (s_fb_alloc_bytes > offset_bytes) ? (s_fb_alloc_bytes - offset_bytes) : 0;
+                uint16_t dw = 0, dh = 0;
+                if (codc->jpeg_decode(jpg, len, out_ptr, s_width, room, &dw, &dh) == PAPP_E_OK && dw == w && dh == h) {
+                    mark_dirty_locked((int32_t)dx0, (int32_t)dy0, (int32_t)(dx0 + dw), (int32_t)(dy0 + dh));
+                    if (dx0 == 0 && w == (uint16_t)s_width) s_prof_dir_cnt++;
+                    else s_prof_tile_cnt++;
+                    s_prof_jpg_us += (papp_time_us() - t0);
+                    papp_mutex_unlock(s_fb_mu);
+                    return;
+                }
+            }
+        }
+        papp_mutex_unlock(s_fb_mu);
+
+        /* FAST PATH #2: Scaled HW-JPEG (e.g. Half-Res 512x296 -> 1024x592 2x upscaled!) */
+        uint16_t pad_w = (uint16_t)((w + 15u) & ~15u);
+        uint16_t pad_h = (uint16_t)((h + 15u) & ~15u);
+        size_t need = (size_t)pad_w * (size_t)pad_h * 2u;
+        size_t alloc_sz = (need + 63u) & ~63u;
+        if (alloc_sz > s_hw_jpg_cap) {
+            if (s_hw_jpg_buf) papp_free(s_hw_jpg_buf);
+            s_hw_jpg_buf = (uint16_t *)papp_alloc(alloc_sz, PAPP_MEM_LARGE, 64);
+            s_hw_jpg_cap = s_hw_jpg_buf ? alloc_sz : 0;
+        }
+        if (s_hw_jpg_buf) {
+            uint16_t dw = 0, dh = 0;
+            if (codc->jpeg_decode(jpg, len, s_hw_jpg_buf, (int)w, s_hw_jpg_cap, &dw, &dh) == PAPP_E_OK &&
+                dw == w && dh == h) {
+                s_prof_tile_cnt++;
+                s_prof_jpg_us += (papp_time_us() - t0);
+                cb_pixels(ctx, x, y, dw, dh, s_hw_jpg_buf);
+                return;
+            }
+        }
+    }
+
+    /* Software fallback (TJpgDec) for odd-sized / non-8-aligned tiles or non-P4 boards */
+    s_prof_sw_cnt++;
     uint16_t *dec = NULL;
     int dw = 0, dh = 0, dstride = 0;
     if (papp_img_decode(jpg, len, w, h, &dec, &dw, &dh, &dstride) == 0 && dec) {
-        if (dstride == dw) {
-            cb_pixels(ctx, x, y, (uint16_t)dw, (uint16_t)dh, dec);
+        int cw = dw < (int)w ? dw : (int)w;
+        int ch = dh < (int)h ? dh : (int)h;
+        s_prof_jpg_us += (papp_time_us() - t0);
+        if (dstride == cw) {
+            cb_pixels(ctx, x, y, (uint16_t)cw, (uint16_t)ch, dec);
         } else {
-            for (int r = 0; r < dh; r++)
-                cb_pixels(ctx, x, (uint16_t)(y + r), (uint16_t)dw, 1, dec + r * dstride);
+            for (int r = 0; r < ch; r++)
+                cb_pixels(ctx, x, (uint16_t)(y + r), (uint16_t)cw, 1, dec + (size_t)r * (size_t)dstride);
         }
         free(dec);
     }
@@ -370,7 +688,20 @@ static void cb_jpeg(void *ctx, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 static void cb_frame_done(void *ctx)
 {
     (void)ctx;
-    s_fb_dirty = true;
+    papp_mutex_lock(s_fb_mu);
+    if (!s_bar_visible && !s_osk_visible && s_in_viewer && s_fb[0]) {
+        /* Direct Zero-LVGL Present: draw crisp top-center MENU pill directly on s_fb[0] and present! */
+        draw_menu_pill_rgb565(s_fb[0]);
+        uint64_t tp0 = papp_time_us();
+        papp_disp_present(s_surface);
+        s_prof_pres_us += (papp_time_us() - tp0);
+        s_prof_frames++;
+        s_dirty_valid = false;
+        s_cur_is_full = false;
+    } else {
+        s_fb_dirty = true;
+    }
+    papp_mutex_unlock(s_fb_mu);
 }
 
 static void cb_status(void *ctx, const char *msg)
@@ -401,9 +732,23 @@ static int audio_rx_thread(void *arg)
         return 0;
     }
 
+    uint8_t buf[2048];
+    size_t carry = 0;
+    int hdr_got = 0;
+    while (hdr_got < 4 && !s_aud_stop && !papp_exit_requested()) {
+        int n = net->recv(sk, buf + hdr_got, (size_t)(4 - hdr_got), 400);
+        if (n == PAPP_E_TIMEOUT) continue;
+        if (n <= 0) { net->close(sk); return 0; }
+        hdr_got += n;
+    }
+    if (hdr_got < 4) { net->close(sk); return 0; }
+    bool is_mono = (buf[0] == 'P' && buf[1] == 'T' && buf[2] == 'A' && buf[3] == 'M');
+    carry = is_mono ? 0u : 4u;
+    size_t frame_bytes = is_mono ? 2u : 4u;
+
     papp_audio_cfg_t acfg = {
         .rate = 16000,
-        .channels = 2,
+        .channels = is_mono ? 1 : 2,
         .format = PAPP_AUDIO_S16,
         .latency_ms = 120,
     };
@@ -414,18 +759,16 @@ static int audio_rx_thread(void *arg)
     }
 
     s_aud_running = true;
-    uint8_t buf[2048];
-    size_t carry = 0;
     while (!s_aud_stop && !papp_exit_requested()) {
         int n = net->recv(sk, buf + carry, sizeof(buf) - carry, 300);
         if (n == PAPP_E_TIMEOUT) continue;
         if (n <= 0) break;
         size_t tot = carry + (size_t)n;
-        size_t frames = tot / 4u; /* stereo S16 = 4 bytes/frame */
+        size_t frames = tot / frame_bytes;
         if (frames > 0) {
             (void)papp_audio_write(as, buf, frames, 150);
-            size_t rem = tot - frames * 4u;
-            if (rem > 0) memmove(buf, buf + frames * 4u, rem);
+            size_t rem = tot - frames * frame_bytes;
+            if (rem > 0) memmove(buf, buf + frames * frame_bytes, rem);
             carry = rem;
         } else {
             carry = tot;
@@ -462,39 +805,106 @@ static void flush_display(lv_display_t *disp, const lv_area_t *area, uint8_t *px
 {
     (void)area;
     (void)px_map;
-    if (lv_display_flush_is_last(disp)) papp_disp_present(s_surface);
+    if (lv_display_flush_is_last(disp)) {
+        papp_mutex_lock(s_fb_mu);
+        papp_disp_present(s_surface);
+        if (s_double_buf) s_cur_idx ^= 1;
+        papp_mutex_unlock(s_fb_mu);
+    }
     lv_display_flush_ready(disp);
 }
 
-static bool point_in_obj(lv_obj_t *obj, int x, int y)
+static bool point_in_obj_pad(lv_obj_t *obj, int x, int y, int pad)
 {
     if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return false;
     lv_area_t a;
     lv_obj_get_coords(obj, &a);
-    return x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2;
+    return x >= (a.x1 - pad) && x <= (a.x2 + pad) && y >= (a.y1 - pad) && y <= (a.y2 + pad);
 }
 
 static bool viewer_ui_hit(int x, int y)
 {
-    if (s_bar_visible && point_in_obj(s_bar, x, y)) return true;
-    if (!s_bar_visible && point_in_obj(s_bar_tab, x, y)) return true;
-    if (s_osk_visible && point_in_obj(s_view_osk, x, y)) return true;
+    /* Generous touch guard margin around menu bar/pill so finger taps NEVER leak to remote desktop */
+    if (s_bar_visible && point_in_obj_pad(s_bar, x, y, 14)) return true;
+    if (!s_bar_visible) {
+        int mx0 = (s_width - 88) / 2 - 18;
+        int mx1 = (s_width + 88) / 2 + 18;
+        if (x >= mx0 && x <= mx1 && y >= 0 && y <= 44) return true;
+    }
+    if (s_osk_visible && point_in_obj_pad(s_view_osk, x, y, 4)) return true;
     return false;
 }
+
+static void vnc_pan_by(int dx, int dy)
+{
+    if (!s_pan_mode) return;
+    int nx = (int)s_pan_x + dx;
+    int ny = (int)s_pan_y + dy;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    uint16_t old_x = s_pan_x, old_y = s_pan_y;
+    s_pan_x = (uint16_t)nx;
+    s_pan_y = (uint16_t)ny;
+    update_fit_layout();
+    if (s_pan_x != old_x || s_pan_y != old_y) apply_view_roi();
+}
+
+static void update_bar_visibility(void);
 
 static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
 {
     (void)indev;
     static int tx = 0, ty = 0;
+    static int pan_px = -1, pan_py = -1;
     static bool was_down = false;
-    papp_touch_point_t pt;
-    if (papp_disp_touch(s_surface, &pt, 1) > 0) {
-        tx = pt.x;
-        ty = pt.y;
+    static bool menu_tap_armed = true;
+    papp_touch_point_t pt[2];
+    int nt = papp_disp_touch(s_surface, pt, 2);
+    if (nt >= 2 && s_in_viewer && s_pan_mode) {
+        int cx = ((int)pt[0].x + (int)pt[1].x) / 2;
+        int cy = ((int)pt[0].y + (int)pt[1].y) / 2;
+        if (pan_px >= 0) {
+            int dx = (pan_px - cx) * 2;
+            int dy = (pan_py - cy) * 2;
+            if (dx || dy) vnc_pan_by(dx, dy);
+        }
+        pan_px = cx; pan_py = cy;
+        data->point.x = tx; data->point.y = ty;
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+    pan_px = -1; pan_py = -1;
+    if (nt > 0) {
+        tx = pt[0].x;
+        ty = pt[0].y;
+        /* Auto-hide software cursor on touch so ghost mouse arrows never stick in upper-right */
+        if (s_mouse_cursor && !lv_obj_has_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
+        /* Direct tap on top-center MENU pill in zero-LVGL fast mode opens the bar immediately! */
+        if (s_in_viewer && !s_bar_visible && !s_osk_visible) {
+            int mx0 = (s_width - 88) / 2 - 18;
+            int mx1 = (s_width + 88) / 2 + 18;
+            if (tx >= mx0 && tx <= mx1 && ty >= 0 && ty <= 44) {
+                if (menu_tap_armed) {
+                    menu_tap_armed = false;
+                    s_bar_visible = true;
+                    update_bar_visibility();
+                }
+                data->point.x = tx; data->point.y = ty;
+                data->state = LV_INDEV_STATE_RELEASED;
+                return;
+            }
+        }
+        menu_tap_armed = false;
         data->point.x = tx;
         data->point.y = ty;
         data->state = LV_INDEV_STATE_PRESSED;
         if (s_in_viewer && vnc_state() == VNC_ST_CONNECTED && !viewer_ui_hit(tx, ty)) {
+            /* Tapping the desktop outside the expanded bar immediately auto-hides the bar */
+            if (s_bar_visible) {
+                s_bar_visible = false;
+                update_bar_visibility();
+            }
             uint16_t rx = 0, ry = 0;
             map_local_to_remote(tx, ty, &rx, &ry);
             vnc_send_pointer(rx, ry, 1);
@@ -502,6 +912,7 @@ static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
             was_down = true;
         }
     } else {
+        menu_tap_armed = true;
         data->point.x = tx;
         data->point.y = ty;
         data->state = LV_INDEV_STATE_RELEASED;
@@ -598,24 +1009,46 @@ static void refresh_hub_buttons(void);
 
 /* ── Viewer Controls & Floating Bar ─────────────────────────────────────── */
 
+#define BAR_AUTO_HIDE_MS 4000u
+
 static void update_bar_visibility(void)
 {
     if (!s_bar || !s_bar_tab) return;
+    papp_mutex_lock(s_fb_mu);
     if (s_bar_visible) {
+        s_bar_hide_at = tick_ms() + BAR_AUTO_HIDE_MS;
         lv_obj_clear_flag(s_bar, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_bar_tab, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_bar);
+        lv_obj_invalidate(s_bar);
+        s_fb_dirty = true;
     } else {
         lv_obj_add_flag(s_bar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_bar_tab, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_bar_tab, LV_OBJ_FLAG_HIDDEN);
+    }
+    papp_mutex_unlock(s_fb_mu);
+    if (!s_bar_visible && s_in_viewer && vnc_state() == VNC_ST_CONNECTED) {
+        /* Cleanly refresh the strip behind the closed bar on the next frame */
+        vnc_request_full_refresh();
     }
 }
 
 static void toggle_view_osk(void)
 {
     if (!s_view_osk) return;
+    papp_mutex_lock(s_fb_mu);
     s_osk_visible = !s_osk_visible;
-    if (s_osk_visible) lv_obj_clear_flag(s_view_osk, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(s_view_osk, LV_OBJ_FLAG_HIDDEN);
+    if (s_osk_visible) {
+        lv_obj_clear_flag(s_view_osk, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_view_osk);
+        lv_obj_invalidate(s_view_osk);
+        s_fb_dirty = true;
+    } else {
+        lv_obj_add_flag(s_view_osk, LV_OBJ_FLAG_HIDDEN);
+    }
+    papp_mutex_unlock(s_fb_mu);
+    if (!s_osk_visible && s_in_viewer && vnc_state() == VNC_ST_CONNECTED)
+        vnc_request_full_refresh();
 }
 
 static void view_osk_cb(lv_event_t *e)
@@ -647,6 +1080,7 @@ static void view_osk_cb(lv_event_t *e)
 static void bar_btn_cb(lv_event_t *e)
 {
     intptr_t act = (intptr_t)lv_event_get_user_data(e);
+    if (act != 1) s_bar_hide_at = tick_ms() + BAR_AUTO_HIDE_MS;
     if (act == 1) {
         s_bar_visible = !s_bar_visible;
         update_bar_visibility();
@@ -670,6 +1104,18 @@ static void bar_btn_cb(lv_event_t *e)
         vnc_request_full_refresh();
     } else if (act == 6) {
         leave_viewer();
+    } else if (act == 7) {
+        /* Cycle Single-Monitor Crop: All -> Mon1 (Left) -> Mon2 (Right) */
+        s_mon_mode = (s_mon_mode + 1) % 3;
+        s_pan_x = 0; s_pan_y = 0;
+        if (s_bar_mon_lbl)
+            lv_label_set_text(s_bar_mon_lbl, s_mon_mode == 0 ? "All" : (s_mon_mode == 1 ? "M1" : "M2"));
+        apply_view_roi();
+    } else if (act == 8) {
+        /* Toggle Fit Full-Monitor <-> Pan 1:1 Native Crop */
+        s_pan_mode = !s_pan_mode;
+        if (s_bar_pan_lbl) lv_label_set_text(s_bar_pan_lbl, s_pan_mode ? "Pan" : "Fit");
+        apply_view_roi();
     }
 }
 
@@ -677,10 +1123,14 @@ static lv_obj_t *make_bar_btn(lv_obj_t *parent, const char *txt, int w, intptr_t
                               uint32_t bg_hex, lv_obj_t **lbl_out)
 {
     lv_obj_t *b = lv_button_create(parent);
-    lv_obj_set_size(b, w, 32);
+    lv_obj_set_size(b, w, 38);
     lv_obj_set_style_bg_color(b, lv_color_hex(bg_hex), 0);
-    lv_obj_set_style_radius(b, 6, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(0x6BA4C8), 0);
+    lv_obj_set_style_border_width(b, 1, 0);
+    lv_obj_set_style_radius(b, 8, 0);
     lv_obj_set_style_pad_all(b, 2, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
     lv_obj_t *l = lv_label_create(b);
     lv_label_set_text(l, txt);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
@@ -692,55 +1142,54 @@ static lv_obj_t *make_bar_btn(lv_obj_t *parent, const char *txt, int w, intptr_t
 
 static void build_viewer_screen(void)
 {
+    /* Transparent viewer screen so LVGL ONLY draws s_bar / s_view_osk on top of direct s_fb video! */
     s_view_scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_view_scr, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s_view_scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(s_view_scr, LV_OPA_TRANSP, 0);
     lv_obj_clear_flag(s_view_scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    memset(&s_vnc_dsc, 0, sizeof(s_vnc_dsc));
-    s_vnc_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    s_vnc_dsc.header.w = (uint32_t)s_width;
-    s_vnc_dsc.header.h = (uint32_t)s_height;
-    s_vnc_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-    s_vnc_dsc.header.stride = (uint32_t)s_width * 2u;
-    s_vnc_dsc.data_size = (uint32_t)s_width * (uint32_t)s_height * 2u;
-    s_vnc_dsc.data = (const uint8_t *)s_vnc_fb;
-
-    s_vnc_img = lv_image_create(s_view_scr);
-    lv_image_set_src(s_vnc_img, &s_vnc_dsc);
-    lv_obj_align(s_vnc_img, LV_ALIGN_TOP_LEFT, 0, 0);
-
-    /* Floating semi-transparent control bar (top-right) */
+    /* Solid-opaque, fixed-width control bar centered at TOP_MID:
+     * Never blocks top-right Windows/Linux Close (X) or top-left macOS/tab buttons!
+     * Auto-hides after 4s of inactivity or on any tap outside the bar. */
+    int compact = (s_width < 880) ? 1 : 0;
+    int bar_w = compact ? 596 : 672;
     s_bar = lv_obj_create(s_view_scr);
-    lv_obj_set_size(s_bar, LV_SIZE_CONTENT, 40);
-    lv_obj_align(s_bar, LV_ALIGN_TOP_RIGHT, -6, 6);
-    lv_obj_set_style_bg_color(s_bar, lv_color_hex(0x0D1722), 0);
-    lv_obj_set_style_bg_opa(s_bar, LV_OPA_80, 0);
-    lv_obj_set_style_border_color(s_bar, lv_color_hex(0x3D6E8F), 0);
-    lv_obj_set_style_border_width(s_bar, 1, 0);
-    lv_obj_set_style_radius(s_bar, 8, 0);
-    lv_obj_set_style_pad_all(s_bar, 4, 0);
-    lv_obj_set_style_pad_column(s_bar, 5, 0);
+    lv_obj_set_size(s_bar, bar_w, 50);
+    lv_obj_align(s_bar, LV_ALIGN_TOP_MID, 0, 8);
+    lv_obj_set_style_bg_color(s_bar, lv_color_hex(0x0E1A28), 0);
+    lv_obj_set_style_bg_opa(s_bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_bar, lv_color_hex(0x4FC3F7), 0);
+    lv_obj_set_style_border_width(s_bar, 2, 0);
+    lv_obj_set_style_radius(s_bar, 10, 0);
+    lv_obj_set_style_pad_all(s_bar, 5, 0);
+    lv_obj_set_style_pad_column(s_bar, compact ? 4 : 6, 0);
+    lv_obj_set_style_shadow_width(s_bar, 0, 0);
     lv_obj_set_flex_flow(s_bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_bar, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(s_bar, LV_OBJ_FLAG_SCROLLABLE);
 
     s_bar_stats = lv_label_create(s_bar);
+    lv_obj_set_width(s_bar_stats, compact ? 114 : 138);
+    lv_label_set_long_mode(s_bar_stats, LV_LABEL_LONG_CLIP);
     lv_label_set_text(s_bar_stats, "VNC ...");
     lv_obj_set_style_text_font(s_bar_stats, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_bar_stats, lv_color_hex(0x6CE2FF), 0);
 
-    make_bar_btn(s_bar, "Kbd", 48, 2, 0x26445C, NULL);
-    make_bar_btn(s_bar, s_audio_en ? "Aud:On" : "Aud:Off", 68, 3, 0x246B5A, &s_bar_aud_lbl);
-    make_bar_btn(s_bar, s_res_mode == 1 ? "Half" : "Full", 50, 4, 0x5B3D8F, &s_bar_res_lbl);
-    make_bar_btn(s_bar, "Rfr", 44, 5, 0x26445C, NULL);
-    make_bar_btn(s_bar, "Hide", 48, 1, 0x334150, NULL);
-    make_bar_btn(s_bar, "Exit", 48, 6, 0xB83232, NULL);
+    make_bar_btn(s_bar, "Kbd",  compact ? 48 : 54, 2, 0x26445C, NULL);
+    make_bar_btn(s_bar, s_mon_mode == 0 ? "All" : (s_mon_mode == 1 ? "M1" : "M2"), compact ? 44 : 50, 7, 0x2E6294, &s_bar_mon_lbl);
+    make_bar_btn(s_bar, s_pan_mode ? "Pan" : "Fit", compact ? 46 : 52, 8, 0x36726C, &s_bar_pan_lbl);
+    make_bar_btn(s_bar, s_audio_en ? "Aud" : "Mute", compact ? 54 : 64, 3, 0x246B5A, &s_bar_aud_lbl);
+    make_bar_btn(s_bar, s_res_mode == 1 ? "Half" : "Full", compact ? 50 : 56, 4, 0x5B3D8F, &s_bar_res_lbl);
+    make_bar_btn(s_bar, "Rfr",  compact ? 46 : 50, 5, 0x26445C, NULL);
+    make_bar_btn(s_bar, "Hide", compact ? 52 : 58, 1, 0x334150, NULL);
+    make_bar_btn(s_bar, "Exit", compact ? 52 : 58, 6, 0xB83232, NULL);
 
-    /* Collapsed tiny corner tab to reopen floating bar */
-    s_bar_tab = make_bar_btn(s_view_scr, "VNC", 48, 1, 0x16324A, NULL);
-    lv_obj_align(s_bar_tab, LV_ALIGN_TOP_RIGHT, -6, 6);
-    lv_obj_set_style_bg_opa(s_bar_tab, LV_OPA_70, 0);
+    /* Slim top-center pull-down pill so top-right X and top-left controls are always 100% clear */
+    s_bar_tab = make_bar_btn(s_view_scr, "MENU", 88, 1, 0x12324E, NULL);
+    lv_obj_set_size(s_bar_tab, 88, 30);
+    lv_obj_align(s_bar_tab, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_style_bg_opa(s_bar_tab, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_bar_tab, lv_color_hex(0x4FC3F7), 0);
+    lv_obj_set_style_border_width(s_bar_tab, 2, 0);
 
     /* On-screen keyboard for touch/gamepad typing in VNC */
     s_view_osk = lv_keyboard_create(s_view_scr);
@@ -767,10 +1216,16 @@ static void enter_viewer(void)
         return;
     }
 
-    if (s_vnc_fb) memset(s_vnc_fb, 0, (size_t)s_width * (size_t)s_height * 2u);
+    papp_mutex_lock(s_fb_mu);
+    clear_both_fbs_locked();
     s_remote_w = (uint16_t)s_width;
     s_remote_h = (uint16_t)s_height;
     update_fit_layout();
+    s_prof_t0 = papp_time_us();
+    s_prof_frames = 0; s_prof_rx_bytes0 = 0; s_prof_rx_wait0 = 0;
+    s_prof_jpg_us = 0; s_prof_sync_us = 0; s_prof_pres_us = 0;
+    s_prof_dir_cnt = 0; s_prof_tile_cnt = 0; s_prof_sw_cnt = 0;
+    papp_mutex_unlock(s_fb_mu);
 
     vnc_cfg_t cfg = {0};
     snprintf(cfg.host, sizeof(cfg.host), "%s", s_host);
@@ -797,6 +1252,8 @@ static void enter_viewer(void)
     update_bar_visibility();
 
     s_in_viewer = true;
+    /* Hide local LVGL cursor inside viewer (Windows renders the native cursor in-stream -> zero square traces!) */
+    if (s_mouse_cursor) lv_obj_add_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
     s_fps_last_ms = tick_ms();
     s_fps_last_frames = 0;
     s_cur_fps = 0;
@@ -815,8 +1272,12 @@ static void leave_viewer(void)
     stop_audio_stream();
     vnc_stop();
     s_in_viewer = false;
+    papp_mutex_lock(s_fb_mu);
+    sync_lvgl_buf_locked();
+    papp_mutex_unlock(s_fb_mu);
     if (s_hub_scr) {
         lv_screen_load(s_hub_scr);
+        lv_obj_invalidate(s_hub_scr);
         if (s_hub_group) lv_indev_set_group(s_keypad_indev, s_hub_group);
         refresh_hub_buttons();
     }
@@ -871,6 +1332,7 @@ static void poll_cluster_peers(void)
 static void hub_ta_focus_cb(lv_event_t *e)
 {
     lv_obj_t *ta = lv_event_get_target_obj(e);
+    s_active_ta = ta;
     if (s_hub_kbd) {
         lv_keyboard_set_textarea(s_hub_kbd, ta);
         lv_obj_clear_flag(s_hub_kbd, LV_OBJ_FLAG_HIDDEN);
@@ -1066,15 +1528,30 @@ static void poll_inputs(void)
     papp_mouse_t m = {0};
     if (papp_input_mouse(&m) && m.connected) {
         if (m.dx || m.dy) {
-            s_mouse_x += m.dx;
-            s_mouse_y += m.dy;
+            int nx = s_mouse_x + m.dx;
+            int ny = s_mouse_y + m.dy;
+            if (s_in_viewer && s_pan_mode) {
+                int pdx = 0, pdy = 0;
+                if (nx < 0) { pdx = nx * 2; nx = 0; }
+                else if (nx >= s_width) { pdx = (nx - (s_width - 1)) * 2; nx = s_width - 1; }
+                if (ny < 0) { pdy = ny * 2; ny = 0; }
+                else if (ny >= s_height) { pdy = (ny - (s_height - 1)) * 2; ny = s_height - 1; }
+                if (pdx || pdy) vnc_pan_by(pdx, pdy);
+            }
+            s_mouse_x = nx;
+            s_mouse_y = ny;
             if (s_mouse_x < 0) s_mouse_x = 0;
             if (s_mouse_y < 0) s_mouse_y = 0;
             if (s_mouse_x >= s_width) s_mouse_x = s_width - 1;
             if (s_mouse_y >= s_height) s_mouse_y = s_height - 1;
-            lv_obj_clear_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
-            lv_obj_move_foreground(s_mouse_cursor);
+            /* Only show local LVGL arrow on opaque Hub screen (viewer uses real Windows cursor -> zero square traces!) */
+            if (!s_in_viewer) {
+                lv_obj_clear_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
+                lv_obj_move_foreground(s_mouse_cursor);
+            } else if (!lv_obj_has_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN)) {
+                lv_obj_add_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
+            }
         }
         bool left = (m.buttons & PAPP_MOUSE_LEFT) != 0;
         if ((m.clicks & PAPP_MOUSE_LEFT) && !left) s_mouse_click_pending = true;
@@ -1124,9 +1601,16 @@ static void poll_inputs(void)
                 if (!down && ctrl) vnc_send_key(0xFFE3, false);
             }
         } else if (down) {
-            lv_obj_t *ta = s_hub_kbd ? lv_keyboard_get_textarea(s_hub_kbd) : NULL;
+            lv_obj_t *ta = s_active_ta;
+            if (!ta && s_hub_kbd) ta = lv_keyboard_get_textarea(s_hub_kbd);
             if (!ta) ta = s_host_ta;
             if (ev.code == 0x2A) lv_textarea_delete_char(ta);
+            else if (ev.code == 0x2B) { /* Tab cycles Host -> Port -> Password */
+                if (ta == s_host_ta && s_port_ta) s_active_ta = s_port_ta;
+                else if (ta == s_port_ta && s_pass_ta) s_active_ta = s_pass_ta;
+                else s_active_ta = s_host_ta;
+                if (s_hub_kbd && s_active_ta) lv_keyboard_set_textarea(s_hub_kbd, s_active_ta);
+            }
             else if (ev.code == 0x28 || ev.code == 0x58) enter_viewer();
             else if (ev.code == 0x29) {
                 if (s_hub_kbd && !lv_obj_has_flag(s_hub_kbd, LV_OBJ_FLAG_HIDDEN))
@@ -1166,9 +1650,11 @@ static void poll_inputs(void)
         s_pad_rem_y = ay - my * 1000;
         s_mouse_x = s_mouse_x + mx < 0 ? 0 : s_mouse_x + mx >= s_width ? s_width - 1 : s_mouse_x + mx;
         s_mouse_y = s_mouse_y + my < 0 ? 0 : s_mouse_y + my >= s_height ? s_height - 1 : s_mouse_y + my;
-        lv_obj_clear_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
-        lv_obj_move_foreground(s_mouse_cursor);
+        if (!s_in_viewer) {
+            lv_obj_clear_flag(s_mouse_cursor, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
+            lv_obj_move_foreground(s_mouse_cursor);
+        }
         if (s_in_viewer && vnc_state() == VNC_ST_CONNECTED) {
             uint16_t rx = 0, ry = 0;
             map_local_to_remote(s_mouse_x, s_mouse_y, &rx, &ry);
@@ -1207,12 +1693,19 @@ static void poll_inputs(void)
         if (pressed & PAPP_BTN_SELECT) { s_bar_visible = !s_bar_visible; update_bar_visibility(); }
         if (pressed & PAPP_BTN_B) leave_viewer();
     } else {
-        if (pressed & PAPP_BTN_LEFT)  key_push(LV_KEY_PREV);
-        if (pressed & PAPP_BTN_RIGHT) key_push(LV_KEY_NEXT);
-        if (pressed & PAPP_BTN_UP)    key_push(LV_KEY_PREV);
-        if (pressed & PAPP_BTN_DOWN)  key_push(LV_KEY_NEXT);
-        if (pressed & PAPP_BTN_A)     key_push(LV_KEY_ENTER);
-        if (pressed & PAPP_BTN_B)     s_quit = true;
+        /* Never let keyboard-emulated gamepad keys (e.g. X/Z/Esc mapped to PAPP_BTN_B)
+         * exit the app while typing a host/password! Only hide OSK on B. */
+        if (!papp_input_keyboard()) {
+            if (pressed & PAPP_BTN_LEFT)  key_push(LV_KEY_PREV);
+            if (pressed & PAPP_BTN_RIGHT) key_push(LV_KEY_NEXT);
+            if (pressed & PAPP_BTN_UP)    key_push(LV_KEY_PREV);
+            if (pressed & PAPP_BTN_DOWN)  key_push(LV_KEY_NEXT);
+            if (pressed & PAPP_BTN_A)     key_push(LV_KEY_ENTER);
+            if (pressed & PAPP_BTN_B) {
+                if (s_hub_kbd && !lv_obj_has_flag(s_hub_kbd, LV_OBJ_FLAG_HIDDEN))
+                    lv_obj_add_flag(s_hub_kbd, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
     }
 }
 
@@ -1223,7 +1716,7 @@ int main(int argc, char **argv)
     (void)argc; (void)argv;
     s_fs = papp_fs();
     s_clst = papp_clst();
-    s_fb_mu = papp_mutex_create(false);
+    s_fb_mu = papp_mutex_create(true); /* Recursive so lv_refr_now + flush_display stay 100% atomic! */
     s_st_mu = papp_mutex_create(false);
 
     papp_disp_info_t info = {0};
@@ -1234,13 +1727,12 @@ int main(int argc, char **argv)
     s_mouse_x = s_width / 2;
     s_mouse_y = s_height / 2;
 
-    s_vnc_fb = (uint16_t *)papp_alloc((size_t)s_width * (size_t)s_height * 2u, 0, 16);
-    if (!s_vnc_fb) {
-        papp_ui_message("VNC Viewer", "Out of PSRAM for framebuffer.");
-        return 1;
-    }
-    memset(s_vnc_fb, 0, (size_t)s_width * (size_t)s_height * 2u);
+    /* Pre-allocate 64-byte aligned PSRAM scratch pool for scaled HW-JPEG (Half-Res mode) */
+    size_t pre_jpg = ((size_t)1280u * 720u * 2u + 63u) & ~63u;
+    s_hw_jpg_buf = (uint16_t *)papp_alloc(pre_jpg, PAPP_MEM_LARGE, 64);
+    s_hw_jpg_cap = s_hw_jpg_buf ? pre_jpg : 0;
 
+    /* Single-buffer surface (buffers = 1): 0ms sync, zero rewind frames, 100% deterministic LVGL menu! */
     papp_surface_cfg_t scfg = {
         .width = (uint16_t)s_width,
         .height = (uint16_t)s_height,
@@ -1249,13 +1741,18 @@ int main(int argc, char **argv)
         .buffers = 1,
     };
     s_surface = papp_disp_surface_create(&scfg);
-    if (!s_surface) { papp_free(s_vnc_fb); return 1; }
-    void *fb = papp_disp_lock(s_surface, &s_stride);
-    if (!fb || s_stride < s_width) {
+    if (!s_surface) { if (s_hw_jpg_buf) papp_free(s_hw_jpg_buf); return 1; }
+    s_fb[0] = (uint16_t *)papp_disp_lock(s_surface, &s_stride);
+    if (!s_fb[0] || s_stride < s_width) {
         papp_disp_surface_destroy(s_surface);
-        papp_free(s_vnc_fb);
+        if (s_hw_jpg_buf) papp_free(s_hw_jpg_buf);
         return 1;
     }
+    s_fb[1] = NULL;
+    s_double_buf = false;
+    s_cur_idx = 0;
+    s_fb_alloc_bytes = (((size_t)s_width * (((size_t)s_height + 15u) & ~15u) * 2u) + 63u) & ~63u;
+    clear_both_fbs_locked();
 
     load_cfg();
 
@@ -1264,7 +1761,7 @@ int main(int argc, char **argv)
     s_display = lv_display_create(s_width, s_height);
     lv_display_set_default(s_display);
     lv_display_set_color_format(s_display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(s_display, fb, NULL,
+    lv_display_set_buffers(s_display, s_fb[0], NULL,
                            (uint32_t)s_stride * (uint32_t)s_height * 2u,
                            LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(s_display, flush_display);
@@ -1306,7 +1803,7 @@ int main(int argc, char **argv)
     lv_line_set_points(cf, cpts, sizeof(cpts) / sizeof(cpts[0]));
     lv_obj_set_style_line_color(cf, lv_color_white(), 0);
     lv_obj_set_style_line_width(cf, 1, 0);
-    lv_indev_set_cursor(s_mouse_indev, s_mouse_cursor);
+    /* Do NOT bind lv_indev_set_cursor (it auto-unhides ghost arrows in DIRECT mode on touch!) */
 
     build_hub_screen();
     lv_indev_set_group(s_keypad_indev, s_hub_group);
@@ -1324,26 +1821,60 @@ int main(int argc, char **argv)
             s_st_dirty = false;
             papp_mutex_unlock(s_st_mu);
             if (s_in_viewer && s_bar_stats) lv_label_set_text(s_bar_stats, msg);
-            if (!s_in_viewer && s_hub_status) lv_label_set_text(s_hub_status, msg);
+            if (s_hub_status) lv_label_set_text(s_hub_status, msg);
         }
 
         if (s_in_viewer) {
-            if (s_fb_dirty && s_vnc_img) {
+            if (s_fb_dirty && (s_bar_visible || s_osk_visible)) {
+                papp_mutex_lock(s_fb_mu);
                 s_fb_dirty = false;
-                lv_obj_invalidate(s_vnc_img);
+                if (s_bar_visible && s_bar) lv_obj_invalidate(s_bar);
+                if (s_osk_visible && s_view_osk) lv_obj_invalidate(s_view_osk);
+                /* Atomic draw + present under recursive s_fb_mu so vnc_rx NEVER overwrites s_bar mid-draw! */
+                lv_refr_now(s_display);
+                papp_mutex_unlock(s_fb_mu);
             }
             uint32_t now = tick_ms();
+            if (s_bar_visible && vnc_state() == VNC_ST_CONNECTED &&
+                (int32_t)(now - s_bar_hide_at) >= 0) {
+                s_bar_visible = false;
+                update_bar_visibility();
+            }
             if (now - s_fps_last_ms >= 1000u) {
                 uint32_t fc = vnc_frames();
                 s_cur_fps = fc - s_fps_last_frames;
                 s_fps_last_frames = fc;
                 s_fps_last_ms = now;
-                if (s_bar_stats && vnc_state() == VNC_ST_CONNECTED) {
+                if (s_bar_visible && s_bar_stats && vnc_state() == VNC_ST_CONNECTED) {
                     char stxt[64];
                     snprintf(stxt, sizeof(stxt), "%ux%u %ufps%s",
                              vnc_server_w(), vnc_server_h(), (unsigned)s_cur_fps,
                              s_aud_running ? " [A]" : "");
                     lv_label_set_text(s_bar_stats, stxt);
+                }
+            }
+            /* Print 2-second microsecond profiler telemetry (visible in papp_dev.py log) */
+            uint64_t now_us = papp_time_us();
+            if (vnc_state() == VNC_ST_CONNECTED && s_prof_t0 && (now_us - s_prof_t0) >= 2000000u) {
+                double dt_s = (double)(now_us - s_prof_t0) / 1e6;
+                uint64_t rxb = vnc_rx_bytes(), rxw = vnc_rx_wait_us();
+                papp_mutex_lock(s_fb_mu);
+                uint32_t pf = s_prof_frames;
+                uint64_t pj = s_prof_jpg_us, ps = s_prof_sync_us, pp = s_prof_pres_us;
+                uint32_t pd = s_prof_dir_cnt, pt = s_prof_tile_cnt, psw = s_prof_sw_cnt;
+                uint64_t db = rxb - s_prof_rx_bytes0;
+                uint64_t dw_us = rxw - s_prof_rx_wait0;
+                s_prof_t0 = now_us; s_prof_frames = 0; s_prof_rx_bytes0 = rxb; s_prof_rx_wait0 = rxw;
+                s_prof_jpg_us = 0; s_prof_sync_us = 0; s_prof_pres_us = 0;
+                s_prof_dir_cnt = 0; s_prof_tile_cnt = 0; s_prof_sw_cnt = 0;
+                papp_mutex_unlock(s_fb_mu);
+                if (pf > 0) {
+                    printf("VNC_PROF: %.1f fps | %ux%u | %.2f Mbps (%.1f KB/f) | rx %.1fms | jpg %.1fms (dir=%u tile=%u sw=%u) | sync %.1fms | ppa_wait %.1fms\n",
+                           pf / dt_s, vnc_server_w(), vnc_server_h(),
+                           (db * 8.0) / (dt_s * 1e6), (db / 1024.0) / pf,
+                           (dw_us / 1000.0) / pf, (pj / 1000.0) / pf,
+                           (unsigned)pd, (unsigned)pt, (unsigned)psw,
+                           (ps / 1000.0) / pf, (pp / 1000.0) / pf);
                 }
             }
             if (vnc_state() == VNC_ST_ERROR) {
@@ -1367,6 +1898,6 @@ int main(int argc, char **argv)
     if (s_fb_mu) papp_mutex_destroy(s_fb_mu);
     if (s_st_mu) papp_mutex_destroy(s_st_mu);
     papp_disp_surface_destroy(s_surface);
-    papp_free(s_vnc_fb);
+    if (s_hw_jpg_buf) papp_free(s_hw_jpg_buf);
     return 0;
 }

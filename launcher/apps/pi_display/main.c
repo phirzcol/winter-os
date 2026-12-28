@@ -15,14 +15,17 @@
 
 #include "papp/papp.h"
 #include "papp/img.h"
+#include "elv_bridge.h"
 
 PAPP_MANIFEST(.id = "tool.pi_display", .name = "Pi Display", .version = PAPP_APP_VERSION,
               .main_stack = 24576);
 
 #define PTD_PORT     5910
+#define PTD_DISC_PORT 5911
 #define AUD_PORT     4712
 #define PTD_MAGIC    "PTD1"
-#define PTF_MAGIC    0x31465450u /* "PTF1" */
+#define PTF_MAGIC    0x31465450u /* "PTF1" (Hardware JPEG) */
+#define PTF3_MAGIC   0x33465450u /* "PTF3" (ELV1-Live IPPP Delta Video) */
 #define MAX_JPEG_LEN (320u * 1024u)
 
 typedef struct __attribute__((packed)) {
@@ -55,8 +58,10 @@ static uint8_t        s_quality = 78;
 static uint8_t        s_max_fps = 40;
 static bool           s_audio_en = true;
 static bool           s_hud_on = true;
+static bool           s_pan_mode = false;
 static volatile bool  s_aud_stop = false;
 static volatile bool  s_aud_running = false;
+static volatile bool  s_aud_mono = false;
 static papp_thread_t *s_aud_thread = NULL;
 
 /* ── Tiny 5x7 ASCII font for zero-overhead HUD ──────────────────────────── */
@@ -116,6 +121,35 @@ static void draw_text(uint16_t *fb, int stride, int sw, int sh, int x, int y, co
     }
 }
 
+/* Fast integer full-range BT.601 YUV420p -> RGB565 fallback (for S31 / launchers without PPA YUV blit) */
+static void yuv420_to_rgb565_sw(const uint8_t *y_p, const uint8_t *u_p, const uint8_t *v_p,
+                                int fw, int fh, uint16_t *fb, int stride, int sw, int sh)
+{
+    int dx = (sw > fw) ? (sw - fw) / 2 : 0;
+    int dy = (sh > fh) ? (sh - fh) / 2 : 0;
+    int cw = fw < sw ? fw : sw;
+    int ch = fh < sh ? fh : sh;
+    int uvw = fw >> 1;
+    for (int y = 0; y < ch; y++) {
+        const uint8_t *yr = y_p + (size_t)y * (size_t)fw;
+        const uint8_t *ur = u_p + (size_t)(y >> 1) * (size_t)uvw;
+        const uint8_t *vr = v_p + (size_t)(y >> 1) * (size_t)uvw;
+        uint16_t *dst = fb + (size_t)(dy + y) * (size_t)stride + dx;
+        for (int x = 0; x < cw; x++) {
+            int Y = yr[x];
+            int U = ur[x >> 1] - 128;
+            int V = vr[x >> 1] - 128;
+            int r = Y + ((359 * V) >> 8);
+            int g = Y - ((88 * U + 183 * V) >> 8);
+            int b = Y + ((454 * U) >> 8);
+            if ((unsigned)r > 255u) r = r < 0 ? 0 : 255;
+            if ((unsigned)g > 255u) g = g < 0 ? 0 : 255;
+            if ((unsigned)b > 255u) b = b < 0 ? 0 : 255;
+            dst[x] = PAPP_RGB565(r, g, b);
+        }
+    }
+}
+
 static void draw_cursor(uint16_t *fb, int stride, int sw, int sh, int mx, int my)
 {
     uint16_t white = PAPP_RGB565(255, 255, 255);
@@ -145,34 +179,50 @@ static int audio_rx_thread(void *arg)
         return 0;
     }
 
+    /* Auto-detect "PTAM" 16 kHz Mono header from PC Suite (32 KB/s) vs raw 16 kHz Stereo from Pi3B */
+    uint8_t buf[2048];
+    size_t carry = 0;
+    int hdr_got = 0;
+    while (hdr_got < 4 && !s_aud_stop && !papp_exit_requested()) {
+        int n = net->recv(sk, buf + hdr_got, (size_t)(4 - hdr_got), 400);
+        if (n == PAPP_E_TIMEOUT) continue;
+        if (n <= 0) { net->close(sk); return 0; }
+        hdr_got += n;
+    }
+    if (hdr_got < 4) { net->close(sk); return 0; }
+
+    bool is_mono = (buf[0] == 'P' && buf[1] == 'T' && buf[2] == 'A' && buf[3] == 'M');
+    carry = is_mono ? 0u : 4u;
+    size_t frame_bytes = is_mono ? 2u : 4u;
+
     papp_audio_cfg_t acfg = {
         .rate = 16000,
-        .channels = 2,
+        .channels = is_mono ? 1 : 2,
         .format = PAPP_AUDIO_S16,
         .latency_ms = 120,
     };
     papp_audio_stream_t *as = papp_audio_open(&acfg);
     if (!as) { net->close(sk); return 0; }
 
+    s_aud_mono = is_mono;
     s_aud_running = true;
-    uint8_t buf[2048];
-    size_t carry = 0;
     while (!s_aud_stop && !papp_exit_requested()) {
         int n = net->recv(sk, buf + carry, sizeof(buf) - carry, 250);
         if (n == PAPP_E_TIMEOUT) continue;
         if (n <= 0) break;
         size_t tot = carry + (size_t)n;
-        size_t frames = tot / 4u;
+        size_t frames = tot / frame_bytes;
         if (frames > 0) {
             (void)papp_audio_write(as, buf, frames, 150);
-            size_t rem = tot - frames * 4u;
-            if (rem > 0) memmove(buf, buf + frames * 4u, rem);
+            size_t rem = tot - frames * frame_bytes;
+            if (rem > 0) memmove(buf, buf + frames * frame_bytes, rem);
             carry = rem;
         } else {
             carry = tot;
         }
     }
     s_aud_running = false;
+    s_aud_mono = false;
     papp_audio_close(as);
     net->close(sk);
     return 0;
@@ -196,9 +246,104 @@ static void stop_audio(void)
     s_aud_running = false;
 }
 
-/* ── Host Discovery (Cluster -> vnc.cfg -> 10.42.0.1) ───────────────────── */
-static void discover_host(void)
+typedef struct {
+    char name[32];
+    char ip[48];
+    char label[40];
+} ptd_peer_t;
+
+static ptd_peer_t s_peers[4];
+static int        s_peer_cnt = 0;
+
+/* ── Host Discovery (UDP :5911 multi-host picker -> Cluster -> vnc.cfg -> 10.42.0.1) ── */
+static bool discover_udp_beacon(const papp_if_net_t *net)
 {
+    if (!net || !net->socket || !net->bind || !net->recvfrom) return false;
+    s_peer_cnt = 0;
+    int err = 0;
+    papp_sock_t *udp = net->socket(PAPP_SOCK_UDP, &err);
+    if (!udp) return false;
+    if (net->bind(udp, PTD_DISC_PORT) == PAPP_E_OK) {
+        int64_t t_end = papp_time_us() + 1400000LL;
+        while (papp_time_us() < t_end && s_peer_cnt < 4 && !papp_exit_requested()) {
+            char buf[180];
+            papp_addr_t from = {0};
+            int n = net->recvfrom(udp, buf, sizeof(buf) - 1, &from, 350);
+            if (n <= 12) continue;
+            buf[n] = '\0';
+            /* Format: PTD_BEACON|<Machine>|<IP>|<Port>|<Label> */
+            if (strncmp(buf, "PTD_BEACON|", 11) != 0) continue;
+            char *nm = buf + 11;
+            char *p1 = strchr(nm, '|');
+            if (!p1) continue;
+            *p1 = '\0';
+            char *ip = p1 + 1;
+            char *p2 = strchr(ip, '|');
+            char *lbl = "";
+            if (p2) {
+                *p2 = '\0';
+                char *p3 = strchr(p2 + 1, '|');
+                if (p3) lbl = p3 + 1;
+            }
+            if (!ip[0]) continue;
+            bool dup = false;
+            for (int i = 0; i < s_peer_cnt; i++) {
+                if (strcmp(s_peers[i].ip, ip) == 0) { dup = true; break; }
+            }
+            if (!dup) {
+                snprintf(s_peers[s_peer_cnt].name, sizeof(s_peers[s_peer_cnt].name), "%.31s", nm);
+                snprintf(s_peers[s_peer_cnt].ip, sizeof(s_peers[s_peer_cnt].ip), "%.47s", ip);
+                snprintf(s_peers[s_peer_cnt].label, sizeof(s_peers[s_peer_cnt].label), "%.39s", lbl);
+                s_peer_cnt++;
+            }
+        }
+    }
+    net->close(udp);
+    if (s_peer_cnt > 0) {
+        snprintf(s_host, sizeof(s_host), "%.63s", s_peers[0].ip);
+        papp_log("pi_display: found %d LAN ELV1 host(s), default=%s", s_peer_cnt, s_host);
+        return true;
+    }
+    return false;
+}
+
+static void pick_discovered_host(papp_surface_t *surf, int sw, int sh)
+{
+    if (s_peer_cnt <= 1) return;
+    /* Multiple ELV1 hosts on LAN (e.g. Windows PC + Linux Laptop + Pi3B): let user tap one! */
+    for (;;) {
+        if (papp_exit_requested()) return;
+        int stride = 0;
+        uint16_t *fb = (uint16_t *)papp_disp_lock(surf, &stride);
+        if (fb) {
+            draw_rect(fb, stride, sw, sh, 0, 0, sw, sh, PAPP_RGB565(12, 16, 26));
+            draw_text(fb, stride, sw, sh, 40, 28, "SELECT ELV1-LIVE SERVER", PAPP_RGB565(110, 224, 255), 2);
+            for (int i = 0; i < s_peer_cnt; i++) {
+                int by = 84 + i * 74;
+                draw_rect(fb, stride, sw, sh, 40, by, sw - 80, 60, PAPP_RGB565(26, 44, 68));
+                char line[128];
+                snprintf(line, sizeof(line), "%d. %.24s  %.24s  [%.20s]", i + 1, s_peers[i].name, s_peers[i].ip, s_peers[i].label);
+                draw_text(fb, stride, sw, sh, 58, by + 22, line, PAPP_RGB565(255, 255, 255), 2);
+            }
+            papp_disp_present(surf);
+        }
+        papp_touch_point_t tp;
+        if (papp_disp_touch(surf, &tp, 1) > 0) {
+            for (int i = 0; i < s_peer_cnt; i++) {
+                int by = 84 + i * 74;
+                if (tp.y >= by && tp.y < by + 60) {
+                    snprintf(s_host, sizeof(s_host), "%.63s", s_peers[i].ip);
+                    return;
+                }
+            }
+        }
+        papp_delay_ms(30);
+    }
+}
+
+static void discover_host(const papp_if_net_t *net)
+{
+    if (discover_udp_beacon(net)) return;
     const papp_if_clst_t *cl = papp_clst();
     if (cl && cl->peer_count && cl->get_peer) {
         int n = cl->peer_count();
@@ -310,15 +455,15 @@ static void send_ev(const papp_if_net_t *net, papp_sock_t *sk, uint8_t type, uin
 
 int main(int argc, char **argv)
 {
-    if (argc > 1 && argv[1] && argv[1][0]) {
-        snprintf(s_host, sizeof(s_host), "%s", argv[1]);
-    } else {
-        discover_host();
-    }
-
     const papp_if_net_t *net = papp_net();
     const papp_if_codc_t *codc = papp_codc();
     if (!net) return 1;
+
+    if (argc > 1 && argv[1] && argv[1][0]) {
+        snprintf(s_host, sizeof(s_host), "%s", argv[1]);
+    } else {
+        discover_host(net);
+    }
 
     papp_disp_info_t di = {0};
     if (!papp_disp_info(&di) || !di.width || !di.height) return 1;
@@ -336,6 +481,8 @@ int main(int argc, char **argv)
     };
     papp_surface_t *surf = papp_disp_surface_create(&scfg);
     if (!surf) return 1;
+
+    if (s_peer_cnt > 1) pick_discovered_host(surf, sw, sh);
 
     uint8_t *jbuf = (uint8_t *)papp_alloc(MAX_JPEG_LEN, PAPP_MEM_LARGE, 64);
     if (!jbuf) { papp_disp_surface_destroy(surf); return 1; }
@@ -382,6 +529,7 @@ int main(int argc, char **argv)
     hi.quality = s_quality;
     hi.max_fps = s_max_fps;
     hi.subsample = 0; /* 4:2:2 -> zero-copy P4 HW JPEG direct decode */
+    hi.flags = 0x01;  /* Bit 0: advertise PTF3 ELV1-Live IPPP delta decoder support! */
     if (!sock_send_all(net, sk, &hi, sizeof(hi))) {
         net->close(sk);
         papp_free(jbuf);
@@ -393,6 +541,7 @@ int main(int argc, char **argv)
     start_audio();
 
     int mx = sw / 2, my = sh / 2;
+    int pan_prev_x = -1, pan_prev_y = -1;
     bool mouse_seen = false;
     bool touch_was_down = false;
     uint8_t prev_mbtn = 0;
@@ -401,20 +550,39 @@ int main(int argc, char **argv)
     bool quit = false;
 
     while (!quit && !papp_exit_requested()) {
-        /* 1. Pump touch input */
+        /* 1. Pump touch input (1 finger = click/drag, 2 fingers = smooth PAN viewport!) */
         papp_touch_point_t tp[2];
         int nt = papp_disp_touch(surf, tp, 2);
-        if (nt > 0) {
+        if (nt >= 2) {
+            int cx = ((int)tp[0].x + (int)tp[1].x) / 2;
+            int cy = ((int)tp[0].y + (int)tp[1].y) / 2;
+            if (pan_prev_x >= 0) {
+                int16_t pdx = (int16_t)((pan_prev_x - cx) * 2);
+                int16_t pdy = (int16_t)((pan_prev_y - cy) * 2);
+                if (pdx || pdy) send_ev(net, sk, 8, 0, (uint16_t)pdx, (uint32_t)(uint16_t)pdy);
+            }
+            pan_prev_x = cx;
+            pan_prev_y = cy;
+            touch_was_down = false;
+        } else if (nt == 1) {
+            pan_prev_x = -1; pan_prev_y = -1;
             int tx = tp[0].x, ty = tp[0].y;
-            if (!touch_was_down && s_hud_on && ty < 36 && tx >= sw - 260) {
-                /* Top-right HUD tap zones */
+            if (!touch_was_down && s_hud_on && ty < 36 && tx >= sw - 380) {
+                /* Top-right HUD tap zones: [STATS/HIDE] [MON] [FIT/PAN] [Q/A] [EXIT] */
                 if (tx >= sw - 54) {
                     quit = true;
-                } else if (tx >= sw - 110) {
+                } else if (tx >= sw - 102) {
+                    /* Toggle FIT <-> PAN 1:1 */
+                    s_pan_mode = !s_pan_mode;
+                    send_ev(net, sk, 7, 0, 0, 0);
+                } else if (tx >= sw - 150) {
+                    /* Cycle Monitor 1/2/... on PC! */
+                    send_ev(net, sk, 6, 0, 0, 0);
+                } else if (tx >= sw - 202) {
                     /* Cycle quality: 65 -> 78 -> 88 */
                     s_quality = (s_quality < 70) ? 78 : (s_quality < 84 ? 88 : 65);
                     send_ev(net, sk, 3, s_quality, s_max_fps, 0);
-                } else if (tx >= sw - 168) {
+                } else if (tx >= sw - 252) {
                     s_audio_en = !s_audio_en;
                     if (s_audio_en) start_audio(); else stop_audio();
                     send_ev(net, sk, 4, 0, 0, 0);
@@ -433,9 +601,12 @@ int main(int argc, char **argv)
                 }
                 touch_was_down = true;
             }
-        } else if (touch_was_down) {
-            touch_was_down = false;
-            send_ev(net, sk, 1, 0x00, (uint16_t)mx, (uint32_t)my);
+        } else {
+            pan_prev_x = -1; pan_prev_y = -1;
+            if (touch_was_down) {
+                touch_was_down = false;
+                send_ev(net, sk, 1, 0x00, (uint16_t)mx, (uint32_t)my);
+            }
         }
 
         /* 2. Pump USB mouse */
@@ -464,6 +635,15 @@ int main(int argc, char **argv)
         while (papp_input_poll_event(&iev)) {
             if (iev.type == PAPP_EV_KEY_DOWN || iev.type == PAPP_EV_KEY_UP) {
                 bool dn = (iev.type == PAPP_EV_KEY_DOWN);
+                if (dn && iev.code == 0x41) { /* F8: cycle monitor */
+                    send_ev(net, sk, 6, 0, 0, 0);
+                    continue;
+                }
+                if (dn && iev.code == 0x42) { /* F9: toggle FIT <-> PAN 1:1 */
+                    s_pan_mode = !s_pan_mode;
+                    send_ev(net, sk, 7, 0, 0, 0);
+                    continue;
+                }
                 if (dn && iev.code == 0x43) { /* F10: quality */
                     s_quality = (s_quality < 70) ? 78 : (s_quality < 84 ? 88 : 65);
                     send_ev(net, sk, 3, s_quality, s_max_fps, 0);
@@ -484,39 +664,81 @@ int main(int argc, char **argv)
             }
         }
 
-        /* 4. Receive next JPEG frame (short 15 ms timeout so input stays snappy when idle) */
+        /* 4. Receive next frame (PTF1 Hardware-JPEG or PTF3 ELV1-Live Delta) */
         ptf_hdr_t hdr = {0};
         int rr = sock_recv_exact(net, sk, &hdr, sizeof(hdr), 15);
         if (rr == PAPP_E_TIMEOUT) continue;
-        if (rr != PAPP_E_OK || hdr.magic != PTF_MAGIC || hdr.jpeg_len == 0 || hdr.jpeg_len > MAX_JPEG_LEN) {
-            papp_log("pi_display: stream ended (rr=%d len=%lu)", rr, (unsigned long)hdr.jpeg_len);
+        bool is_elv1 = (hdr.magic == PTF3_MAGIC);
+        bool is_jpeg = (hdr.magic == PTF_MAGIC);
+        if (rr != PAPP_E_OK || (!is_jpeg && !is_elv1) || hdr.jpeg_len == 0 || hdr.jpeg_len > MAX_JPEG_LEN) {
+            papp_log("pi_display: stream ended (rr=%d magic=0x%08lx len=%lu)",
+                     rr, (unsigned long)hdr.magic, (unsigned long)hdr.jpeg_len);
             break;
         }
         if (sock_recv_exact(net, sk, jbuf, hdr.jpeg_len, 1500) != PAPP_E_OK) break;
 
-        /* 5. Zero-copy Hardware JPEG decode straight into display framebuffer! */
+        /* 5. Decode into display framebuffer (ELV1-Live -> Hardware PPA YUV420 blit, or HW-JPEG zero-copy) */
         int stride = 0;
         uint16_t *fb = (uint16_t *)papp_disp_lock(surf, &stride);
         if (!fb) continue;
 
         int64_t t0 = papp_time_us();
-        uint16_t dw = 0, dh = 0;
         int dec_ok = -1;
-        if (codc && codc->jpeg_decode) {
-            dec_ok = codc->jpeg_decode(jbuf, hdr.jpeg_len, fb, stride,
-                                       (size_t)stride * (size_t)sh * 2u, &dw, &dh);
-        }
-        if (dec_ok != PAPP_E_OK) {
-            /* Software fallback (e.g. ESP32-S31) */
-            uint16_t *swpx = NULL;
-            int iw = 0, ih = 0, ist = 0;
-            if (papp_img_decode(jbuf, hdr.jpeg_len, sw, sh, &swpx, &iw, &ih, &ist) == 0 && swpx) {
-                int cw = iw < sw ? iw : sw;
-                int ch = ih < sh ? ih : sh;
-                for (int r = 0; r < ch; r++)
-                    memcpy(fb + (size_t)r * (size_t)stride, swpx + (size_t)r * (size_t)ist, (size_t)cw * 2u);
-                free(swpx);
-                dec_ok = PAPP_E_OK;
+        if (is_elv1) {
+            const uint8_t *yp = NULL, *up = NULL, *vp = NULL;
+            if (elv_live_init((int)hdr.w, (int)hdr.h) &&
+                elv_live_decode(jbuf, hdr.jpeg_len, &yp, &up, &vp)) {
+                /* Hardware PPA YUV420 -> RGB565 + hardware scaling (zero CPU color conversion on ESP32-P4!) */
+                uint16_t sx = 256, sy = 256;
+                int dx = 0, dy = 0;
+                if ((int)hdr.w <= sw && (int)hdr.h <= sh) {
+                    /* Exact 1:1 if nearly full screen, else hardware upscale in 1/16 PPA steps */
+                    if ((int)hdr.w * 10 < sw * 9 || (int)hdr.h * 10 < sh * 9) {
+                        int s_x = ((sw * 256) / (int)hdr.w) & ~15;
+                        int s_y = ((sh * 256) / (int)hdr.h) & ~15;
+                        int sc = s_x < s_y ? s_x : s_y;
+                        if (sc < 256) sc = 256;
+                        sx = sy = (uint16_t)sc;
+                    }
+                    int dw_px = ((int)hdr.w * (int)sx) >> 8;
+                    int dh_px = ((int)hdr.h * (int)sy) >> 8;
+                    if (dw_px > sw) { sx = 256; dw_px = (int)hdr.w; }
+                    if (dh_px > sh) { sy = 256; dh_px = (int)hdr.h; }
+                    dx = (sw - dw_px) / 2;
+                    dy = (sh - dh_px) / 2;
+                    papp_yuv_t yuv = {
+                        .y = yp, .u = up, .v = vp,
+                        .w = hdr.w, .h = hdr.h,
+                        .stride_y = hdr.w, .stride_uv = (uint16_t)(hdr.w >> 1),
+                        .dx = (int16_t)dx, .dy = (int16_t)dy,
+                        .scale_x = sx, .scale_y = sy,
+                        .flags = PAPP_YUV_FULL_RANGE,
+                    };
+                    dec_ok = papp_disp_blit_yuv(surf, &yuv);
+                }
+                if (dec_ok != PAPP_E_OK) {
+                    yuv420_to_rgb565_sw(yp, up, vp, (int)hdr.w, (int)hdr.h, fb, stride, sw, sh);
+                    dec_ok = PAPP_E_OK;
+                }
+            }
+        } else {
+            uint16_t dw = 0, dh = 0;
+            if (codc && codc->jpeg_decode) {
+                dec_ok = codc->jpeg_decode(jbuf, hdr.jpeg_len, fb, stride,
+                                           (size_t)stride * (size_t)sh * 2u, &dw, &dh);
+            }
+            if (dec_ok != PAPP_E_OK) {
+                /* Software fallback (e.g. ESP32-S31) */
+                uint16_t *swpx = NULL;
+                int iw = 0, ih = 0, ist = 0;
+                if (papp_img_decode(jbuf, hdr.jpeg_len, sw, sh, &swpx, &iw, &ih, &ist) == 0 && swpx) {
+                    int cw = iw < sw ? iw : sw;
+                    int ch = ih < sh ? ih : sh;
+                    for (int r = 0; r < ch; r++)
+                        memcpy(fb + (size_t)r * (size_t)stride, swpx + (size_t)r * (size_t)ist, (size_t)cw * 2u);
+                    free(swpx);
+                    dec_ok = PAPP_E_OK;
+                }
             }
         }
         last_dec_ms = (uint32_t)((papp_time_us() - t0) / 1000LL);
@@ -534,13 +756,20 @@ int main(int argc, char **argv)
             }
 
             if (s_hud_on) {
-                int bx = sw - 260;
-                draw_rect(fb, stride, sw, sh, bx, 4, 256, 26, PAPP_RGB565(18, 24, 38));
-                char hud[48];
-                snprintf(hud, sizeof(hud), "%2luFPS %2luK %lums Q%u %s",
+                int bx = sw - 380;
+                draw_rect(fb, stride, sw, sh, bx, 4, 376, 26, PAPP_RGB565(18, 24, 38));
+                char hud[56];
+                snprintf(hud, sizeof(hud), "%s %2luF %2luK %lums %s",
+                         is_elv1 ? "ELV1" : "JPG",
                          (unsigned long)cur_fps, (unsigned long)last_kb, (unsigned long)last_dec_ms,
-                         (unsigned)s_quality, s_aud_running ? "A+" : "A-");
-                draw_text(fb, stride, sw, sh, bx + 6, 11, hud, PAPP_RGB565(130, 235, 255), 1);
+                         s_aud_running ? (s_aud_mono ? "AM" : "AS") : "A-");
+                draw_text(fb, stride, sw, sh, bx + 6, 11, hud,
+                          is_elv1 ? PAPP_RGB565(170, 255, 160) : PAPP_RGB565(130, 235, 255), 1);
+                draw_rect(fb, stride, sw, sh, sw - 148, 6, 44, 22, PAPP_RGB565(46, 98, 148));
+                draw_text(fb, stride, sw, sh, sw - 138, 13, "MON", PAPP_RGB565(255, 255, 255), 1);
+                draw_rect(fb, stride, sw, sh, sw - 100, 6, 44, 22,
+                          s_pan_mode ? PAPP_RGB565(138, 84, 180) : PAPP_RGB565(46, 118, 108));
+                draw_text(fb, stride, sw, sh, sw - 90, 13, s_pan_mode ? "PAN" : "FIT", PAPP_RGB565(255, 255, 255), 1);
                 draw_rect(fb, stride, sw, sh, sw - 52, 6, 46, 22, PAPP_RGB565(180, 45, 55));
                 draw_text(fb, stride, sw, sh, sw - 42, 13, "EXIT", PAPP_RGB565(255, 255, 255), 1);
             }
@@ -549,6 +778,7 @@ int main(int argc, char **argv)
     }
 
     stop_audio();
+    elv_live_free();
     net->close(sk);
     papp_free(jbuf);
     papp_disp_surface_destroy(surf);

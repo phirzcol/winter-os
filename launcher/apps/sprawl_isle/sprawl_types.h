@@ -31,6 +31,7 @@ typedef enum {
     CLASS_GADGETEER,
     CLASS_RANGER,
     CLASS_BOXER,
+    CLASS_WITCH,
     CLASS_COUNT,
 } sp_class_t;
 
@@ -124,9 +125,9 @@ typedef struct {
 
 extern const sp_loot_def_t g_loot_defs[LOOT_COUNT];
 
-/* ── World Grid Limits (Supports Small 64x48, Medium 96x60, Large 128x80, Huge 224x168, Continent 296x224!) ── */
-#define SP_MAX_MAP_W  304
-#define SP_MAX_MAP_H  240
+/* ── World Grid Limits (Supports up to FULL 1:1 864x672 [1,728m x 1,344m] Twin-World Streaming!) ── */
+#define SP_MAX_MAP_W  896
+#define SP_MAX_MAP_H  688
 #define SP_MAX_CHUNKS 300
 #define SP_ISLE_W     96
 #define SP_ISLE_H     60
@@ -258,12 +259,20 @@ typedef enum {
     PROP_QUEST_BOARD,   /* Wall-mounted Guild Quest & Bounty Board w/ Pinned Parchments & Map */
     PROP_WEAPON_RACK,   /* Guild Hall Wall Weapon Rack displaying Swords, Spears & Battle-Axe */
     PROP_RUG,           /* Warm Woven Geometric Tavern / Guild Hall Floor Rug (non-solid) */
+    PROP_GIANT_CARROT,  /* Colossal Volcanic-Soil Giant Carrot (Carrotvale Bunny-Girl Village!) */
+    PROP_STANDING_STONE,/* Skyrim-style Carved Rune Standing Stone Monolith Circle! */
+    PROP_AMBUSH_CART,   /* Baldur's Gate-style Overturned Roadside Ambush Merchant Wagon! */
+    PROP_LEAF_PUZZLE,   /* Harry Potter-style Swirling Floating Golden-Leaf Rune Puzzle Ring! */
+    PROP_HACK_NODE,     /* Cyberpunk-Steampunk Clockwork Brass Data-Relay Hack Terminal! */
+    PROP_WASP_HIVE,     /* Papery Giant Wasp Hive Mound (spawns Giant Wasp swarms!) */
+    PROP_LAMIA_NEST,    /* Mossy Serpentine Underground Lamia Nest Vault Entrance! */
+    PROP_CW_WALL_ARC,   /* Curved Steampunk Brass-Trimmed City Wall Arc (3 arcs + 3 gates = whole 144m city!) */
 } sp_prop_kind_t;
 
 #define SP_PLAQUE_COUNT 48
 #define SP_SECRET_PLAQUE_FIRST 40
 
-#define SP_MAX_PROPS   2400
+#define SP_MAX_PROPS   5200
 #define SP_MAX_PORTALS 12
 
 typedef struct {
@@ -355,9 +364,14 @@ typedef enum {
     EN_GOBLIN,          /* Hunched Mossy Swamp Goblin raider w/ jagged blade */
     EN_FERAL_ZOMBIE,    /* Rotting Bog Feral Ghoul/Zombie (distinct hunched bone-rib look vs village zombies!) */
     EN_BIG_BAD,         /* Malakor, The Hollow Sovereign — Main Storyline Final Big Bad! */
+    EN_GIANT_WASP,      /* Oversized Hovering Yellow-Black Striped Giant Wasp w/ Barbed Stinger! */
+    EN_WOOD_DRYAD,      /* Tall Bark-and-Emerald Wood Dryad Forest Spirit w/ Antler Crown! */
+    EN_HORNED_BUNNY,    /* Fluffy Isekai Almiraj Horned Bunny (Carrotvale Giant Carrot Thief!) */
+    EN_WOLF_KOBOLD,     /* Canine Wolf-Headed Armored Kobold Raider w/ Buckler & Polearm! */
+    EN_LAMIA_WILD,      /* Underground Serpentine Lamia Guardian (Swamps, Lowlands & Lagoons!) */
 } sp_enemy_kind_t;
 
-#define SP_MAX_ENEMIES 48
+#define SP_MAX_ENEMIES 96
 
 typedef struct {
     bool active;
@@ -388,12 +402,26 @@ typedef struct {
     uint8_t style;      /* Hero class 0..6 for bespoke class magic/slash sprite! */
     bool from_player;
     float x, y, z;
-    float vx, vz;
-    float yaw;
+    float vx, vy, vz;
+    float yaw, pitch;
     float life;
     float radius;
     int dmg;
 } sp_proj_t;
+
+/* ── Skyrim-Style Center Reticle Look Target ────────────────────────────── */
+typedef enum {
+    RET_NONE = 0,
+    RET_NPC,
+    RET_DROP,
+    RET_DEATH_PACK,
+    RET_TENT,
+    RET_PORTAL,
+    RET_PROP,
+    RET_INN_EXIT,
+    RET_TRAIN,
+    RET_ISLAND_KIOSK,
+} sp_reticle_kind_t;
 
 /* ── Emote Definitions ──────────────────────────────────────────────────── */
 #define SP_EMOTE_COUNT 12
@@ -590,15 +618,18 @@ typedef struct {
     int         mission_enemies_left;
     float       return_x, return_z;
 
-    /* World Tile Grid & Height (points to active zone, chunked up to 192x144!) */
-    int     map_w, map_h;
-    uint8_t tiles[SP_MAX_MAP_W * SP_MAX_MAP_H];
-    float   heights[SP_MAX_MAP_W * SP_MAX_MAP_H];
+    /* World Tile Grid & Height (heap-allocated in PSRAM up to 896x688; sliding-window streamed when >300 chunks!) */
+    int      map_w, map_h;
+    uint8_t *tiles;
+    float   *heights;
     e3d_mesh *terrain_chunks[SP_MAX_CHUNKS];
-    e3d_mesh *mid_chunks[SP_MAX_CHUNKS];   /* Preloaded finer 2x2 textured Mid-LOD chunks! */
-    e3d_mesh *lod_chunks[SP_MAX_CHUNKS];   /* Preloaded ultra-cheap 4x4 untextured Far-LOD color-bleed chunks! */
-    float   chunk_cx[SP_MAX_CHUNKS], chunk_cz[SP_MAX_CHUNKS];
-    int     nchunks;
+    e3d_mesh *mid_chunks[SP_MAX_CHUNKS];   /* Preloaded/streamed 2x2 textured Mid-LOD chunks! */
+    e3d_mesh *lod_chunks[SP_MAX_CHUNKS];   /* Preloaded/streamed 4x4 untextured Far-LOD color-bleed chunks! */
+    float    chunk_cx[SP_MAX_CHUNKS], chunk_cz[SP_MAX_CHUNKS];
+    int16_t  chunk_gx[SP_MAX_CHUNKS], chunk_gz[SP_MAX_CHUNKS];
+    int      nchunks;
+    bool     stream_terrain;
+    int      stream_pcx, stream_pcz;
     e3d_mesh *ocean_mesh;
 
     /* Custom Map & Linked Seamless Regions (.spmap) */
@@ -683,6 +714,8 @@ typedef struct {
     uint8_t      fog_mode;      /* 0 = OFF, 1 = Near, 2 = Mid, 3 = Full */
     bool         far_lod;       /* true = Skyrim-style Far-LOD color bleed into fog */
     bool         show_fps;      /* toggleable in MENU [M] */
+    bool         show_party_hud;/* toggleable in Settings (default OFF for clean HUD!) */
+    bool         show_touch_hud;/* toggleable in Settings (default OFF for clean HUD / gamepad cruise!) */
     uint8_t      target_fps;    /* 0 = Off (Uncapped), 20, 30, 60 FPS Limiter! */
     bool         perf_surf;     /* Hardware PPA Performance Surface (768x450 / 768x432 / 640x384 -> PPA FIT!) */
     bool         surf_recreate_req; /* Signals main loop to live-recreate surface + e3d! */
@@ -692,6 +725,17 @@ typedef struct {
     uint8_t      audio_mode;    /* 0=BGM+SFX, 1=SFX Only, 2=Music Only, 3=Mute */
     uint8_t      prev_audio_mode;/* Remembered mode when toggling Voice/Audio Mute! */
     float        zone_banner_t; /* Top location title fades out after 30s */
+
+    /* Skyrim-Style Center Target Reticle & 3D Aim Convergence */
+    sp_reticle_kind_t reticle_kind;
+    int               reticle_idx;
+    char              reticle_verb[16];
+    char              reticle_name[40];
+    bool              reticle_on_enemy;
+    bool              aim_has_hit;
+    float             aim_hit_x, aim_hit_y, aim_hit_z;
+    float             return_yaw;   /* Outward street-facing yaw saved when entering any building */
+    float             door_cd;      /* Cooldown preventing accidental double-tap / flash-loop through doors */
 
     /* Skyrim-Style Controller Layout & Remapper State */
     uint8_t      ctrl_preset;          /* 0=Skyrim (Xbox), 1=Classic Handheld, 2=Custom */

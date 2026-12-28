@@ -444,9 +444,29 @@ class ZoneWorld:
         self.tiles = [TILE_GRASS] * (w * h)
         self.heights = [0.0] * (w * h)
         self.props = []    # list of dict: kind, x, y, z, yaw, radius, solid, variant, label
+        self.prop_grid = {}
+        self.prop_big = []
+        self.grid_cell = 32.0 if max(w, h) > 300 else 16.0
+        self.is_underground = False
         self.enemies = []  # list of dict: idx, active, kind, is_boss, is_wild, home_x, home_z, x, y, z, yaw, hp, max_hp, atk, speed, xp
         self.npcs = []     # list of dict: idx, name, x, y, z, yaw
         self.portals = []  # list of dict: label, target_map, x, z, dst_x, dst_z
+
+    def rebuild_prop_grid(self):
+        self.prop_grid = {}
+        self.prop_big = []
+        cs = self.grid_cell
+        for idx, pr in enumerate(self.props):
+            if not pr["solid"]:
+                continue
+            if pr["kind"] == 65 and pr["variant"] >= 2:  # PROP_CASTLE_WALL stretched curtain wall
+                self.prop_big.append(idx)
+                continue
+            if pr["radius"] <= 0.0:
+                continue
+            cx = int(math.floor(pr["x"] / cs))
+            cz = int(math.floor(pr["z"] / cs))
+            self.prop_grid.setdefault((cx, cz), []).append(idx)
 
     def height_at(self, wx, wz):
         tx = max(0, min(self.w - 1, int(math.floor(wx / 2.0))))
@@ -459,16 +479,60 @@ class ZoneWorld:
             tz = int(math.floor(pz / 2.0))
             if tx < 1 or tx >= self.w - 1 or tz < 1 or tz >= self.h - 1:
                 return False
-            if tile_is_blocked(self.tiles[tz * self.w + tx]):
+            t = self.tiles[tz * self.w + tx]
+            if TILE_WALL_STONE <= t <= TILE_FENCE:
                 return False
-        for pr in self.props:
-            if not pr["solid"] or pr["radius"] <= 0.0:
-                continue
-            dx = wx - pr["x"]
-            dz = wz - pr["z"]
-            rr = radius + pr["radius"]
-            if dx * dx + dz * dz < rr * rr:
-                return False
+            if not self.is_underground and self.zone_id == ZONE_ISLAND:
+                if self.heights[tz * self.w + tx] < -1.05:
+                    return False
+        if self.prop_grid or self.prop_big:
+            cs = self.grid_cell
+            cx0 = int(math.floor((wx - radius - 4.8) / cs))
+            cx1 = int(math.floor((wx + radius + 4.8) / cs))
+            cz0 = int(math.floor((wz - radius - 4.8) / cs))
+            cz1 = int(math.floor((wz + radius + 4.8) / cs))
+            for cz in range(cz0, cz1 + 1):
+                for cx in range(cx0, cx1 + 1):
+                    for idx in self.prop_grid.get((cx, cz), ()):
+                        pr = self.props[idx]
+                        if pr["kind"] == 68:  # PROP_CASTLE_GATE: open central archway, solid twin turrets at +/-3.1m
+                            yr = math.radians(pr["yaw"])
+                            c_y, s_y = math.cos(yr), math.sin(yr)
+                            dx, dz = wx - pr["x"], wz - pr["z"]
+                            lx = dx * c_y + dz * s_y
+                            lz = -dx * s_y + dz * c_y
+                            rr = radius + 1.05
+                            if (lx - 3.1) ** 2 + lz * lz < rr * rr or (lx + 3.1) ** 2 + lz * lz < rr * rr:
+                                return False
+                            continue
+                        dx = wx - pr["x"]
+                        dz = wz - pr["z"]
+                        rr = radius + pr["radius"]
+                        if dx * dx + dz * dz < rr * rr:
+                            return False
+            for idx in self.prop_big:
+                pr = self.props[idx]
+                hl = 3.1 * float(pr["variant"]) * 0.5
+                dx = wx - pr["x"]
+                dz = wz - pr["z"]
+                lim = hl + radius + 1.5
+                if dx * dx + dz * dz > lim * lim:
+                    continue
+                yr = math.radians(pr["yaw"])
+                c_y, s_y = math.cos(yr), math.sin(yr)
+                lx = dx * c_y + dz * s_y
+                lz = -dx * s_y + dz * c_y
+                if abs(lx) < hl + radius and abs(lz) < 1.05 + radius:
+                    return False
+        else:
+            for pr in self.props:
+                if not pr["solid"] or pr["radius"] <= 0.0:
+                    continue
+                dx = wx - pr["x"]
+                dz = wz - pr["z"]
+                rr = radius + pr["radius"]
+                if dx * dx + dz * dz < rr * rr:
+                    return False
         return True
 
     def add_prop(self, kind, x, z, yaw=0.0, radius=0.5, solid=True, variant=0):
@@ -778,6 +842,9 @@ def load_spmap_into_zone(path):
                 "dst_z": float(dz),
             })
 
+    bn = os.path.basename(path).lower()
+    zw.is_underground = any(k in bn for k in ("rd_", "grotto", "labyrinth", "steam_station", "vampire_castle", "sovereign_citadel", "gnome_station"))
+    zw.rebuild_prop_grid()
     return zw
 
 
@@ -811,12 +878,13 @@ def build_four_bunks_inn():
     return zw
 
 MULTI_MAP_CATALOG = [
-    (0, "western_archipelago.spmap", "Western Archipelago (AI & Seafoa)"),
-    (1, "southern_island.spmap",     "Vampire Island (Mirehaven & Hollow Rest)"),
+    (0, "0_archipelago_land.spmap",  "Twin Continent 1:1 (Clockwork, Highcrest, Dwarves, Elves)"),
+    (1, "0_archipelago_sea.spmap",   "Pirate Archipelago 1:1 (Port Tortuga, AI Isle, Vampire Isle)"),
     (2, "vampire_castle_f1.spmap",   "Vampire Castle (Main Floor)"),
-    (3, "continent.spmap",           "Continent (6 Cities & Launchpad)"),
-    (4, "gnome_station.spmap",       "Gnomish Space Station"),
-    (5, "sovereign_citadel.spmap",   "Sanctum of Malakor (Big Bad)"),
+    (3, "gnome_station.spmap",       "Gnomish Space Station #7"),
+    (4, "sovereign_citadel.spmap",   "Sanctum of Malakor (Big Bad)"),
+    (5, "steam_station_dest.spmap",  "Clockwork Deep Terminus"),
+    (6, "steam_station_south.spmap", "Vampire Isle Under-Station"),
 ]
 
 GUILD_FOLLOWER_DEFS = {
@@ -958,12 +1026,16 @@ class PersistentWorldServer:
         self.sock.settimeout(0.05)
 
         maps_dir_candidates = [
-            os.path.normpath(os.path.join(base_dir, "..", "..", "..", "pc_tools", "pc_launcher", "pc_sd", "maps")),
             os.path.normpath(os.path.join(base_dir, "..", "sd", "maps")),
+            os.path.normpath(os.path.join(base_dir, "..", "..", "..", "Perspone-SMO", "sd", "maps")),
+            os.path.normpath(os.path.join(base_dir, "..", "..", "..", "pc_tools", "pc_launcher", "pc_sd", "maps")),
             os.path.normpath(os.path.join(base_dir, "maps")),
         ]
-        self.maps_dir = next((d for d in maps_dir_candidates if os.path.isdir(d)), maps_dir_candidates[0])
-        default_arch = os.path.join(self.maps_dir, "western_archipelago.spmap")
+        self.maps_dir = next(
+            (d for d in maps_dir_candidates if os.path.exists(os.path.join(d, "0_archipelago_land.spmap"))),
+            next((d for d in maps_dir_candidates if os.path.isdir(d)), maps_dir_candidates[0]),
+        )
+        default_arch = os.path.join(self.maps_dir, "0_archipelago_land.spmap")
         chosen_map = map_path if map_path else (default_arch if os.path.exists(default_arch) else "")
         self.map_path = chosen_map
         self.maps = {}
@@ -973,7 +1045,7 @@ class PersistentWorldServer:
         else:
             self.island = build_sprawl_island()
         self.maps[0] = self.island
-        self.map_files[0] = "western_archipelago.spmap"
+        self.map_files[0] = "0_archipelago_land.spmap"
         # Load all additional explorable realm maps so players & Winter can travel across every island/continent!
         for mid, mfile, mlabel in MULTI_MAP_CATALOG:
             if mid == 0:
@@ -1977,7 +2049,7 @@ def main():
     ap.add_argument("--http-port", type=int, default=8789, help="HTTP status/control port (default 8789)")
     ap.add_argument("--name", default="Sprawl World", help="Beacon display name (max 15 chars)")
     ap.add_argument("--state", default="", help="Path to world_state.json")
-    ap.add_argument("--map", default="", help="Optional .spmap path (defaults to western_archipelago.spmap)")
+    ap.add_argument("--map", default="", help="Optional .spmap path (defaults to 0_archipelago_land.spmap)")
     args = ap.parse_args()
 
     srv = PersistentWorldServer(

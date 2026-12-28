@@ -443,12 +443,12 @@ static void apply_world_sync(sp_game_t *g, const sp_pkt_t *p) {
         sp_meshes_apply_theme(g->e3d, g->map_theme);
         sp_world_recolor_lod(g);
     }
-    /* Follow host cleanly between Island <-> Four Bunks Inn */
-    if (p->zone == (uint8_t)ZONE_INN && g->zone == ZONE_ISLAND) {
+    /* Let each player enter/exit buildings independently (do not yank players back into Inn!) */
+    if (p->zone == (uint8_t)ZONE_INN && g->zone == ZONE_ISLAND && g->door_cd <= 0.0f && !g->is_custom_map) {
         g->return_x = g->px; g->return_z = g->pz;
         sp_world_load_inn(g);
         sp_followers_warp_to_player(g);
-    } else if (p->zone == (uint8_t)ZONE_ISLAND && g->zone != ZONE_ISLAND) {
+    } else if (p->zone == (uint8_t)ZONE_ISLAND && g->zone != ZONE_ISLAND && g->door_cd <= 0.0f && !g->is_custom_map) {
         sp_cmap_load_home(g, g->return_x > 10.0f ? g->return_x : 96.0f,
                              g->return_z > 10.0f ? g->return_z : 67.5f,
                              g->return_x > 10.0f);

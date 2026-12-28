@@ -69,6 +69,9 @@ bool sp_cmap_load_file(sp_game_t *g, const char *filename, float override_x, flo
 void sp_cmap_load_home(sp_game_t *g, float ox, float oz, bool use_override);
 void sp_cmap_check_region_edges(sp_game_t *g, float dt);
 bool sp_cmap_try_pickup_and_building_act(sp_game_t *g);
+const char *sp_cmap_building_name(const sp_prop_t *p, sp_prop_kind_t *out_int_kind);
+bool sp_cmap_act_portal(sp_game_t *g, int portal_idx);
+bool sp_cmap_act_prop(sp_game_t *g, int prop_idx);
 bool sp_ferry_is_portal(const sp_portal_t *pt);
 void sp_ferry_update(sp_game_t *g, float dt);
 void sp_ferry_skip(sp_game_t *g);

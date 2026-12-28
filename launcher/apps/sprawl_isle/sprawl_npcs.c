@@ -240,8 +240,10 @@ void sp_npcs_update(sp_game_t *g, float dt) {
                     if (step > md) step = md;
                     float nx = n->x + (mdx / md) * step;
                     float nz = n->z + (mdz / md) * step;
-                    /* Walk cleanly around minor obstacles without ever teleporting! */
-                    if (sp_world_is_walkable(g, nx, nz, 0.35f) || md < 4.0f) {
+                    /* Walk cleanly around minor obstacles without ever teleporting!
+                     * Skip collision scans when player is >95m away so distant continent NPCs cost ~0 CPU! */
+                    float pdx_s = g->px - n->x, pdz_s = g->pz - n->z;
+                    if (pdx_s * pdx_s + pdz_s * pdz_s > 95.0f * 95.0f || sp_world_is_walkable(g, nx, nz, 0.35f) || md < 4.0f) {
                         n->x = nx; n->z = nz;
                     } else {
                         /* Gentle sidestep around obstacle */
@@ -264,6 +266,7 @@ void sp_npcs_update(sp_game_t *g, float dt) {
 
         float dx = g->px - n->x, dz = g->pz - n->z;
         float d2 = dx * dx + dz * dz;
+        if (d2 > 85.0f * 85.0f) continue; /* Freeze far-away continent NPCs (>85m) at zero CPU cost! */
         if (thin_client && d2 > 144.0f) continue;
 
         n->y = sp_world_height_at(g, n->x, n->z);
@@ -605,7 +608,7 @@ static sp_class_t npc_default_class(int role_id) {
 
 static const char *summon_class_name(sp_class_t cls) {
     static const char *names[CLASS_COUNT] = {
-        "Alden", "Lyra", "Sera", "Garrick", "Pip", "Sylvi", "Rocco"
+        "Alden", "Lyra", "Sera", "Garrick", "Pip", "Sylvi", "Rocco", "Morgana"
     };
     return ((int)cls >= 0 && (int)cls < CLASS_COUNT) ? names[cls] : "Ally";
 }
@@ -914,7 +917,8 @@ void sp_followers_update(sp_game_t *g, float dt) {
         }
 
         bool is_ranged = (f->hero_class == CLASS_ARCHMAGE || f->hero_class == CLASS_PRIEST ||
-                          f->hero_class == CLASS_GADGETEER || f->hero_class == CLASS_RANGER);
+                          f->hero_class == CLASS_GADGETEER || f->hero_class == CLASS_RANGER ||
+                          f->hero_class == CLASS_WITCH);
         float mx = 0.0f, mz = 0.0f;
         float spd = (f->hero_class == CLASS_BOXER || f->hero_class == CLASS_RANGER) ? 7.6f : 6.9f;
 

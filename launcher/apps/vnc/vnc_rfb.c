@@ -40,7 +40,8 @@ static inline void put_be32(uint8_t *p, uint32_t v)
 }
 
 #define RECV_BUF_SZ     (256u * 1024u)
-#define ZLIB_OUT_SZ     (1536u * 1024u)
+#define ZLIB_OUT_SZ     (4096u * 1024u)
+#define ZLIB_OUT_FALLBK (1536u * 1024u)
 #define TINFL_DICT_SZ   32768u
 
 typedef struct {
@@ -60,13 +61,20 @@ static vnc_cfg_t            s_cfg;
 
 static volatile uint16_t    s_srv_w;
 static volatile uint16_t    s_srv_h;
+static volatile uint16_t    s_roi_x;
+static volatile uint16_t    s_roi_y;
+static volatile uint16_t    s_roi_w;
+static volatile uint16_t    s_roi_h;
 static volatile uint32_t    s_frames;
+static volatile uint64_t    s_rx_bytes;
+static volatile uint64_t    s_rx_wait_us;
 static volatile bool        s_ext_resize;
 static uint32_t             s_screen_id;
 static bool                 s_auto_resized;
 
 static uint8_t             *s_recv_buf;
 static uint8_t             *s_zlib_out;
+static size_t               s_zlib_out_cap;
 static uint16_t            *s_tile_buf;
 static rfb_zstream_t       *s_zstreams;   /* 0..3 = Tight, 4 = ZRLE */
 
@@ -96,12 +104,15 @@ static bool sock_recv_exact(void *buf, size_t len)
     if (!s_net || !s_sock) return false;
     uint8_t *p = (uint8_t *)buf;
     size_t off = 0;
+    uint64_t t0 = papp_time_us();
     while (off < len && !s_stop_flag && !papp_exit_requested()) {
         int n = s_net->recv(s_sock, p + off, len - off, 500);
         if (n == PAPP_E_TIMEOUT) continue;
         if (n <= 0) return false;
         off += (size_t)n;
     }
+    s_rx_bytes += (uint64_t)off;
+    s_rx_wait_us += (papp_time_us() - t0);
     return off == len;
 }
 
@@ -116,8 +127,11 @@ static bool sock_skip(size_t len)
     return true;
 }
 
-static size_t zstream_inflate(rfb_zstream_t *zs, const uint8_t *in, size_t in_len,
-                              uint8_t *out, size_t out_cap)
+/* Feed EVERY compressed byte of a Z_SYNC_FLUSH block through tinfl — NEVER stop early
+ * when out_pos == out_cap, otherwise trailing Z_SYNC_FLUSH bytes stay unread and corrupt
+ * every subsequent rectangle on that persistent RFB zlib stream! */
+static size_t zstream_inflate_feed(rfb_zstream_t *zs, const uint8_t *in, size_t in_len,
+                                   uint8_t *out, size_t out_cap, size_t out_pos)
 {
     if (!zs->inited) {
         tinfl_init(&zs->dec);
@@ -126,40 +140,74 @@ static size_t zstream_inflate(rfb_zstream_t *zs, const uint8_t *in, size_t in_le
     }
     size_t in_rem = in_len;
     const uint8_t *ip = in;
-    size_t out_pos = 0;
-    while (in_rem > 0 && out_pos < out_cap) {
+    while (in_rem > 0) {
         size_t ib = in_rem;
         size_t ob = TINFL_DICT_SZ - zs->dict_ofs;
         tinfl_status st = tinfl_decompress(
             &zs->dec, ip, &ib,
             zs->dict, zs->dict + zs->dict_ofs, &ob,
             TINFL_FLAG_HAS_MORE_INPUT | TINFL_FLAG_PARSE_ZLIB_HEADER);
-        if (ob > 0) {
+        if (ob > 0 && out && out_pos < out_cap) {
             size_t cp = (out_pos + ob <= out_cap) ? ob : (out_cap - out_pos);
-            if (cp > 0) {
-                memcpy(out + out_pos, zs->dict + zs->dict_ofs, cp);
-                out_pos += cp;
-            }
+            memcpy(out + out_pos, zs->dict + zs->dict_ofs, cp);
+            out_pos += cp;
         }
         zs->dict_ofs = (zs->dict_ofs + ob) & (TINFL_DICT_SZ - 1u);
         ip += ib;
         in_rem -= ib;
-        if (st <= TINFL_STATUS_DONE) break;
+        if (st < TINFL_STATUS_DONE) break; /* error */
+        if (st == TINFL_STATUS_DONE) break;
         if (ib == 0 && ob == 0) break;
     }
     return out_pos;
 }
 
+/* Stream-receive `comp_len` bytes from socket in RECV_BUF_SZ chunks and inflate ALL of them
+ * into `out` (up to `out_cap`), draining any excess through tinfl so the zlib state NEVER desyncs. */
+static bool zstream_recv_and_inflate(rfb_zstream_t *zs, uint32_t comp_len,
+                                     uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    size_t out_pos = 0;
+    uint32_t rem = comp_len;
+    while (rem > 0) {
+        size_t chunk = rem > RECV_BUF_SZ ? RECV_BUF_SZ : (size_t)rem;
+        if (!sock_recv_exact(s_recv_buf, chunk)) return false;
+        out_pos = zstream_inflate_feed(zs, s_recv_buf, chunk, out, out_cap, out_pos);
+        rem -= (uint32_t)chunk;
+    }
+    if (out_len) *out_len = out_pos;
+    return true;
+}
+
 static void send_fb_update_req(bool incremental, uint16_t w, uint16_t h)
 {
+    uint16_t rx = 0, ry = 0, rw = w, rh = h;
+    uint16_t cx = s_roi_x, cy = s_roi_y, cw = s_roi_w, ch = s_roi_h;
+    if (cw > 0 && ch > 0 && cx < w && cy < h) {
+        rx = cx;
+        ry = cy;
+        rw = (cx + cw <= w) ? cw : (uint16_t)(w - cx);
+        rh = (cy + ch <= h) ? ch : (uint16_t)(h - cy);
+    }
     uint8_t msg[10];
     msg[0] = 3; /* FramebufferUpdateRequest */
     msg[1] = incremental ? 1 : 0;
-    put_be16(&msg[2], 0);
-    put_be16(&msg[4], 0);
-    put_be16(&msg[6], w);
-    put_be16(&msg[8], h);
+    put_be16(&msg[2], rx);
+    put_be16(&msg[4], ry);
+    put_be16(&msg[6], rw);
+    put_be16(&msg[8], rh);
     (void)sock_send_all(msg, sizeof(msg));
+}
+
+void vnc_set_roi(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
+{
+    s_roi_x = x;
+    s_roi_y = y;
+    s_roi_w = w;
+    s_roi_h = h;
+    if (s_state == VNC_ST_CONNECTED && s_srv_w && s_srv_h) {
+        send_fb_update_req(false, s_srv_w, s_srv_h);
+    }
 }
 
 void vnc_send_desktop_size(uint16_t w, uint16_t h)
@@ -462,17 +510,16 @@ static bool decode_tight(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
     } else {
         uint32_t clen = 0;
         if (!read_compact_len(&clen)) return false;
-        if (clen > RECV_BUF_SZ) return sock_skip(clen);
-        if (!sock_recv_exact(s_recv_buf, clen)) return false;
-        src_len = zstream_inflate(&s_zstreams[sid], s_recv_buf, clen,
-                                  s_zlib_out, data_sz <= ZLIB_OUT_SZ ? data_sz : ZLIB_OUT_SZ);
+        if (!zstream_recv_and_inflate(&s_zstreams[sid], clen, s_zlib_out,
+                                      data_sz <= s_zlib_out_cap ? data_sz : s_zlib_out_cap, &src_len))
+            return false;
         src = s_zlib_out;
     }
 
     if (!s_cfg.cb.on_pixels || src_len == 0) return true;
     if (ncols == 2) {
-        uint16_t row_px[1280];
-        uint16_t cw = w > 1280 ? 1280 : w;
+        static uint16_t row_px[2048];
+        uint16_t cw = w > 2048 ? 2048 : w;
         for (uint16_t r = 0; r < h; r++) {
             size_t rb = (size_t)r * row_bytes;
             for (uint16_t c = 0; c < cw; c++) {
@@ -483,8 +530,8 @@ static bool decode_tight(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
             s_cfg.cb.on_pixels(s_cfg.cb_ctx, x, (uint16_t)(y + r), cw, 1, row_px);
         }
     } else if (ncols > 2) {
-        uint16_t row_px[1280];
-        uint16_t cw = w > 1280 ? 1280 : w;
+        static uint16_t row_px[2048];
+        uint16_t cw = w > 2048 ? 2048 : w;
         for (uint16_t r = 0; r < h; r++) {
             size_t rb = (size_t)r * row_bytes;
             for (uint16_t c = 0; c < cw; c++) {
@@ -496,6 +543,35 @@ static bool decode_tight(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
     } else if (flt_id == 0) {
         if (src_len >= (size_t)w * h * 2u) {
             s_cfg.cb.on_pixels(s_cfg.cb_ctx, x, y, w, h, (const uint16_t *)src);
+        }
+    } else if (flt_id == 2) {
+        /* RFB Tight GradientFilter (RGB565): pred = clamp(left + top - top_left) per channel */
+        if (src_len >= (size_t)w * h * 2u && w <= 2048) {
+            static uint16_t prev_row[2048];
+            static uint16_t cur_row[2048];
+            memset(prev_row, 0, (size_t)w * sizeof(uint16_t));
+            const uint16_t *in_px = (const uint16_t *)src;
+            for (uint16_t r = 0; r < h; r++) {
+                int lr = 0, lg = 0, lb = 0;
+                int tlr = 0, tlg = 0, tlb = 0;
+                for (uint16_t c = 0; c < w; c++) {
+                    uint16_t tp = prev_row[c];
+                    int tr = (tp >> 11) & 31, tg = (tp >> 5) & 63, tb = tp & 31;
+                    int pr = lr + tr - tlr; if (pr < 0) pr = 0; else if (pr > 31) pr = 31;
+                    int pg = lg + tg - tlg; if (pg < 0) pg = 0; else if (pg > 63) pg = 63;
+                    int pb = lb + tb - tlb; if (pb < 0) pb = 0; else if (pb > 31) pb = 31;
+                    uint16_t dp = in_px[(size_t)r * w + c];
+                    int rr = (pr + ((dp >> 11) & 31)) & 31;
+                    int rg = (pg + ((dp >> 5) & 63)) & 63;
+                    int rb = (pb + (dp & 31)) & 31;
+                    uint16_t outp = (uint16_t)((rr << 11) | (rg << 5) | rb);
+                    cur_row[c] = outp;
+                    tlr = tr; tlg = tg; tlb = tb;
+                    lr = rr; lg = rg; lb = rb;
+                }
+                memcpy(prev_row, cur_row, (size_t)w * sizeof(uint16_t));
+                s_cfg.cb.on_pixels(s_cfg.cb_ctx, x, (uint16_t)(y + r), w, 1, cur_row);
+            }
         }
     }
     return true;
@@ -586,10 +662,11 @@ static bool decode_zrle(uint16_t x, uint16_t y, uint16_t w, uint16_t h)
     if (!sock_recv_exact(len4, 4)) return false;
     uint32_t zlen = be32(len4);
     if (zlen == 0) return true;
-    if (zlen > RECV_BUF_SZ) return sock_skip(zlen);
-    if (!sock_recv_exact(s_recv_buf, zlen)) return false;
 
-    size_t dlen = zstream_inflate(&s_zstreams[4], s_recv_buf, zlen, s_zlib_out, ZLIB_OUT_SZ);
+    size_t dlen = 0;
+    if (!zstream_recv_and_inflate(&s_zstreams[4], zlen, s_zlib_out, s_zlib_out_cap, &dlen))
+        return false;
+
     size_t pos = 0;
     for (uint16_t ty = 0; ty < h && pos < dlen; ty = (uint16_t)(ty + 64)) {
         uint16_t th = (uint16_t)((h - ty > 64) ? 64 : (h - ty));
@@ -662,8 +739,11 @@ static int vnc_rx_thread(void *arg)
     s_ext_resize = false;
     s_auto_resized = false;
 
-    /* Initial full framebuffer request */
+    /* Initial full framebuffer request + 1 pre-requested incremental update!
+     * Keeping 1 pre-request in flight eliminates the pull-and-wait TCP RTT stall
+     * so the PC captures/encodes frame N+1 WHILE the P4 decodes frame N! */
     send_fb_update_req(false, s_srv_w, s_srv_h);
+    send_fb_update_req(true, s_srv_w, s_srv_h);
 
     while (!s_stop_flag && !papp_exit_requested()) {
         uint8_t mtype = 0;
@@ -676,6 +756,9 @@ static int vnc_rx_thread(void *arg)
             uint16_t nrects = be16(&hdr[1]);
             bool got_pixels = false;
             bool need_full = false;
+
+            /* Pre-request next incremental frame IMMEDIATELY before decoding this frame! */
+            if (nrects > 0 && !s_stop_flag) send_fb_update_req(true, s_srv_w, s_srv_h);
 
             for (uint16_t i = 0; i < nrects && !s_stop_flag; i++) {
                 uint8_t rh[12];
@@ -736,7 +819,7 @@ static int vnc_rx_thread(void *arg)
                 s_frames++;
                 if (s_cfg.cb.on_frame_done) s_cfg.cb.on_frame_done(s_cfg.cb_ctx);
             }
-            if (!s_stop_flag) send_fb_update_req(!need_full, s_srv_w, s_srv_h);
+            if (!s_stop_flag && (need_full || nrects == 0)) send_fb_update_req(!need_full, s_srv_w, s_srv_h);
         } else if (mtype == 1) {
             /* SetColourMapEntries */
             uint8_t h5[5];
@@ -777,7 +860,12 @@ bool vnc_start(const vnc_cfg_t *cfg)
 
     if (!s_tx_mu) s_tx_mu = papp_mutex_create(false);
     s_recv_buf = (uint8_t *)papp_alloc(RECV_BUF_SZ, 0, 16);
-    s_zlib_out = (uint8_t *)papp_alloc(ZLIB_OUT_SZ, 0, 16);
+    s_zlib_out = (uint8_t *)papp_alloc(ZLIB_OUT_SZ, PAPP_MEM_LARGE, 16);
+    s_zlib_out_cap = s_zlib_out ? ZLIB_OUT_SZ : 0;
+    if (!s_zlib_out) {
+        s_zlib_out = (uint8_t *)papp_alloc(ZLIB_OUT_FALLBK, 0, 16);
+        s_zlib_out_cap = s_zlib_out ? ZLIB_OUT_FALLBK : 0;
+    }
     s_tile_buf = (uint16_t *)papp_alloc(64u * 64u * sizeof(uint16_t), 0, 16);
     s_zstreams = (rfb_zstream_t *)papp_alloc(sizeof(rfb_zstream_t) * 5u, 0, 16);
     if (!s_recv_buf || !s_zlib_out || !s_tile_buf || !s_zstreams) {
@@ -788,10 +876,13 @@ bool vnc_start(const vnc_cfg_t *cfg)
     }
     memset(s_zstreams, 0, sizeof(rfb_zstream_t) * 5u);
 
+    s_frames = 0;
+    s_rx_bytes = 0;
+    s_rx_wait_us = 0;
     papp_thread_cfg_t tc = {
         .name = "vnc_rx",
         .stack_size = 16384,
-        .prio = PAPP_PRIO_NORMAL,
+        .prio = PAPP_PRIO_HIGH,
         .core = -1,
     };
     s_thread = papp_thread_create(vnc_rx_thread, NULL, &tc);
@@ -827,4 +918,6 @@ vnc_state_t vnc_state(void)          { return s_state; }
 uint16_t    vnc_server_w(void)       { return s_srv_w; }
 uint16_t    vnc_server_h(void)       { return s_srv_h; }
 uint32_t    vnc_frames(void)         { return s_frames; }
+uint64_t    vnc_rx_bytes(void)       { return s_rx_bytes; }
+uint64_t    vnc_rx_wait_us(void)     { return s_rx_wait_us; }
 bool        vnc_supports_resize(void){ return s_ext_resize; }
