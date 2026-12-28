@@ -68,6 +68,8 @@ static uint32_t s_rep_ms = 0;
 static int      s_rep_dir = 0;
 static bool     s_prev_touch = false;
 static int      s_touch_x = -1, s_touch_y = -1;
+static bool     s_menu_tap = false;
+static int      s_menu_tap_x = -1, s_menu_tap_y = -1;
 static bool     s_in_city_drive = false;
 static bool     s_in_road_drive = false;
 static int      s_disp_fps = 0;
@@ -264,6 +266,12 @@ float throttle()    { return s_throttle; }
 float brake()       { return s_brake; }
 bool  takeBack()    { bool b = s_back; s_back = false; return b; }
 bool  takeMapKey()  { bool m = s_quick_map; s_quick_map = false; return m; }
+bool  takeMenuTap(int &x, int &y) {
+    if (!s_menu_tap) return false;
+    s_menu_tap = false;
+    x = s_menu_tap_x; y = s_menu_tap_y;
+    return true;
+}
 bool  exitWanted()  { return s_exit_req || papp_exit_requested(); }
 
 bool update(bool mayTurn) {
@@ -363,7 +371,13 @@ bool update(bool mayTurn) {
             else if (inBox(BTN_PAUSE, px, py)) s_press = true;
             else if (!s_in_city_drive && !s_in_road_drive) {
                 if (inBox(BTN_BACK, px, py)) s_back = true;
-                else s_press = true; /* OK button or tap anywhere in menu confirms */
+                else if (inBox(BTN_OK, px, py)) s_press = true;
+                else {
+                    /* Direct screen tap -> routed to exact menu pill/row hit-testing! */
+                    s_menu_tap = true;
+                    s_menu_tap_x = px;
+                    s_menu_tap_y = py;
+                }
             }
         }
     }

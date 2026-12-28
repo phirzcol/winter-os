@@ -250,35 +250,39 @@ extern "C" int main(void) {
         bool press  = board::takePress();
         bool back   = board::takeBack();
         bool mapKey = board::takeMapKey();
+        int  tapX = -1, tapY = -1;
+        bool tapped = board::takeMenuTap(tapX, tapY);
         uint32_t ms = millis();
 
         switch (mode) {
             case Mode::Intro:
                 intro::render(dt);
-                if (press || back) { menu::reset(); setMode(Mode::Menu); }
+                if (press || back || tapped) { menu::reset(); setMode(Mode::Menu); }
                 break;
 
-            case Mode::Menu:
+            case Mode::Menu: {
                 drawStart(dt);
                 menu::render(board::batteryPercent(), !inCity);
-                switch (menu::update(clicks, press)) {
+                menu::Choice mc = tapped ? menu::tapMain(tapX, tapY) : menu::update(clicks, press);
+                switch (mc) {
                     case menu::START: setMode(Mode::View); break;
                     case menu::SHOW_HOW_TO: setMode(Mode::HowTo); break;
                     case menu::SHOW_SETTINGS: openSettings(Mode::Menu); break;
                     default: break;
                 }
                 break;
+            }
 
             case Mode::HowTo:
                 fullFrame();
                 if (HAS_WORLD && (clicks % 2)) howCity = !howCity;
                 menu::renderHowTo(howCity);
-                if (press || back) setMode(Mode::Menu);
+                if (press || back || tapped) setMode(Mode::Menu);
                 break;
 
             case Mode::Settings: {
                 if (back) { setMode(settingsFrom); break; }
-                menu::Change change = menu::updateSettings(clicks, press);
+                menu::Change change = tapped ? menu::tapSettings(tapX, tapY) : menu::updateSettings(clicks, press);
                 if (change == menu::DONE) { setMode(settingsFrom); break; }
                 if (change == menu::CHANGED) {
                     applySettings();
@@ -291,6 +295,11 @@ extern "C" int main(void) {
 
             case Mode::View:
                 if (back) { setMode(Mode::Menu); break; }
+                if (tapped) {
+                    /* Tap top panel switches ride; tap bottom half starts! */
+                    if (tapY < 115) clicks += (tapX < screen::cx) ? -1 : 1;
+                    else press = true;
+                }
                 if (clicks) pickRide(FIRST_RIDE + wrapIndex(ride - FIRST_RIDE + clicks, RIDES - FIRST_RIDE));
                 drawRide(dt, ms);
                 menu::renderView(rideName(), rideHint(), modeT);
@@ -303,11 +312,12 @@ extern "C" int main(void) {
             case Mode::Loading:
                 fullFrame();
                 loading::render(modeT);
-                if (press || back || modeT > LOADING_SECONDS) startRide();
+                if (press || back || tapped || modeT > LOADING_SECONDS) startRide();
                 break;
 
             case Mode::Play:
                 if (paused) {
+                    if (tapped && menu::tapPause(tapX, tapY, ROAD_CHOICES) >= 0) press = true;
                     if (back) { paused = false; clicks = 0; }
                     else {
                         menu::choice = wrapIndex(menu::choice + clicks, ROAD_CHOICES);
@@ -344,7 +354,7 @@ extern "C" int main(void) {
                 if (mode == Mode::Caught) game::renderCaught(modeT);
                 else game::renderWanted(modeT);
                 if (back && modeT > 0.4f) { menu::reset(); setMode(Mode::Menu); }
-                else if (press && modeT > 0.6f) {
+                else if ((press || tapped) && modeT > 0.6f) {
                     if (game::endChoice == 0) setMode(Mode::Play);
                     else { menu::reset(); setMode(Mode::Menu); }
                 }
@@ -368,6 +378,7 @@ extern "C" int main(void) {
 
             case Mode::CityPaused:
                 if (back) { setMode(Mode::City); break; }
+                if (tapped && menu::tapPause(tapX, tapY, CITY_CHOICES) >= 0) press = true;
                 menu::choice = wrapIndex(menu::choice + clicks, CITY_CHOICES);
                 drawCity(true);
                 menu::renderPause(CITY_PAUSE, CITY_CHOICES);
@@ -382,7 +393,7 @@ extern "C" int main(void) {
 
             case Mode::CityMap:
                 drawCityMap(dt, clicks);
-                if (press || back || mapKey) setMode(mapFromQuick ? Mode::City : Mode::CityPaused);
+                if (press || back || mapKey || tapped) setMode(mapFromQuick ? Mode::City : Mode::CityPaused);
                 break;
         }
 

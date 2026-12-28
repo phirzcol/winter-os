@@ -38,6 +38,24 @@ const Layout LAYOUTS[3] = {
   {52, -35, 35, 130, 30, &SPR_LOGO_XS, -68, 0},     // LANDSCAPE: logo left of the list
 };
 
+/* Direct tap hit-test on Start Menu pills (PLAY / HOW TO PLAY / SETTINGS) */
+Choice tapMain(int tx, int ty) {
+  const Layout &L = LAYOUTS[screen::shape()];
+  const int cx = screen::cx, cy = screen::cy;
+  for (int i = 0; i < COUNT; i++) {
+    int y = cy + L.listY + i * L.gap;
+    int x0 = cx + L.listX - L.pillW / 2 - 8;
+    int x1 = cx + L.listX + L.pillW / 2 + 8;
+    int y0 = y - L.pillH / 2 - 2;
+    int y1 = y + L.pillH / 2 + 2;
+    if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) {
+      selected = i;
+      return selected == PLAY ? START : selected == HOW_TO ? SHOW_HOW_TO : SHOW_SETTINGS;
+    }
+  }
+  return NONE;
+}
+
 // `battery` is the level in percent, or -1 on a board that has none to show.
 // `logo`: draw it too. Over the city the display adds it (see logoPlace).
 void render(int battery, bool logo) {
@@ -141,6 +159,25 @@ const int LONG = 4;
 const int SETTING_INSET = 11;   // from the end of a pill to its text
 const int SETTING_EDGE = 4;     // the panel is this much larger than its lines
 
+/* Direct tap hit-test on any Settings row (selects AND cycles that exact row, or BACK!) */
+Change tapSettings(int tx, int ty) {
+  const SettingsLayout &L = lineCount > LONG ? LONG_LIST : SETTINGS_LAYOUTS[screen::shape()];
+  const int x0 = screen::cx - L.pillW / 2 - 6;
+  const int x1 = screen::cx + L.pillW / 2 + 6;
+  if (tx < x0 || tx > x1) return NOTHING;
+  for (int i = 0; i < lineCount; i++) {
+    const int y = screen::h - L.up - (lineCount - 1 - i) * L.gap;
+    if (ty >= y - L.gap / 2 && ty <= y + L.gap / 2) {
+      setting = i;
+      const Line &l = lines[setting];
+      if (!l.value) return DONE;
+      *l.value = wrapIndex(*l.value + 1, l.count);
+      return CHANGED;
+    }
+  }
+  return NOTHING;
+}
+
 void renderSettings() {
   const SettingsLayout &L = lineCount > LONG ? LONG_LIST : SETTINGS_LAYOUTS[screen::shape()];
   const int panelW = L.pillW + 2 * SETTING_EDGE, panelH = (lineCount - 1) * L.gap + L.pillH + 2 * SETTING_EDGE;
@@ -238,6 +275,22 @@ const PauseLayout PAUSES[3] = {{0, 26, 62}, {0, 26, 62}, {150, 25, 57}};
 const int PAUSE_H = 62, PAUSE_GAP = 26;   // height of the band without its choices, and one choice
 
 int choice = 0;
+
+/* Direct tap hit-test on Pause Menu items (RESUME / MAP / SETTINGS / RESTART / EXIT) */
+int tapPause(int tx, int ty, int count) {
+  const PauseLayout &L = PAUSES[screen::shape()];
+  const int cx = screen::cx, bh = PAUSE_H + count * PAUSE_GAP;
+  const int y0 = screen::cy - bh / 2;
+  if (tx < cx - 72 || tx > cx + 72) return -1;
+  for (int i = 0; i < count; i++) {
+    const int y = y0 + L.firstY + i * PAUSE_GAP;
+    if (ty >= y - PAUSE_GAP / 2 && ty <= y + PAUSE_GAP / 2) {
+      choice = i;
+      return i;
+    }
+  }
+  return -1;
+}
 
 void renderPause(const Sprite *const *items, int count) {
   const uint16_t pink = C(0xff3ea5);
