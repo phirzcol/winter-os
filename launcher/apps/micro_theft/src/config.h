@@ -62,8 +62,8 @@
 #define WORLD_DEFAULT    1        // 1 = the free city is the first choice after Play, on boards that have it
 #define WORLD_SPEED      0.58f    // your car, per second
 #define WORLD_SPEED_TURN 0.4f     // the same in a turn
-#define WORLD_TRAFFIC    24       // cars that drive around you
-#define WORLD_PEOPLE     16       // people around you, fewer than there are characters
+#define WORLD_TRAFFIC    40       // max cars capacity (active count scales 16..40 with Quality)
+#define WORLD_PEOPLE     17       // max unique pedestrians (18 unique sprites; scales 10..17 with Quality)
 #define WORLD_STAR_SECONDS   15.0f   // until one wanted star goes away
 #define WORLD_COP_EVERY      2.5f    // seconds between two new police cars
 #define WORLD_HOLD_SECONDS   1.4f    // standing next to a police car for this long = caught

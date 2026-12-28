@@ -34,7 +34,7 @@ inline bool blink() { return (int)(me.t * 6) & 1; }   // red or blue
 
 // ---------- Flat shapes ----------------------------------------------------------------
 // z8: the distance, 8.8. With -1 a shape is in front of everything.
-int16_t edgeL[H], edgeR[H];
+int16_t edgeL[MAX_H], edgeR[MAX_H];
 HOT void quad(const int *px, const int *py, uint8_t col, int z8) {   // four corners
   int y0 = H, y1 = -1;
   for (int i = 0; i < 4; i++) {
@@ -148,7 +148,7 @@ HOT void drawCar(int32_t wx, int32_t wy, int c, int s, const Paint &paint, const
   if (z < 655) return;
   const int fz = (c * eye.C + s * eye.S) >> 14, fx = (s * eye.C - c * eye.S) >> 14;   // its direction as the camera sees it
   const CarView o = {x * 16, z * 16, fx * HALF_PX >> 14, fz * HALF_PX >> 14, (int)(z >> 4) - 26};
-  const bool close = z < 7000;                          // small parts only show up close
+  const bool close = z < (quality >= 3 ? 16000 : quality >= 2 ? 12000 : 7000);  // detailed bumpers/wheels/plates farther out on HIGH/ULTRA
   static const Face SHADOW = {{-22, 36, 0}, {22, 36, 0}, {22, -36, 0}, {-22, -36, 0}},
     LEFT = {{-20, 34, 22}, {-20, -34, 22}, {-20, -34, 4}, {-20, 34, 4}}, RIGHT = {{20, -34, 22}, {20, 34, 22}, {20, 34, 4}, {20, -34, 4}},
     REAR = {{-20, -34, 22}, {20, -34, 22}, {20, -34, 4}, {-20, -34, 4}}, FRONT = {{20, 34, 22}, {-20, 34, 22}, {-20, 34, 4}, {20, 34, 4}},
@@ -210,7 +210,7 @@ void makePalm() {   // drawn once: trunk and leaves
 }
 
 // k: px per cell, 24.8. With `rows` only the top of it, the crown of a palm that fell.
-HOT void drawPalm(int sx, int base, int32_t k, int z8, uint8_t col, int rows = PALM_H, int bottom = H) {
+HOT void drawPalm(int sx, int base, int32_t k, int z8, uint8_t col, int rows = PALM_H, int bottom = MAX_H) {
   const int hh = (int)(k * 41 >> 14), ww = hh * PALM_W / PALM_H;   // 0.64 cells high
   if (hh < 3) return;
   const uint32_t stepV = (PALM_H << 16) / hh, stepU = (PALM_W << 16) / max(1, ww);

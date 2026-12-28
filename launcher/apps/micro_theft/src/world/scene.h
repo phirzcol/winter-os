@@ -6,21 +6,18 @@
 namespace world {
 
 uint8_t *fb;                               // the picture that is drawn now
-uint8_t wallEnd[W];                        // first row below the walls, per column
-uint16_t wallZ[W];                         // distance of the nearest wall, 8.8
+uint16_t wallEnd[MAX_W];                   // first row below the walls, per column (widened for up to 800x480!)
+uint16_t wallZ[MAX_W];                     // distance of the nearest wall, 8.8
 
 // ---------- Tables ------------------------------------------------------------------
-// The ground of a street depends on two places: across it from west to east (axisU)
-// and from north to south (axisV), both in 1/256 cell. groundLut says what the two
-// give together, for every kind of intersection.
 uint8_t axisU[1024], axisV[1024], groundLut[16][256];
-uint8_t skyCol[HORIZON];                   // sky color per row
-uint8_t colTop[W], colEnd[W];              // first and last row a round screen shows, per column
+uint8_t skyCol[MAX_HORIZON];               // sky color per row
+uint16_t colTop[MAX_W], colEnd[MAX_W];     // first and last row per column
 uint8_t halfDisc[57];                      // half the width of a disc with a radius of 28 px, per row
 uint8_t skylineH[1024];                    // far houses, for every direction
-int16_t tanX[W];                           // sideways step of the ray per column, 2.14
-uint16_t angX[W];                          // its angle, 1024 = all around
-uint32_t zRow[H];                          // distance of a ground row, 16.16
+int16_t tanX[MAX_W];                       // sideways step of the ray per column, 2.14
+uint16_t angX[MAX_W];                      // its angle, 1024 = all around
+uint32_t zRow[MAX_H];                      // distance of a ground row, 16.16
 
 void makeGround() {
   enum { SW, CURB, ROAD0, ROAD1, CENTER, BLOCK0, BLOCK1, FAR = 8 };   // FAR: the same on the east or south side
@@ -53,9 +50,27 @@ void makeGround() {
   }
 }
 
+void rebuildResolutionTables() {
+  for (int y = 0; y < HORIZON; y++) skyCol[y] = (uint8_t)(SKY + (y * 32) / HORIZON);
+  for (int x = 0; x < W; x++) {
+    const float t = (x - (W - 1) / 2.0f) / F, mid = (W - 1) / 2.0f;
+    tanX[x] = (int16_t)lroundf(t * 16384);
+    angX[x] = (uint16_t)(int)lroundf(atanf(t) * 1024 / FULL_TURN);
+    const int half = (int)ceilf(sqrtf(max(0.0f, (float)(W / 2 * W / 2) - (x - mid) * (x - mid))));
+#if SCREEN_ROUND
+    colTop[x] = (uint16_t)max(0, H / 2 - half);
+    colEnd[x] = (uint16_t)min(H, H / 2 + half);
+#else
+    (void)half; (void)mid;
+    colTop[x] = 0;
+    colEnd[x] = (uint16_t)H;
+#endif
+  }
+  for (int y = 0; y < H; y++) zRow[y] = y > HORIZON ? (uint32_t)(CAMH * F / (y - HORIZON) * 65536) : 0xffffffff;
+}
+
 void makeTables() {
   makeGround();
-  for (int y = 0; y < HORIZON; y++) skyCol[y] = SKY + y / 3;
   for (int i = 0; i <= 56; i++) halfDisc[i] = (uint8_t)sqrtf((float)(28 * 28 - (i - 28) * (i - 28)));
   uint32_t seed = 7;
   for (int i = 0; i < 1024;) {
@@ -64,21 +79,7 @@ void makeTables() {
     for (int k = 0; k < w && i < 1024; k++) skylineH[i++] = h;
     if (i < 1024) skylineH[i++] = 0;
   }
-  for (int x = 0; x < W; x++) {
-    const float t = (x - (W - 1) / 2.0f) / F, mid = (W - 1) / 2.0f;
-    tanX[x] = (int16_t)lroundf(t * 16384);
-    angX[x] = (uint16_t)(int)lroundf(atanf(t) * 1024 / FULL_TURN);
-    const int half = (int)ceilf(sqrtf(max(0.0f, (float)(W / 2 * W / 2) - (x - mid) * (x - mid))));
-#if SCREEN_ROUND
-    colTop[x] = max(0, H / 2 - half);
-    colEnd[x] = min(H, H / 2 + half);
-#else
-    (void)half; (void)mid;
-    colTop[x] = 0;
-    colEnd[x] = H;
-#endif
-  }
-  for (int y = 0; y < H; y++) zRow[y] = y > HORIZON ? (uint32_t)(CAMH * F / (y - HORIZON) * 65536) : 0xffffffff;
+  rebuildResolutionTables();
 }
 
 // ---------- Houses and sky ----------------------------------------------------------
@@ -95,7 +96,9 @@ inline void vlineIn(int x, int y0, int y1, int a, int e, uint8_t c) {   // the p
   if (e > a) vline(x, a, e, c);
 }
 inline int fadeOf(uint32_t z) {
-  const int f = ((int)(z >> 8) - 384) / 512;
+  /* Scale fog fade smoothly with ZMAX so distant buildings fade cleanly at 10..24 blocks! */
+  const int step = (quality >= 3) ? 900 : (quality >= 2) ? 720 : (quality >= 1) ? 580 : 512;
+  const int f = ((int)(z >> 8) - 384) / step;
   return f < 0 ? 0 : f > FADES - 1 ? FADES - 1 : f;
 }
 
@@ -112,14 +115,20 @@ HOT void wallColumn(int x, int y0, int y1, uint32_t z, int32_t s, int side, uint
   vline(x, y0, y1, WALL + ((h >> 8 & 3) + (tower ? 4 : 0)) * 2 * FADES + side * FADES + fade);
   const int32_t fp = FLOOR10 * s;          // one floor in rows, 16.16
   const int32_t roof = (HORIZON << 16) - (floors * FLOOR10 + ROOF10 - CAM10) * s;
-  if (fp > (5 << 15)) {
+  const int32_t winMinFp = (quality >= 2) ? (3 << 15) : (quality == 1) ? (4 << 15) : (5 << 15);
+  if (fp > winMinFp) {
     const uint32_t b = u * 5, in = b & 0xffff;
-    if (in > 14400 && in < 51100) {        // windows
+    /* ULTRA adds crisp vertical center mullions on close windows */
+    bool inWin = (in > 14400 && in < 51100);
+    if (quality >= 3 && inWin && fp > (14 << 16) && in > 31200 && in < 34300) inWin = false;
+    if (inWin) {        // windows
       const uint32_t r = hash(h + (b >> 16) * 7 + side * 131), lights = hash(r + 1);
       const uint8_t dark = DARK + (tower ? FADES : 0) + fade;
       const int32_t skip = (fp * 5) / 24, high = fp / 2;
       int32_t y = roof + ROOF10 * s + skip;
       const int n = tower ? floors : floors - 1;
+      const uint8_t sillCol = TRIM + (h >> 10) % 3 * FADES + fade;
+      const bool drawSill = (quality >= 2 && fp > (12 << 16));
       for (int k = 0; k < n; k++, y += fp) {
         int a = y >> 16, e = (y + high) >> 16;
         if (a >= y1) break;
@@ -127,16 +136,19 @@ HOT void wallColumn(int x, int y0, int y1, uint32_t z, int32_t s, int side, uint
         if (a < y0) a = y0;
         if (e > y1) e = y1;
         if (e <= a) e = a + 1;
-        vline(x, a, e, lights >> k & 1 ? LIT + (r >> (k * 2) & 3) % 3 * FADES + fade : dark);
+        bool isLit = (lights >> k & 1) != 0;
+        vline(x, a, e, isLit ? LIT + (r >> (k * 2) & 3) % 3 * FADES + fade : dark);
+        if (drawSill && e < y1) fb[e * W + x] = sillCol;
       }
       if (!tower && foot) vlineIn(x, y0, y1, HORIZON + ((CAM10 - 106) * s >> 16), HORIZON + ((CAM10 - 12) * s >> 16), SHOP + fade);
     }
   }
-  if (!tower || (h & 3) == 0) {            // line along the roof
+  if (!tower || (h & 3) == 0 || (quality >= 2 && (h & 1) == 0)) {   // neon trim along the roof
     const int a = roof >> 16;
     vlineIn(x, y0, y1, a, a + 1 + (19 * s >> 16), TRIM + (h >> 10) % 3 * FADES + fade);
   }
-  if (!tower && foot && fp > (8 << 16)) {  // awning over the shops
+  const int32_t awnMinFp = (quality >= 2) ? (5 << 16) : (8 << 16);
+  if (!tower && foot && fp > awnMinFp) {  // awning over the shops
     const int a = HORIZON + ((CAM10 - 147) * s >> 16);
     vlineIn(x, y0, y1, a, a + 1 + (16 * s >> 16), AWN + fade);
   }
@@ -157,28 +169,34 @@ HOT void drawSky(int x, int y0, int top, int angle, int discX, int skyline) {   
   for (int y = y0; y < skyEnd; y++, p += W) *p = skyCol[y];
   if (rgb[C_STAR] != rgb[SKY]) {   // it is dark enough for stars
     const uint32_t h = hash(angle);
-    const int y = (h >> 8) % 84;
-    if (h % 7 == 0 && y >= y0 && y < skyEnd) fb[y * W + x] = C_STAR;
+    const int y = (int)(((h >> 8) % 84) * HORIZON / 96);
+    if (h % (quality >= 2 ? 5 : 7) == 0 && y >= y0 && y < skyEnd) fb[y * W + x] = C_STAR;
   }
+  const int sR = max(6, discR * H / 240);
+  const int sUp = discUp * H / 240;
   const int off = x - discX;
-  if (off >= -discR && off <= discR) {
-    const int mid = HORIZON - discUp, hh = halfDisc[off * 28 / discR + 28] * discR / 28;
+  if (off >= -sR && off <= sR) {
+    const int mid = HORIZON - sUp, hh = halfDisc[off * 28 / sR + 28] * sR / 28;
+    const int stripeStep = max(6, 6 * H / 240);
     for (int y = max(y0, mid - hh); y < min(skyEnd, mid + hh + 1); y++) {
       const int d = y - mid;
-      fb[y * W + x] = discStripes && d > 3 && (d - 4) % 6 <= (d - 4) / 12 ? SUNLINE : SUN + (d + discR) * 8 / (2 * discR + 1);
+      const int d240 = d * 240 / H;
+      fb[y * W + x] = discStripes && d240 > 3 && (d - stripeStep / 2) % stripeStep <= max(0, (d240 - 4) / 12 * H / 240)
+          ? SUNLINE : SUN + (d + sR) * 8 / (2 * sR + 1);
     }
   }
   const int drift = (int)cloudDrift, clouds = (int)cloudsNow;
   for (int layer = 0; layer < 2; layer++) {   // clouds: far ones, and near ones that move faster and hang higher
     const int q = (layer ? angle * 2 + drift * 3 + 300 : angle + drift) & 1023, grow = clouds - cloudFrom[q] - layer * 60;
     if (grow <= 0) continue;
-    const int thick = cloudHigh[q] * (layer ? 3 : 2) * min(grow, 60) / 120, low = HORIZON - cloudLow[q] - layer * 22;
+    const int thick = (cloudHigh[q] * (layer ? 3 : 2) * min(grow, 60) / 120) * H / 240;
+    const int low = HORIZON - (cloudLow[q] + layer * 22) * H / 240;
     const int a = max(y0, low - thick), e = min(skyEnd, low), shade = max(a, low - thick / 3);
     if (!thick || e <= a) continue;
     vline(x, a, min(shade, e), C_CLOUD);
     if (e > shade) vline(x, shade, e, C_CLOUDD);
   }
-  const int from = max(y0, HORIZON - skyline);
+  const int from = max(y0, HORIZON - skyline * H / 240);
   if (from < top) vline(x, from, top, SKYLINE);
 }
 
@@ -272,8 +290,9 @@ struct Waves { int foam0, foam1; uint32_t drift; };
 
 // One row, cell by cell. WALLS: some columns still show a wall in this row.
 template <bool WALLS>
-HOT void groundRow(int y, uint8_t *p, uint8_t *e, const uint8_t *w, uint32_t u, uint32_t v, int32_t du, int32_t dv, int fade, const Waves &waves) {
-  const bool close = fade < 2;                                         // waves, darker spots in the sand and a pattern in the grass
+HOT void groundRow(int y, uint8_t *p, uint8_t *e, const uint16_t *w, uint32_t u, uint32_t v, int32_t du, int32_t dv, int fade, const Waves &waves) {
+  const bool close = (quality >= 3) ? true : (quality >= 2) ? (fade < 3) : (fade < 2);
+  const bool wetReflect = (quality >= 2 && fade == 0 && (rainNow > 30 || rgb[C_STAR] != rgb[SKY]));
   while (p < e) {
     const uint32_t u0 = u, v0 = v;
     const int kind = (u | v) >> 31 ? DEEP : cells[(v >> 25) << 6 | u >> 25];
@@ -295,7 +314,16 @@ HOT void groundRow(int y, uint8_t *p, uint8_t *e, const uint8_t *w, uint32_t u, 
     auto grass = [&]() ALWAYS_INLINE { return GROUND + (close && ((u >> 23) ^ (v >> 23)) & 1 ? G_PLOT2 : G_PLOT) * FADES + fade; };
     if (kind <= PLOT) {
       const uint8_t *lut = groundLut[kind < 16 ? kind : 0];
-      run([&]() ALWAYS_INLINE { return lut[axisU[u >> 17 & 1023] | axisV[v >> 17 & 1023]] + fade; });
+      if (wetReflect) {
+        run([&]() ALWAYS_INLINE {
+          uint8_t col = lut[axisU[u >> 17 & 1023] | axisV[v >> 17 & 1023]] + fade;
+          if (col == GROUND + G_ROAD * FADES && (((u >> 19) * 17 + (v >> 19) * 31 + waves.drift) & 63) == 0)
+            return (uint8_t)(GROUND + G_EDGE * FADES + 2); /* subtle wet neon shimmer on road */
+          return col;
+        });
+      } else {
+        run([&]() ALWAYS_INLINE { return lut[axisU[u >> 17 & 1023] | axisV[v >> 17 & 1023]] + fade; });
+      }
     } else if (kind == DEEP) {
       run([&]() ALWAYS_INLINE { return water(G_SEA); });
     } else if (kind == SANDY) {

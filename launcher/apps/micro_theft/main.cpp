@@ -198,14 +198,20 @@ static void drawSettings(float dt, uint32_t ms) {
 
 static void updateFps() {
     static uint32_t t0 = 0;
+    static uint32_t logT0 = 0;
     static int frames = 0;
-    if (t0 == 0) t0 = millis();
+    if (t0 == 0) { t0 = millis(); logT0 = t0; }
     frames++;
     uint32_t now = millis();
     if (now - t0 >= 500) {
-        board::setDisplayFps((int)(frames * 1000 / (now - t0)));
+        int fps = (int)(frames * 1000 / (now - t0));
+        board::setDisplayFps(fps);
         frames = 0;
         t0 = now;
+        if (now - logT0 >= 2500) {
+            logT0 = now;
+            papp_log("mtesp32: Q=%s (%dx%d) %d fps", world::QUALITY_NAMES[world::quality], world::W, world::H, fps);
+        }
     }
 }
 
@@ -214,10 +220,12 @@ extern "C" int main(void) {
 
     prefs.begin("mtesp32", false);
     city::place = min<int>(prefs.getUChar("place", PLACE_DEFAULT), city::PLACES - 1);
+    world::quality = board::defaultQuality();
     loadSettings();
     intro::init();
     view3d::init();
     beginCity();
+    world::applyQualityTier();
     pickRide(keptRide());
     setMode(HAS_WORLD ? Mode::Menu : Mode::Intro);
 

@@ -95,8 +95,10 @@ void renderHowTo(bool world) {
 struct Line {
   const Sprite *name;
   uint8_t *value;                // null: this line goes back
-  const Sprite *const *names;    // one for each value
+  const Sprite *const *names;    // one for each value (or nullptr if textVals used)
   uint8_t count;
+  const char *textName = nullptr;          // optional 5x7 text label (when name == nullptr)
+  const char *const *textVals = nullptr;   // optional 5x7 text values + 4-bar visual meter
 };
 enum Change { NOTHING, CHANGED, DONE };
 
@@ -134,7 +136,7 @@ const SettingsLayout SETTINGS_LAYOUTS[3] = {
   {22, 28, 127, 24},      // PORTRAIT
   {15, 26, 148, 23},      // LANDSCAPE
 };
-const SettingsLayout LONG_LIST = {38, 20, 166, 19};   // more lines than fit there; only big screens have such a list
+const SettingsLayout LONG_LIST = {24, 20, 186, 18};   // fits 9 lines cleanly on 400x240!
 const int LONG = 4;
 const int SETTING_INSET = 11;   // from the end of a pill to its text
 const int SETTING_EDGE = 4;     // the panel is this much larger than its lines
@@ -142,16 +144,59 @@ const int SETTING_EDGE = 4;     // the panel is this much larger than its lines
 void renderSettings() {
   const SettingsLayout &L = lineCount > LONG ? LONG_LIST : SETTINGS_LAYOUTS[screen::shape()];
   const int panelW = L.pillW + 2 * SETTING_EDGE, panelH = (lineCount - 1) * L.gap + L.pillH + 2 * SETTING_EDGE;
-  gfx->fillRoundRect(screen::cx - panelW / 2, screen::h - L.up + L.pillH / 2 + SETTING_EDGE - panelH, panelW, panelH, L.pillH / 2 + SETTING_EDGE, C(0x0a0014));
+  const int panelX = screen::cx - panelW / 2;
+  const int panelY = screen::h - L.up + L.pillH / 2 + SETTING_EDGE - panelH;
+  gfx->fillRoundRect(panelX, panelY, panelW, panelH, L.pillH / 2 + SETTING_EDGE, C(0x0a0014));
   for (int i = 0; i < lineCount; i++) {
     const Line &l = lines[i];
     const int y = screen::h - L.up - (lineCount - 1 - i) * L.gap;
-    if (i == setting) gfx->fillRoundRect(screen::cx - L.pillW / 2, y - L.pillH / 2, L.pillW, L.pillH, L.pillH / 2, C(0xff3ea5));
+    const bool sel = (i == setting);
+    if (sel) gfx->fillRoundRect(screen::cx - L.pillW / 2, y - L.pillH / 2, L.pillW, L.pillH, L.pillH / 2, C(0xff3ea5));
     if (!l.value) { drawSprite(*l.name, y); continue; }
     const int end = L.pillW / 2 - SETTING_INSET;   // name on the left, value on the right
-    const Sprite &value = *l.names[*l.value];
-    drawSprite(*l.name, y, l.name->w / 2 - end);
-    drawSprite(value, y, end - value.w / 2);
+    if (l.name && l.names) {
+      const Sprite &value = *l.names[*l.value];
+      drawSprite(*l.name, y, l.name->w / 2 - end);
+      drawSprite(value, y, end - value.w / 2);
+    } else if (l.textName && l.textVals) {
+      /* Crisp 5x7 text setting + 4-bar neon visual slider (e.g. QUALITY [||||] ULTRA) */
+      const int leftX = screen::cx - end;
+      const int rightX = screen::cx + end;
+      gfx->setTextSize(1);
+      gfx->setTextColor(C(0xffffff));
+      gfx->setCursor(leftX, y - 3);
+      gfx->print(l.textName);
+      const char *vstr = l.textVals[*l.value];
+      const int vlen = (int)strlen(vstr) * 6;
+      const int valX = rightX - vlen;
+      /* Draw 4-segment visual meter right before the value text */
+      const int barW = 7, barGap = 2, barH = 7;
+      const int meterW = (int)l.count * (barW + barGap) - barGap;
+      const int meterX = valX - meterW - 6;
+      for (int b = 0; b < (int)l.count; b++) {
+        uint16_t bc = (b <= (int)*l.value)
+            ? (sel ? C(0xffe066) : C(0x3ef0ff))
+            : C(0x2e1c48);
+        gfx->fillRect(meterX + b * (barW + barGap), y - barH / 2, barW, barH, bc);
+      }
+      gfx->setTextColor(sel ? C(0xffe066) : C(0x3ef0ff));
+      gfx->setCursor(valX, y - 3);
+      gfx->print(vstr);
+    }
+  }
+  /* Live FPS pill tucked cleanly above the Settings panel so you see exact speed while sliding Quality! */
+  int fps = board::displayFps();
+  if (fps > 0) {
+    char ftxt[24];
+    snprintf(ftxt, sizeof ftxt, "%d FPS", fps);
+    int fw = (int)strlen(ftxt) * 6 + 10;
+    int fx = screen::cx - fw / 2;
+    int fy = max(2, panelY - 14);
+    gfx->fillRoundRect(fx, fy, fw, 12, 5, C(0x0a0014));
+    gfx->setTextSize(1);
+    gfx->setTextColor(C(0x4eff8a));
+    gfx->setCursor(fx + 5, fy + 2);
+    gfx->print(ftxt);
   }
 }
 

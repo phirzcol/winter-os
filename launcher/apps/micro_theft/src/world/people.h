@@ -306,7 +306,7 @@ void movePeople(float dt) {
   t.car.s = t.s;
   const float camC = cosf(me.camH), camS = sinf(me.camH);
   bool tried = false;              // at most one new person per picture
-  const int most = nearby(1, WALKERS, 5);
+  const int most = nearby(1, activeWalkers, 5);
   for (int i = 0; i < WALKERS; i++) {
     Person &p = people[i];
     t.rx = p.x - me.x;
@@ -342,7 +342,7 @@ void movePeople(float dt) {
 
 void placePeople() {
   for (auto &p : people) p = {};
-  for (auto &p : people) for (int k = 0; k < 40 && !appear(p, 0.5f); k++) {}
+  for (int i = 0; i < activeWalkers && i < WALKERS; i++) for (int k = 0; k < 40 && !appear(people[i], 0.5f); k++) {}
 }
 
 }  // namespace world

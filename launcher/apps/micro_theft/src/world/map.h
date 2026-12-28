@@ -6,8 +6,10 @@
 
 namespace world {
 
-const int MAP_X = (W > 280) ? 36 : 65, MAP_Y = (W > 280) ? 58 : 185, MAP_R = 25;   // small radar tucked under wanted stars!
-const float MAP_PX = 4;                          // px per cell
+inline int mapX()  { return 36 * W / SCREEN_W; }
+inline int mapY()  { return 58 * H / SCREEN_H; }
+inline int mapR()  { return 25 * H / SCREEN_H; }
+inline float mapPx() { return 4.0f * (float)H / (float)SCREEN_H; }
 
 struct MapView {
   int cx, cy, r;                                 // where it is on the screen; r = 0: everywhere
@@ -75,17 +77,23 @@ HOT void drawMap(const MapView &m) {
 }
 
 void drawSmallMap() {   // turns with the car
-  drawMap({MAP_X, MAP_Y, MAP_R, MAP_PX, me.x, me.y, me.camH});
-  static int8_t ring[128][2];
-  static bool made = false;
-  for (int i = 0; !made && i < 128; i++) {
-    ring[i][0] = (int8_t)lroundf(cosf(i * FULL_TURN / 128) * (MAP_R + 0.6f));
-    ring[i][1] = (int8_t)lroundf(sinf(i * FULL_TURN / 128) * (MAP_R + 0.6f));
+  const int mx = mapX(), my = mapY(), mr = mapR();
+  drawMap({mx, my, mr, mapPx(), me.x, me.y, me.camH});
+  static int16_t ring[128][2];
+  static int madeR = 0;
+  if (madeR != mr) {
+    for (int i = 0; i < 128; i++) {
+      ring[i][0] = (int16_t)lroundf(cosf(i * FULL_TURN / 128) * (mr + 0.6f));
+      ring[i][1] = (int16_t)lroundf(sinf(i * FULL_TURN / 128) * (mr + 0.6f));
+    }
+    madeR = mr;
   }
-  made = true;
   for (auto &at : ring) {
-    uint8_t *p = fb + (MAP_Y + at[1]) * W + MAP_X + at[0];
-    p[0] = p[1] = p[W] = p[W + 1] = C_WHITE;
+    int rx = mx + at[0], ry = my + at[1];
+    if (rx >= 0 && rx < W - 1 && ry >= 0 && ry < H - 1) {
+      uint8_t *p = fb + ry * W + rx;
+      p[0] = p[1] = p[W] = p[W + 1] = C_WHITE;
+    }
   }
 }
 
@@ -102,7 +110,7 @@ void zoomMap(int clicks, float dt) {
 void drawBigMap() {
   memset(wallZ, 0xff, sizeof wallZ);   // no walls here
   const float toPlayer = min(1.0f, zoomNow / 3);
-  drawMap({W / 2, H / 2, 0, 116 / LAND_R * powf(1.25f, zoomNow), LAND_X + (me.x - LAND_X) * toPlayer, LAND_Y + (me.y - LAND_Y) * toPlayer, -QUARTER_TURN});
+  drawMap({W / 2, H / 2, 0, (116.0f * H / 240.0f) / LAND_R * powf(1.25f, zoomNow), LAND_X + (me.x - LAND_X) * toPlayer, LAND_Y + (me.y - LAND_Y) * toPlayer, -QUARTER_TURN});
 }
 
 }  // namespace world

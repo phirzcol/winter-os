@@ -18,13 +18,24 @@ namespace world {
 static_assert(SCREEN_W >= 240 && SCREEN_H == 240, "the city mode needs at least 240 x 240 px");
 #define HOT IRAM_ATTR   // runs from the fast memory
 
-const int W = SCREEN_W, H = SCREEN_H, HORIZON = 96;
-const int F = (SCREEN_W > 280) ? 120 : 110;   // focal length in px (wide panoramic FOV on 400x240!)
+/* 4-Tier Dynamic Quality Engine (0=LOW 400x240, 1=MED 512x300, 2=HIGH 640x360, 3=ULTRA 800x480) */
+constexpr int MAX_W = 800;
+constexpr int MAX_H = 480;
+constexpr int MAX_HORIZON = 200;
+constexpr int QUALITIES = 4;
+
+uint8_t quality = 2;              // 0=LOW, 1=MED, 2=HIGH (P4 default), 3=ULTRA
+int W = 640, H = 360, HORIZON = 144, F = 180;
+uint32_t ZMAX = 19u << 16;        // dynamic draw distance (10..24 blocks)
+int activeTraffic = 32;           // 16 / 24 / 32 / 40
+int activeWalkers = 16;           // 10 / 13 / 16 / 17 (18 unique characters)
+int activeMaxThings = 190;        // 110 / 150 / 190 / 230
+int activeRoadsideR = 7;          // 5 / 6 / 7 / 8
+
 const float U = 1 / 164.0f;    // one px of the driving game in cells
 const float CAMH = 60 * U, CAMDIST = 78 * U;   // the camera: height, and distance behind the car
 const int MAP = 64;            // cells per side
 const int PERIOD = 4;          // a street every 4 cells
-const uint32_t ZMAX = 12 << 16;   // how far houses are drawn, in cells (16.16)
 
 // ---------- Colors ------------------------------------------------------------
 // Places in the color table. Names with M_ are only used on the map. The

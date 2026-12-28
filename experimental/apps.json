@@ -67,6 +67,23 @@
       "source": "https://github.com/phirzcol/winter-os"
     },
     {
+      "id": "winter.micro_theft",
+      "name": "Micro Theft",
+      "version": "1.1.0",
+      "folder": "Experimental",
+      "dir": "micro_theft",
+      "file": "micro_theft.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_micro_theft.papp",
+      "size": 544120,
+      "sha256": "0dc9e7ca6706f773eee8d39201b21bff18d399ce9f495fab2a06c7f0e2916b67",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_micro_theft.png",
+      "category": "Games",
+      "description": "3D Miami-neon Free City & Highway racer with 4-tier Quality slider (LOW 400x240 to ULTRA 800x480), dynamic draw distance, traffic/pedestrian scaling, and gamepad/touch/keyboard support.",
+      "author": "mtesp32 / Winter OS Port",
+      "license": "MIT",
+      "source": "https://github.com/phirzcol/winter-os"
+    },
+    {
       "id": "tool.pi_display",
       "name": "Pi Display",
       "version": "1.0.0",
@@ -201,6 +218,23 @@
       "category": "tools",
       "description": "Distributed ESP32-P4/S31 cluster Mandelbrot fractal benchmark and visualizer",
       "author": "Winter Cluster",
+      "license": "MIT",
+      "source": "https://github.com/phirzcol/winter-os"
+    },
+    {
+      "id": "winter.micro_theft",
+      "name": "Micro Theft",
+      "version": "1.1.0",
+      "folder": "Experimental",
+      "dir": "micro_theft",
+      "file": "micro_theft.papp",
+      "url": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_micro_theft.papp",
+      "size": 544120,
+      "sha256": "0dc9e7ca6706f773eee8d39201b21bff18d399ce9f495fab2a06c7f0e2916b67",
+      "icon": "https://github.com/phirzcol/winter-os/releases/download/experimental/exp_micro_theft.png",
+      "category": "Games",
+      "description": "3D Miami-neon Free City & Highway racer with 4-tier Quality slider (LOW 400x240 to ULTRA 800x480), dynamic draw distance, traffic/pedestrian scaling, and gamepad/touch/keyboard support.",
+      "author": "mtesp32 / Winter OS Port",
       "license": "MIT",
       "source": "https://github.com/phirzcol/winter-os"
     },

@@ -262,7 +262,7 @@ void chase(Body &b, float dt);     // police.h
 
 void moveBodies(float dt) {
   bool tried = false;   // at most one new car per picture
-  const int cars = nearby(2, TRAFFIC, 6);
+  const int cars = nearby(2, activeTraffic, 6);
   const float cosCam = cosf(me.camH), sinCam = sinf(me.camH);
   for (int i = 0; i < BODIES; i++) {
     Body &b = bodies[i];
@@ -314,7 +314,7 @@ void moveBodies(float dt) {
 
 void placeTraffic() {
   for (auto &b : bodies) b = {};
-  for (int i = 0; i < TRAFFIC; i++) for (int k = 0; k < 40 && !enter(bodies[i], 1.2f); k++) {}
+  for (int i = 0; i < activeTraffic && i < TRAFFIC; i++) for (int k = 0; k < 40 && !enter(bodies[i], 1.2f); k++) {}
 }
 
 }  // namespace world

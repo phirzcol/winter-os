@@ -42,12 +42,14 @@
 
 namespace board {
 
-static constexpr int SURF_W = SCREEN_W;
-static constexpr int SURF_H = SCREEN_H;
+static constexpr int MAX_CITY_W = 800;
+static constexpr int MAX_CITY_H = 480;
 
 static papp_surface_t *s_surf = nullptr;
+static int s_surf_w = SCREEN_W;
+static int s_surf_h = SCREEN_H;
 alignas(4) static uint16_t s_frame[SCREEN_W * SCREEN_H];
-alignas(4) static uint8_t  s_small[SCREEN_W * SCREEN_H];
+static uint8_t *s_small = nullptr; /* Allocated in PSRAM (up to 800x480 = 384 KB!) */
 
 static Arduino_Canvas s_canvas(SCREEN_W, SCREEN_H, s_frame);
 Arduino_Canvas *canvas = &s_canvas;
@@ -103,8 +105,8 @@ static inline uint16_t blend565(uint16_t dst, uint16_t src, uint32_t a) {
 static inline void blendRect(uint16_t *fb, int stride, int x, int y, int w, int h, uint16_t c, uint32_t a) {
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
-    if (x + w > SURF_W) w = SURF_W - x;
-    if (y + h > SURF_H) h = SURF_H - y;
+    if (x + w > s_surf_w) w = s_surf_w - x;
+    if (y + h > s_surf_h) h = s_surf_h - y;
     if (w <= 0 || h <= 0) return;
     uint32_t s = (c | ((uint32_t)c << 16)) & 0x07E0F81Fu;
     uint32_t sa = s * a;
@@ -119,17 +121,25 @@ static inline void blendRect(uint16_t *fb, int stride, int x, int y, int w, int 
     }
 }
 
-static inline void blendText(uint16_t *fb, int stride, int x, int y, const char *s, uint16_t c, uint32_t a) {
-    for (; *s; s++, x += 6) {
+static inline void blendText(uint16_t *fb, int stride, int x, int y, const char *s, uint16_t c, uint32_t a, int scale = 1) {
+    if (scale < 1) scale = 1;
+    for (; *s; s++, x += 6 * scale) {
         unsigned char ch = (unsigned char)*s;
         if (ch < 32 || ch > 126) ch = '?';
         const uint8_t *gl = s_agfx_font5x7[ch - 32];
         for (int col = 0; col < 5; col++) {
             uint8_t bits = gl[col];
             for (int row = 0; row < 7; row++) {
-                if ((bits & (1u << row)) && x + col >= 0 && x + col < SURF_W && y + row >= 0 && y + row < SURF_H) {
-                    uint16_t &dst = fb[(size_t)(y + row) * stride + (x + col)];
-                    dst = (a >= 32) ? c : blend565(dst, c, a);
+                if (!(bits & (1u << row))) continue;
+                for (int sy = 0; sy < scale; sy++) {
+                    int py = y + row * scale + sy;
+                    if (py < 0 || py >= s_surf_h) continue;
+                    for (int sx = 0; sx < scale; sx++) {
+                        int px = x + col * scale + sx;
+                        if (px < 0 || px >= s_surf_w) continue;
+                        uint16_t &dst = fb[(size_t)py * stride + px];
+                        dst = (a >= 32) ? c : blend565(dst, c, a);
+                    }
                 }
             }
         }
@@ -137,17 +147,22 @@ static inline void blendText(uint16_t *fb, int stride, int x, int y, const char 
 }
 
 static void drawGlassBtn(uint16_t *fb, int stride, const BtnBox &b, bool hot) {
+    int bx = b.x * s_surf_w / SCREEN_W;
+    int by = b.y * s_surf_h / SCREEN_H;
+    int bw = b.w * s_surf_w / SCREEN_W;
+    int bh = b.h * s_surf_h / SCREEN_H;
+    int tscale = (s_surf_w >= 640) ? 2 : 1;
     uint16_t bg = hot ? b.col : C(0x120624);
     uint16_t fg = hot ? C(0x0a0414) : b.col;
     uint32_t fillA = hot ? 20u : 10u; /* ~31% idle glass, ~62% when pressed */
     uint32_t rimA  = hot ? 30u : 22u; /* ~69% crisp translucent neon rim */
-    blendRect(fb, stride, b.x + 1, b.y + 1, b.w - 2, b.h - 2, bg, fillA);
-    blendRect(fb, stride, b.x, b.y, b.w, 1, b.col, rimA);
-    blendRect(fb, stride, b.x, b.y + b.h - 1, b.w, 1, b.col, rimA);
-    blendRect(fb, stride, b.x, b.y + 1, 1, b.h - 2, b.col, rimA);
-    blendRect(fb, stride, b.x + b.w - 1, b.y + 1, 1, b.h - 2, b.col, rimA);
-    int tw = (int)strlen(b.lbl) * 6;
-    blendText(fb, stride, b.x + (b.w - tw) / 2, b.y + (b.h - 7) / 2, b.lbl, fg, hot ? 32u : 26u);
+    blendRect(fb, stride, bx + 1, by + 1, bw - 2, bh - 2, bg, fillA);
+    blendRect(fb, stride, bx, by, bw, 1, b.col, rimA);
+    blendRect(fb, stride, bx, by + bh - 1, bw, 1, b.col, rimA);
+    blendRect(fb, stride, bx, by + 1, 1, bh - 2, b.col, rimA);
+    blendRect(fb, stride, bx + bw - 1, by + 1, 1, bh - 2, b.col, rimA);
+    int tw = (int)strlen(b.lbl) * 6 * tscale;
+    blendText(fb, stride, bx + (bw - tw) / 2, by + (bh - 7 * tscale) / 2, b.lbl, fg, hot ? 32u : 26u, tscale);
 }
 
 static inline bool shouldShowTouchControls() {
@@ -177,27 +192,63 @@ static void drawTouchOverlay(uint16_t *fb, int stride) {
     }
 }
 
-void begin() {
+static bool createSurface(int w, int h) {
+    if (s_surf && s_surf_w == w && s_surf_h == h) return true;
+    if (s_surf) {
+        papp_disp_surface_destroy(s_surf);
+        s_surf = nullptr;
+    }
     papp_surface_cfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.width   = SURF_W;
-    cfg.height  = SURF_H;
+    cfg.width   = (uint16_t)w;
+    cfg.height  = (uint16_t)h;
     cfg.format  = PAPP_PIXFMT_RGB565;
     cfg.scale   = PAPP_SCALE_STRETCH;
     cfg.buffers = 2;
     s_surf = papp_disp_surface_create(&cfg);
     if (!s_surf) {
-        papp_log("mtesp32: papp_disp_surface_create failed!");
-        return;
+        papp_log("mtesp32: surface %dx%d failed, falling back to 400x240", w, h);
+        cfg.width = SCREEN_W; cfg.height = SCREEN_H;
+        s_surf = papp_disp_surface_create(&cfg);
+        s_surf_w = SCREEN_W; s_surf_h = SCREEN_H;
+        return s_surf != nullptr;
     }
+    s_surf_w = w;
+    s_surf_h = h;
+    return true;
+}
+
+uint8_t defaultQuality() {
+    papp_disp_info_t info;
+    memset(&info, 0, sizeof(info));
+    if (papp_disp_info(&info) && info.width >= 1000) return 2; /* HIGH (640x360) default on ESP32-P4 & PC */
+    return 1; /* MED (512x300) default on 800x480 S31 */
+}
+
+void setCityResolution(int w, int h) {
+    if (w < SCREEN_W) w = SCREEN_W;
+    if (h < SCREEN_H) h = SCREEN_H;
+    if (w > MAX_CITY_W) w = MAX_CITY_W;
+    if (h > MAX_CITY_H) h = MAX_CITY_H;
+    createSurface(w, h);
+}
+
+void begin() {
+    s_small = (uint8_t *)papp_alloc((size_t)MAX_CITY_W * (size_t)MAX_CITY_H, PAPP_MEM_LARGE, 64);
+    if (!s_small) s_small = (uint8_t *)malloc((size_t)MAX_CITY_W * (size_t)MAX_CITY_H);
+    if (s_small) memset(s_small, 0, (size_t)MAX_CITY_W * (size_t)MAX_CITY_H);
     memset(s_frame, 0, sizeof(s_frame));
-    memset(s_small, 0, sizeof(s_small));
+    createSurface(SCREEN_W, SCREEN_H);
 }
 
 void shutdown() {
     if (s_surf) {
         papp_disp_surface_destroy(s_surf);
         s_surf = nullptr;
+    }
+    if (s_small) {
+        papp_free(s_small);
+        s_small = nullptr;
     }
 }
 
@@ -206,6 +257,7 @@ void setDriveMode(bool cityDrive, bool roadDrive) {
     s_in_road_drive = roadDrive;
 }
 void setDisplayFps(int f) { s_disp_fps = f; }
+int  displayFps()         { return s_disp_fps; }
 
 float steerAxis()   { return s_steer; }
 float throttle()    { return s_throttle; }
@@ -283,12 +335,12 @@ bool update(bool mayTurn) {
         if (newly & PAPP_BTN_B) s_back = true;
     }
 
-    /* Multi-touch translucent overlay controls (up to 4 simultaneous fingers!) */
+    /* Multi-touch translucent overlay controls mapped cleanly from (s_surf_w, s_surf_h) -> 400x240 UI space */
     papp_touch_point_t pts[4];
     int npts = s_surf ? papp_disp_touch(s_surf, pts, 4) : 0;
     bool tNow = (npts > 0);
-    int tx = tNow ? (int)pts[0].x : -1;
-    int ty = tNow ? (int)pts[0].y : -1;
+    int tx = tNow ? ((int)pts[0].x * SCREEN_W / (s_surf_w ? s_surf_w : SCREEN_W)) : -1;
+    int ty = tNow ? ((int)pts[0].y * SCREEN_H / (s_surf_h ? s_surf_h : SCREEN_H)) : -1;
     bool tTap = tNow && !s_prev_touch;
     if (tNow) s_last_touch_ms = now;
     s_prev_touch = tNow;
@@ -296,7 +348,8 @@ bool update(bool mayTurn) {
     s_touch_y = ty;
 
     for (int i = 0; i < npts; i++) {
-        int px = (int)pts[i].x, py = (int)pts[i].y;
+        int px = (int)pts[i].x * SCREEN_W / (s_surf_w ? s_surf_w : SCREEN_W);
+        int py = (int)pts[i].y * SCREEN_H / (s_surf_h ? s_surf_h : SCREEN_H);
         bool handled = false;
         if (inBox(BTN_LEFT, px, py))  { steer = -1.0f; if (tTap && i == 0) s_clicks -= 1; handled = true; }
         if (inBox(BTN_RIGHT, px, py)) { steer =  1.0f; if (tTap && i == 0) s_clicks += 1; handled = true; }
@@ -331,11 +384,32 @@ void show() {
     int stride = 0;
     uint16_t *fb = (uint16_t *)papp_disp_lock(s_surf, &stride);
     if (!fb) return;
-    if (stride == SCREEN_W) {
-        memcpy(fb, s_frame, (size_t)SCREEN_W * SCREEN_H * sizeof(uint16_t));
+    if (s_surf_w == SCREEN_W && s_surf_h == SCREEN_H) {
+        if (stride == SCREEN_W) {
+            memcpy(fb, s_frame, (size_t)SCREEN_W * SCREEN_H * sizeof(uint16_t));
+        } else {
+            for (int y = 0; y < SCREEN_H; y++)
+                memcpy(fb + (size_t)y * stride, s_frame + (size_t)y * SCREEN_W, SCREEN_W * sizeof(uint16_t));
+        }
+    } else if (s_surf_w == SCREEN_W * 2 && s_surf_h == SCREEN_H * 2) {
+        /* Fast 2x integer upscale for 800x480 ULTRA surface */
+        for (int sy = 0; sy < SCREEN_H; sy++) {
+            const uint16_t *srow = s_frame + (size_t)sy * SCREEN_W;
+            uint16_t *d0 = fb + (size_t)(sy * 2) * stride;
+            uint16_t *d1 = d0 + stride;
+            uint32_t *d0_32 = (uint32_t *)d0;
+            for (int sx = 0; sx < SCREEN_W; sx++) {
+                uint32_t p = srow[sx];
+                d0_32[sx] = p | (p << 16);
+            }
+            memcpy(d1, d0, (size_t)s_surf_w * 2u);
+        }
     } else {
-        for (int y = 0; y < SCREEN_H; y++)
-            memcpy(fb + (size_t)y * stride, s_frame + (size_t)y * SCREEN_W, SCREEN_W * sizeof(uint16_t));
+        for (int dy = 0; dy < s_surf_h; dy++) {
+            const uint16_t *srow = s_frame + (size_t)(dy * SCREEN_H / s_surf_h) * SCREEN_W;
+            uint16_t *drow = fb + (size_t)dy * stride;
+            for (int dx = 0; dx < s_surf_w; dx++) drow[dx] = srow[dx * SCREEN_W / s_surf_w];
+        }
     }
     drawTouchOverlay(fb, stride);
     papp_disp_present(s_surf);
@@ -344,7 +418,7 @@ void show() {
 uint8_t *smallFrame() { return s_small; }
 
 void showSmall(const uint32_t *colors, const Sprite *over, int overX, int overY) {
-    if (!s_surf) return;
+    if (!s_surf || !s_small) return;
     uint16_t pal[256];
     for (int i = 0; i < 256; i++) pal[i] = C(colors[i]);
 
@@ -352,27 +426,36 @@ void showSmall(const uint32_t *colors, const Sprite *over, int overX, int overY)
     uint16_t *fb = (uint16_t *)papp_disp_lock(s_surf, &stride);
     if (!fb) return;
 
-    /* Fast 32-bit paired palette blit (400px = 200 uint32_t writes/row!) */
-    for (int y = 0; y < SCREEN_H; y++) {
-        const uint8_t *src = s_small + (size_t)y * SCREEN_W;
+    /* Fast 32-bit paired palette blit at exact active city resolution (400x240 .. 800x480!) */
+    const int cw = s_surf_w, ch = s_surf_h;
+    for (int y = 0; y < ch; y++) {
+        const uint8_t *src = s_small + (size_t)y * cw;
         uint32_t *dst32 = (uint32_t *)(fb + (size_t)y * stride);
-        for (int x = 0; x < SCREEN_W; x += 4) {
+        int x = 0;
+        for (; x + 3 < cw; x += 4) {
             uint32_t p0 = pal[src[x]],     p1 = pal[src[x + 1]];
             uint32_t p2 = pal[src[x + 2]], p3 = pal[src[x + 3]];
             dst32[x >> 1]       = p0 | (p1 << 16);
             dst32[(x >> 1) + 1] = p2 | (p3 << 16);
         }
+        uint16_t *d16 = fb + (size_t)y * stride;
+        for (; x < cw; x++) d16[x] = pal[src[x]];
     }
     if (over) {
-        for (int j = 0; j < over->h; j++) {
-            int dy = overY + j;
-            if (dy < 0 || dy >= SCREEN_H) continue;
-            const uint16_t *srow = over->px + (size_t)j * over->w;
+        int ox0 = overX * cw / SCREEN_W;
+        int oy0 = overY * ch / SCREEN_H;
+        int ow  = (over->w * cw + SCREEN_W / 2) / SCREEN_W;
+        int oh  = (over->h * ch + SCREEN_H / 2) / SCREEN_H;
+        for (int j = 0; j < oh; j++) {
+            int dy = oy0 + j;
+            if (dy < 0 || dy >= ch) continue;
+            int sj = j * over->h / (oh ? oh : 1);
+            const uint16_t *srow = over->px + (size_t)sj * over->w;
             uint16_t *drow = fb + (size_t)dy * stride;
-            for (int i = 0; i < over->w; i++) {
-                int dx = overX + i;
-                if (dx < 0 || dx >= SCREEN_W) continue;
-                uint16_t px = srow[i];
+            for (int i = 0; i < ow; i++) {
+                int dx = ox0 + i;
+                if (dx < 0 || dx >= cw) continue;
+                uint16_t px = srow[i * over->w / (ow ? ow : 1)];
                 if (!over->keyed || px != SPRITE_KEY) drow[dx] = px;
             }
         }

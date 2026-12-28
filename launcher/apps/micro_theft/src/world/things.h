@@ -109,31 +109,36 @@ struct Thing {
   uint8_t idx;
   int16_t c, s;            // where it points to, 2.14
 };
-const int MOST_THINGS = 110;
+const int MOST_THINGS = 240;
 Thing things[MOST_THINGS];
 uint8_t farFirst[MOST_THINGS];
 int thingCount = 0;
 
 // Adds a thing if the camera can see it. `spare`: how much larger it is than others.
 void addThing(int32_t wx, int32_t wy, Kind kind, uint8_t idx = 0, int c = 0, int s = 0, int32_t spare = 0) {
-  if (abs(wx - eye.X) > 40000 || abs(wy - eye.Y) > 40000) return;   // too far for the whole-number math
+  const int32_t maxSpan = (int32_t)(ZMAX >> 4) + 12000;
+  if (abs(wx - eye.X) > maxSpan || abs(wy - eye.Y) > maxSpan) return;
   int32_t x, z;
   toView(wx, wy, x, z);
-  if (z < 820 - spare || z > 26600 || thingCount >= MOST_THINGS || abs(x) > z * 37 / 32 + 1430 + spare) return;
+  const int32_t maxZ = (int32_t)(ZMAX >> 4) + 2400;
+  if (z < 820 - spare || z > maxZ || thingCount >= activeMaxThings || abs(x) > z * 37 / 32 + 1430 + spare) return;
   int i = thingCount;
   for (; i > 0 && things[farFirst[i - 1]].z < z; i--) farFirst[i] = farFirst[i - 1];
-  farFirst[i] = thingCount;
+  farFirst[i] = (uint8_t)thingCount;
   things[thingCount++] = {z, x, wx, wy, kind, idx, (int16_t)c, (int16_t)s};
 }
 inline void addAt(float x, float y, Kind kind, uint8_t idx) { addThing((int32_t)(x * 4096), (int32_t)(y * 4096), kind, idx); }
 
 void addRoadside() {   // what stands and lies around a point ahead of the camera
-  const int R = 5, ex = (int)floorf(eye.x + eye.c * 3.5f), ey = (int)floorf(eye.y + eye.s * 3.5f);
+  const int R = activeRoadsideR;
+  const float ahead = (float)R * 0.72f;
+  const int ex = (int)floorf(eye.x + eye.c * ahead), ey = (int)floorf(eye.y + eye.s * ahead);
+  const int32_t maxCellZ = (int32_t)(ZMAX >> 4) + 4600;
   for (int cy = ey - R; cy <= ey + R; cy++) for (int cx = ex - R; cx <= ex + R; cx++) {
     if (!hasThings(cx, cy)) continue;
     int32_t x, z;
     toView(cx * 4096 + 2048, cy * 4096 + 2048, x, z);
-    if (z < -2048 || z > 28800 || abs(x) > max<int32_t>(z, 0) * 37 / 32 + 4600) continue;
+    if (z < -2048 || z > maxCellZ || abs(x) > max<int32_t>(z, 0) * 37 / 32 + 4600) continue;
     int32_t coinX, coinY;
     int key;
     if (coinAt(cx, cy, coinX, coinY, key)) addThing(coinX, coinY, T_COIN, key & 7);
@@ -150,7 +155,8 @@ void drawOther(const Thing &t, int32_t k, int sx, int base, int z8) {
   const Body *b = t.kind == T_BODY ? &bodies[t.idx] : nullptr;
   const Paint &paint = PAINTS[b ? b->paint : t.idx];
   const bool police = b && b->paint == COPCAR, siren = police && b->mode == CHASES;
-  if (k >= 8500) {
+  const int32_t full3dMinK = (quality >= 3) ? 4000 : (quality >= 2) ? 5500 : 8500;
+  if (k >= full3dMinK) {
     drawCar(t.wx, t.wy, t.c, t.s, paint, {b && b->mode == DRIVES && b->brake, police, siren});
     return;
   }
@@ -208,22 +214,24 @@ void drawThings() {
 
 // ---------- Rain ----------------------------------------------------------------------------
 void drawRain() {   // slanted lines that fall, and drops that splash on the ground
-  const int n = (int)rainNow * 80 / 255, slant = (int)(me.turn * 2);
+  const int n = (int)rainNow * (80 + quality * 24) / 255, slant = (int)(me.turn * 2);
   if (!n) return;
   const uint32_t ms = (uint32_t)(me.t * 1000);
+  const int spanY = H + 20;
   auto dot = [](int x, int y) { if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H) fb[y * W + x] = C_RAIN; };
   for (int i = 0; i < n; i++) {
-    const uint32_t h = hash(i * 7 + 3), y0 = (h >> 8) + ms * (330 + (h & 127)) / 1000;
-    const int len = 7 + (h >> 20 & 7), x = (int)(hash(i + y0 / 260 * 97) % (W + 10)), top = (int)(y0 % 260) - 14;
+    const uint32_t h = hash(i * 7 + 3), y0 = (h >> 8) + ms * (330 + (h & 127)) * (uint32_t)H / 240000u;
+    const int len = (7 + (h >> 20 & 7)) * H / 240, x = (int)(hash(i + y0 / (uint32_t)spanY * 97) % (W + 10)), top = (int)(y0 % (uint32_t)spanY) - 14;
     for (int k = 0; k < len; k++) dot(x - k * (3 + slant) / 8, top + k);
   }
+  const int splashRange = max(16, H - HORIZON - 20);
   for (int i = 0; i < n / 2; i++) {
     const uint32_t h = hash(i * 31 + ms / 110 * 977);
-    const int y = HORIZON + 14 + (int)((h >> 8) % 120), x = 3 + (int)(h % (W - 6));
+    const int y = HORIZON + 14 * H / 240 + (int)((h >> 8) % (uint32_t)splashRange), x = 3 + (int)(h % (W - 6));
     if (y <= wallEnd[x] || y >= H - 1) continue;
     dot(x - 2, y);
     dot(x + 2, y);
-    if (y <= HORIZON + 50) continue;
+    if (y <= HORIZON + 50 * H / 240) continue;
     dot(x - 3, y - 1);
     dot(x + 3, y - 1);
   }

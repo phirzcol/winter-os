@@ -36,13 +36,38 @@ void makeNearest() {
   while (n--) nearest[nearestKey(C(color[n]))] = place[n];   // a color of the table is itself
 }
 
+/* Logical 400x240 HUD/Menu canvas that automatically scales crisp UI elements onto any
+ * active 3D city resolution (400x240, 512x300, 640x360, or 800x480) with zero distortion! */
 class Canvas : public Arduino_GFX {
  public:
-  Canvas() : Arduino_GFX(W, H) {}
+  Canvas() : Arduino_GFX(SCREEN_W, SCREEN_H) {}
   bool begin(int32_t speed = GFX_NOT_DEFINED) override { return true; }
-  void writePixelPreclipped(int16_t x, int16_t y, uint16_t c) override { fb[y * W + x] = nearest[nearestKey(c)]; }
+  void writePixelPreclipped(int16_t x, int16_t y, uint16_t c) override {
+    const uint8_t col = nearest[nearestKey(c)];
+    if (W == SCREEN_W && H == SCREEN_H) { fb[y * W + x] = col; return; }
+    int x0 = (int)x * W / SCREEN_W, x1 = ((int)x + 1) * W / SCREEN_W;
+    int y0 = (int)y * H / SCREEN_H, y1 = ((int)y + 1) * H / SCREEN_H;
+    if (x1 <= x0) x1 = x0 + 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    if (x1 > W) x1 = W;
+    if (y1 > H) y1 = H;
+    for (int py = y0; py < y1; py++) memset(fb + py * W + x0, col, (size_t)(x1 - x0));
+  }
   void writeFillRectPreclipped(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) override {
-    for (uint8_t *p = fb + y * W + x; h > 0; h--, p += W) memset(p, nearest[nearestKey(c)], w);
+    const uint8_t col = nearest[nearestKey(c)];
+    if (W == SCREEN_W && H == SCREEN_H) {
+      for (uint8_t *p = fb + y * W + x; h > 0; h--, p += W) memset(p, col, (size_t)w);
+      return;
+    }
+    int x0 = (int)x * W / SCREEN_W, x1 = ((int)x + w) * W / SCREEN_W;
+    int y0 = (int)y * H / SCREEN_H, y1 = ((int)y + h) * H / SCREEN_H;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > W) x1 = W;
+    if (y1 > H) y1 = H;
+    if (x1 <= x0 || y1 <= y0) return;
+    size_t rw = (size_t)(x1 - x0);
+    for (int py = y0; py < y1; py++) memset(fb + py * W + x0, col, rw);
   }
   void writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override { writeFillRect(x, y, w, 1, c); }
   void writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override { writeFillRect(x, y, 1, h, c); }

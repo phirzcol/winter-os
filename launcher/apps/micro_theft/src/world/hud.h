@@ -15,26 +15,28 @@ uint8_t smallMap = 1;
 // closer it is, the wider. Around the whole edge: about to be caught.
 void drawArc(int mid, int half, uint8_t col) {   // 256 = all around, 0 = up, then clockwise
   static int16_t rim[256][2];
-  static bool made = false;
-  for (int i = 0; !made && i < 256; i++) {
-    const float sx = sinf(i * FULL_TURN / 256), sy = -cosf(i * FULL_TURN / 256);
+  static int madeW = 0, madeH = 0;
+  if (madeW != W || madeH != H) {
+    for (int i = 0; i < 256; i++) {
+      const float sx = sinf(i * FULL_TURN / 256), sy = -cosf(i * FULL_TURN / 256);
 #if SCREEN_ROUND
-    rim[i][0] = (int16_t)lroundf(sx * 116);
-    rim[i][1] = (int16_t)lroundf(sy * 116);
+      rim[i][0] = (int16_t)lroundf(sx * 116);
+      rim[i][1] = (int16_t)lroundf(sy * 116);
 #else
-    /* Project ray onto the rectangular screen perimeter so siren flashes hug all 4 edges! */
-    const float rx = (float)(W / 2 - 4), ry = (float)(H / 2 - 4);
-    const float tx = fabsf(sx) > 1e-4f ? rx / fabsf(sx) : 1e6f;
-    const float ty = fabsf(sy) > 1e-4f ? ry / fabsf(sy) : 1e6f;
-    const float k = tx < ty ? tx : ty;
-    rim[i][0] = (int16_t)lroundf(sx * k);
-    rim[i][1] = (int16_t)lroundf(sy * k);
+      const float rx = (float)(W / 2 - 4), ry = (float)(H / 2 - 4);
+      const float tx = fabsf(sx) > 1e-4f ? rx / fabsf(sx) : 1e6f;
+      const float ty = fabsf(sy) > 1e-4f ? ry / fabsf(sy) : 1e6f;
+      const float k = tx < ty ? tx : ty;
+      rim[i][0] = (int16_t)lroundf(sx * k);
+      rim[i][1] = (int16_t)lroundf(sy * k);
 #endif
+    }
+    madeW = W; madeH = H;
   }
-  made = true;
+  const int rpx = max(2, 2 * H / 240);
   for (int i = mid - half; i <= mid + half; i++) {
     const int x = W / 2 + rim[i & 255][0], y = H / 2 + rim[i & 255][1];
-    rect(x - 2, y - 2, x + 3, y + 3, col, -1);
+    rect(x - rpx, y - rpx, x + rpx + 1, y + rpx + 1, col, -1);
   }
 }
 void drawSirens() {
@@ -53,17 +55,17 @@ void drawSirens() {
   if (wasHit && caughtFor <= 0) drawSprite(copHits == 1 ? SPR_HIT_1 : SPR_HIT_2, 68);
 }
 
-void drawCaught() {        // a band across the middle
-  const int top = H / 2 - 28, high = 64;
+void drawCaught() {        // a band across the middle (400x240 logical canvas)
+  const int top = SCREEN_H / 2 - 28, high = 64;
   const uint16_t edge = blink() ? C(0xff2a2a) : C(0x2f6bff);
-  gfx->fillRect(0, top, W, high, hud::EDGE);
-  gfx->fillRect(0, top, W, 2, edge);
-  gfx->fillRect(0, top + high - 2, W, 2, edge);
+  gfx->fillRect(0, top, SCREEN_W, high, hud::EDGE);
+  gfx->fillRect(0, top, SCREEN_W, 2, edge);
+  gfx->fillRect(0, top + high - 2, SCREEN_W, 2, edge);
   drawSprite(SPR_CITY_CAUGHT, top + (lost ? 22 : 32));
   if (!lost) return;
   char number[8];
   snprintf(number, sizeof number, "-%d", lost);
-  hud::drawCoins(number, W / 2 - hud::coinsWidth(number) / 2, top + 50);
+  hud::drawCoins(number, SCREEN_W / 2 - hud::coinsWidth(number) / 2, top + 50);
 }
 
 void drawStars() {
@@ -80,7 +82,7 @@ void drawHud() {
   if (showClock) {         // at the very top
     char clock[8];
     snprintf(clock, sizeof clock, "%02d:%02d", (int)minutes / 60, (int)minutes % 60);
-    hud::print(clock, W / 2 - 5 * hud::LETTER_W / 2 + 1, 6, C(0xffffff));
+    hud::print(clock, SCREEN_W / 2 - 5 * hud::LETTER_W / 2 + 1, 6, C(0xffffff));
   }
   if (smallMap) drawSmallMap();
   drawSirens();
@@ -89,7 +91,7 @@ void drawHud() {
   if (coinPop > 0) {       // what was just picked up rises below the row
     char number[8];
     snprintf(number, sizeof number, "+%d", coinsNew);
-    hud::print(number, W - hud::inset() + 2 - (int)strlen(number) * hud::LETTER_W, 47 - (int)((1.2f - coinPop) * 3), C(0xffffff));
+    hud::print(number, SCREEN_W - hud::inset() + 2 - (int)strlen(number) * hud::LETTER_W, 47 - (int)((1.2f - coinPop) * 3), C(0xffffff));
   }
   if (caughtFor > 0) drawCaught();
 }
